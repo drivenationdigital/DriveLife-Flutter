@@ -211,8 +211,24 @@ class _GarageListScreenState extends State<GarageListScreen>
 
     if (pending == 0) return const SizedBox.shrink();
 
+    // ── EQUAL ABOVE AND BELOW, WHICH IS NOT 14 AND 14 ────────────
+    //
+    // This was top 4, bottom 14, and it sat hard against the tabs
+    // with a canyon under it. The numbers do not read that way
+    // because only one of the two gaps is ours:
+    //
+    //   above = this padding alone              = 4
+    //   below = this padding + the shelf pills' = 14 + 16 = 30
+    //
+    // _shelfPills carries its own 16 all round, so anything put here
+    // is added to it. 16 and 0 therefore produces 16 and 16 - the
+    // gaps match, and both match the 16 every other edge on this
+    // screen uses.
+    //
+    // Setting both to the same number is the obvious fix and the
+    // wrong one: it would leave 30 underneath again.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: () async {

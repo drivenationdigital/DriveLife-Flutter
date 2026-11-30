@@ -973,7 +973,10 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
           // is for making things, which drawing a road is.
           if (FeatureFlags.drivingRoads)
             _CreateAction(
-              label: '+ Add Route',
+              // No '+'. Every card in this menu adds something and
+              // none of the others announces it; a plus here read as
+              // a second button inside the one being tapped.
+              label: 'Add Route',
               subtitle: 'Roads worth driving',
               icon: Icons.add_road_outlined,
               onTap: () => NavigationHelper.navigateTo(
@@ -992,16 +995,15 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
             // Manager" is asking for.
             onTap: _openEventsManager,
           ),
-          // Last, and the only outlined one. See
-          // _CreateAction.outlined: it reads a ticket rather than
-          // making anything, so it is marked out — but with a gold
-          // edge rather than the black card it used to be, which
-          // shouted the difference louder than it deserved.
+          // Last, because it reads a tag rather than making
+          // anything. That used to be said with a gold border as
+          // well as with the position, and the border was doing the
+          // shouting - the menu now looks like one set of cards,
+          // which is what it is.
           _CreateAction(
             label: 'Scan QR Code',
-            subtitle: 'DriveLife vehicle tags',
+            subtitle: 'DriveLife tag',
             svg: 'assets/app-icons/header-qr.svg',
-            outlined: true,
             onTap: () => SharedHeaderIcons.scanQrCode(context),
           ),
           // Add Venue has gone from this menu. CreateVenueScreen is
@@ -1505,7 +1507,7 @@ class _CreateAction {
   /// inverted reads as the one that matters, and this is the one you
   /// use least. A gold edge on the same grey says the same thing at
   /// the right volume.
-  final bool outlined;
+
 
   const _CreateAction({
     required this.label,
@@ -1514,7 +1516,6 @@ class _CreateAction {
     this.svg,
     this.points,
     this.subtitle,
-    this.outlined = false,
   });
 }
 
@@ -1543,14 +1544,6 @@ class _CreateCard extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(18),
         child: Container(
-          decoration: action.outlined
-              ? BoxDecoration(
-                  // 1.5, not 1: a hairline against this grey reads as
-                  // an artefact at a glance rather than as a choice.
-                  border: Border.all(color: theme.primaryColor, width: 1.5),
-                  borderRadius: BorderRadius.circular(18),
-                )
-              : null,
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

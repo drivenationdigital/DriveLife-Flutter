@@ -418,6 +418,38 @@ class _WatchScreenState extends State<WatchScreen> {
     });
   }
 
+  /// Takes one video off the Continue watching shelf.
+  ///
+  /// ── IT FORGETS, IT DOES NOT HIDE ───────────────────────────────
+  ///
+  /// There is no "dismissed" list. The shelf is built from the
+  /// resume positions themselves, so clearing the position IS
+  /// removing the card - and it means the same thing everywhere
+  /// else at once: no progress bar on that video in any list, and it
+  /// starts from the beginning next time rather than dropping
+  /// somebody back into the middle of something they chose to be rid
+  /// of.
+  ///
+  /// Removed from the list before the write, so the card goes the
+  /// instant it is tapped. The store is local, so there is no request
+  /// that can fail and leave the two disagreeing.
+  Future<void> _forgetContinue(LongVideo video) async {
+    setState(() {
+      _continueVideos = [
+        for (final item in _continueVideos)
+          if (item.postId != video.postId) item,
+      ];
+
+      // The bar on every other card showing this video goes too.
+      _watched = {
+        for (final entry in _watched.entries)
+          if (entry.key != video.postId) entry.key: entry.value,
+      };
+    });
+
+    await WatchProgress.clear(video.postId);
+  }
+
   Future<void> _loadHomeVideos() async {
     final videos = await VideosAPI.list(
       limit: 10,
@@ -738,9 +770,16 @@ class _WatchScreenState extends State<WatchScreen> {
       // screen. It does not exist at all until there is something in
       // it, so a new account never sees an empty frame where their
       // history would be.
-      if (_showContinue) (gap: 26, child: _continueBlock(theme)),
       if (_showCreators) (gap: 28, child: _creators(theme)),
       if (_showVideoRow) (gap: 12, child: _videoRow()),
+      // ── AFTER THE CREATORS, AND AFTER THEIR VIDEOS ─────────────
+      //
+      // "Below favourite creators" means below the whole block, not
+      // between the circles and the ten videos under them: those two
+      // are one section, with the row of videos belonging to the
+      // creators named above it. Dropping this in between would
+      // separate a heading from the thing it heads.
+      if (_showContinue) (gap: 26, child: _continueBlock(theme)),
       if (_showPodcast) (gap: 24, child: _podcast()),
     ];
 
@@ -1320,8 +1359,10 @@ class _WatchScreenState extends State<WatchScreen> {
               // The same card as the row below, progress bar and all -
               // it already draws how far through each one somebody
               // got, which on this shelf is the entire point.
-              itemBuilder: (context, index) =>
-                  _videoCard(_continueVideos[index]),
+              itemBuilder: (context, index) => _videoCard(
+                _continueVideos[index],
+                onDismiss: () => _forgetContinue(_continueVideos[index]),
+              ),
             ),
           ),
       ],
@@ -1352,7 +1393,19 @@ class _WatchScreenState extends State<WatchScreen> {
     );
   }
 
-  Widget _videoCard(LongVideo video) {
+  /// One video, as a wide card.
+  ///
+  /// [onDismiss] replaces the duration pill with a cross. Only
+  /// Continue watching passes it: that shelf is the one place a card
+  /// is about THIS PERSON rather than about the video, so it is the
+  /// one place removing it means anything.
+  ///
+  /// The duration gives way rather than sitting alongside, because
+  /// two chips in one corner is a corner nobody reads - and on a
+  /// video somebody is already part way through, how long it runs
+  /// matters less than how to be rid of it. The time remaining is on
+  /// the progress bar underneath either way.
+  Widget _videoCard(LongVideo video, {VoidCallback? onDismiss}) {
     return GestureDetector(
       onTap: () => _openVideo(video),
       child: ClipRRect(
@@ -1373,10 +1426,45 @@ class _WatchScreenState extends State<WatchScreen> {
 
               VideoProgressBar(video: video, watchedSeconds: _watchedOn(video)),
 
+              if (onDismiss != null)
+                Positioned(
+                  right: 4,
+                  top: 4,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: onDismiss,
+                      customBorder: const CircleBorder(),
+                      // A 34-point target around a 16-point glyph.
+                      // The cross is small because it is not the
+                      // point of the card; the target is not,
+                      // because it is next to the thing that opens a
+                      // video and a mis-tap there is a wasted trip
+                      // into a player.
+                      child: Padding(
+                        padding: const EdgeInsets.all(9),
+                        child: Container(
+                          width: 16,
+                          height: 16,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.72),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.close_rounded,
+                            size: 12,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
               // Only when it is known - a pill reading "0:00" on a
               // video whose length nobody has established yet is worse
               // than an empty corner.
-              if (video.durationSeconds > 0)
+              else if (video.durationSeconds > 0)
                 Positioned(
                   right: 10,
                   top: 10,

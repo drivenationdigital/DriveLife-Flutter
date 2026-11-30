@@ -12,6 +12,8 @@ import 'package:drivelife/screens/roads/road_drive_sheet.dart';
 import 'package:drivelife/screens/roads/road_map_icons.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/providers/user_provider.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:drivelife/screens/profile/view_profile_screen.dart';
 import 'package:drivelife/screens/roads/add_road_screen.dart';
 import 'package:drivelife/theme/dl_type.dart';
 import 'package:flutter/material.dart';
@@ -678,6 +680,103 @@ class _RoadDetailScreenState extends State<RoadDetailScreen> {
   /// See [RoadNavigation] for why this is a handoff: the driver
   /// already has an app with their settings, their voice and their
   /// traffic, and it is not this one.
+  /// Who added this road, and a way to their profile.
+  ///
+  /// ── WHY A ROUTE HAS AN AUTHOR AT ALL ───────────────────────────
+  ///
+  /// A road is somebody's recommendation, not a fact about the map.
+  /// Which bends are worth it, where to stop, when to go - all of
+  /// that is a judgement, and whose judgement it is changes how much
+  /// weight to give it. Without a name a route reads as having been
+  /// published by the app.
+  ///
+  /// Nothing is drawn when the name is missing. The server sends an
+  /// empty string for a road whose owner's account has gone, and for
+  /// any server older than this - and a credit reading "Added by"
+  /// with a tap target behind it is worse than no credit.
+  Widget? _addedBy() {
+    final name = _road.ownerName;
+
+    if (name.isEmpty) return null;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: InkWell(
+        onTap: _openOwner,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ClipOval(
+                child: SizedBox(
+                  width: 26,
+                  height: 26,
+                  child: _road.ownerAvatar.isEmpty
+                      ? const ColoredBox(
+                          color: Color(0xFFE4E4E4),
+                          child: Icon(
+                            Icons.person_rounded,
+                            size: 16,
+                            color: Color(0xFF9A9A9A),
+                          ),
+                        )
+                      : CachedNetworkImage(
+                          imageUrl: _road.ownerAvatar,
+                          fit: BoxFit.cover,
+                          // Decoded at the size drawn - a full
+                          // profile picture for a 26-point circle is
+                          // megabytes of memory for nothing.
+                          memCacheWidth: 80,
+                          errorWidget: (_, __, ___) => const ColoredBox(
+                            color: Color(0xFFE4E4E4),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 9),
+              Text(
+                'Added by ',
+                style: const TextStyle(
+                  fontSize: 14,
+                  color: Color(0xFF6B6B6B),
+                ),
+              ),
+              Flexible(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF1A1A1A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openOwner() {
+    if (_road.ownerId <= 0) return;
+
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ViewProfileScreen(
+          userId: _road.ownerId,
+          // The screen fetches the rest. A road carries the name for
+          // its own credit line, not a whole profile.
+          username: _road.ownerName,
+        ),
+      ),
+    );
+  }
+
   Future<void> _drive() async {
     // The DRAWN points, not the drawn line. See
     // RoadNavigation.routeFor, which is where the difference is
@@ -873,6 +972,8 @@ class _RoadDetailScreenState extends State<RoadDetailScreen> {
           ),
         ],
 
+        ?_addedBy(),
+
         const SizedBox(height: 22),
 
         // First, and the full width of the screen. It is the only
@@ -884,8 +985,13 @@ class _RoadDetailScreenState extends State<RoadDetailScreen> {
           child: ElevatedButton.icon(
             onPressed: _points.length < 2 ? null : _drive,
             icon: const Icon(Icons.navigation_rounded, size: 20),
+            // Named for what it does, not for what it is about.
+            // "Drive this route" sounds like something the app does;
+            // it hands the route to Google Maps and steps out of the
+            // way, and somebody about to leave the app is owed that
+            // before they tap rather than after.
             label: const Text(
-              'Drive this route',
+              'Navigate in Google Maps',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
             ),
             style: ElevatedButton.styleFrom(

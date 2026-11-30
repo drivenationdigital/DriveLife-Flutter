@@ -195,6 +195,25 @@ void main() {
     test('nothing watched is an empty list, not a surprise', () async {
       expect(await WatchProgress.resumable(), isEmpty);
     });
+
+    test('dismissing one takes it off the shelf for good', () async {
+      // The X on a Continue watching card clears the position rather
+      // than hiding the card, so there is no dismissed-list to keep
+      // in step - and the video stops showing a progress bar
+      // everywhere else at the same time.
+      await WatchProgress.save(postId: 'a', seconds: 30, durationSeconds: 600);
+      await WatchProgress.save(postId: 'b', seconds: 60, durationSeconds: 600);
+
+      await WatchProgress.clear('a');
+
+      expect(await WatchProgress.resumable(), ['b']);
+      expect((await WatchProgress.positions())['a'], isNull);
+      expect(
+        await WatchProgress.positionFor('a'),
+        isNull,
+        reason: 'and it starts from the beginning next time',
+      );
+    });
   });
 
   group('several videos', () {

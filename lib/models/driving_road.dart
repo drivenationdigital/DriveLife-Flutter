@@ -46,6 +46,14 @@ class DrivingRoad {
   final int savedCount;
   final int ownerId;
 
+  /// Who added the road, for the credit under its title.
+  ///
+  /// Empty when the server is older than this or the owner's account
+  /// has gone. The screen reads that as "draw nothing" rather than as
+  /// a blank name with a tap target behind it.
+  final String ownerName;
+  final String ownerAvatar;
+
   final RoadPoint start;
   final RoadPoint end;
 
@@ -167,6 +175,8 @@ class DrivingRoad {
     this.droveCount = 0,
     this.savedCount = 0,
     this.ownerId = 0,
+    this.ownerName = '',
+    this.ownerAvatar = '',
     this.start = RoadPoint.none,
     this.end = RoadPoint.none,
     this.mid = RoadPoint.none,
@@ -331,6 +341,8 @@ class DrivingRoad {
     droveCount: droveCount ?? this.droveCount,
     savedCount: savedCount ?? this.savedCount,
     ownerId: ownerId,
+    ownerName: ownerName,
+    ownerAvatar: ownerAvatar,
     start: start,
     end: end,
     mid: mid,
@@ -360,6 +372,8 @@ class DrivingRoad {
     droveCount: asInt(map['drove_count']),
     savedCount: asInt(map['saved_count']),
     ownerId: asInt(map['owner_id']),
+    ownerName: '${map['owner_name'] ?? ''}'.trim(),
+    ownerAvatar: '${map['owner_avatar'] ?? ''}'.trim(),
     start: RoadPoint.fromMap(map['start']),
     end: RoadPoint.fromMap(map['end']),
     mid: RoadPoint.fromMap(map['mid']),
