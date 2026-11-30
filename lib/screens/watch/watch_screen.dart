@@ -309,6 +309,18 @@ class _WatchScreenState extends State<WatchScreen> {
   /// block further down, and a row that is the same four things in a
   /// different shape is a row worth scrolling past. One flag if that
   /// ever stops being wanted.
+  /// What this person was in the middle of, newest first.
+  List<LongVideo> _continueVideos = const [];
+
+  /// Only ever true once something is known to be coming.
+  ///
+  /// Most people have nothing half-watched, and a skeleton shelf that
+  /// resolves to nothing is a block of grey that appears and then
+  /// takes the page with it when it goes. So the store is read first
+  /// - it is a cached map, not a request - and the placeholder is
+  /// only raised when there are ids to fetch.
+  bool _loadingContinue = false;
+
   List<LongVideo> _homeVideos = const [];
   bool _loadingHomeVideos = true;
 
@@ -320,6 +332,7 @@ class _WatchScreenState extends State<WatchScreen> {
     _loadCreators();
     _loadVideos();
     _loadHomeVideos();
+    _loadContinue();
   }
 
   /// Everything the open tab shows.
@@ -329,8 +342,80 @@ class _WatchScreenState extends State<WatchScreen> {
       _loadHomeVideos(),
       _loadEpisodes(),
       _loadCreators(),
+      _loadContinue(),
       _ensureTab(_filter, force: true),
     ]);
+  }
+
+  /// The Continue watching shelf.
+  ///
+  /// ── WHY THIS IS A SEPARATE REQUEST ─────────────────────────────
+  ///
+  /// It would be cheaper to filter the lists already on this page
+  /// down to the ones with a saved position, and it would be wrong.
+  /// Those lists are the front page: editorial picks, followed
+  /// creators, episodes. Somebody who got half way through a video
+  /// they found on a creator's page would never see it offered back,
+  /// because it is in none of them - and the one video they most
+  /// wanted is the one that would be missing.
+  Future<void> _loadContinue() async {
+    final ids = await WatchProgress.resumable();
+
+    if (!mounted) return;
+
+    if (ids.isEmpty) {
+      setState(() {
+        _continueVideos = const [];
+        _loadingContinue = false;
+      });
+
+      return;
+    }
+
+    // A shelf, not an archive. Somebody with forty part-watched
+    // videos does not want all forty across the top of the page, and
+    // the ones past the first handful are things they abandoned
+    // rather than paused.
+    final wanted = ids.take(12).toList();
+
+    setState(() => _loadingContinue = true);
+
+    final videos = await VideosAPI.list(limit: wanted.length, ids: wanted);
+
+    if (!mounted) return;
+
+    // Back into watch order. The server sorts by publish date -
+    // correct for every other list here and meaningless for this one,
+    // where the only order anybody expects is the one they watched
+    // them in.
+    //
+    // Anything the server did not return is dropped rather than left
+    // as a gap: a video that has been deleted, unpublished or moved
+    // to another blog is a position pointing at nothing.
+    final byId = {for (final video in videos) video.postId: video};
+
+    // ── A SILENT EMPTY SHELF IS A BUG THAT HIDES ITSELF ──────────
+    //
+    // When the ids and the rows do not line up this section simply
+    // does not appear, which looks exactly like having nothing to
+    // continue. It cost an afternoon once already - the server was
+    // matching these ids against wp_posts.ID while the app sends the
+    // social id - so the mismatch says so out loud now.
+    if (videos.isNotEmpty && !wanted.any(byId.containsKey)) {
+      debugPrint(
+        '[watch] continue: asked for ${wanted.take(3).join(', ')} and got '
+        'back ${videos.take(3).map((v) => v.postId).join(', ')} - the '
+        'server is not filtering on ids, or not by the id the app sends',
+      );
+    }
+
+    setState(() {
+      _continueVideos = [
+        for (final id in wanted)
+          if (byId[id] != null) byId[id]!,
+      ];
+      _loadingContinue = false;
+    });
   }
 
   Future<void> _loadHomeVideos() async {
@@ -358,7 +443,22 @@ class _WatchScreenState extends State<WatchScreen> {
     // Together: a list is useless a moment before the marks on it,
     // and two sequential awaits would draw the rows then move them.
     final results = await Future.wait([
-      VideosAPI.list(limit: 15),
+      // ── NO SHORTS IN THE HERO ────────────────────────────────
+      //
+      // This list exists only to pick the featured video - see
+      // _featuredVideo - and the hero is a hard 16:9 card drawn with
+      // BoxFit.cover. A Short's artwork is 9:16, so covering that box
+      // crops it to a horizontal strip through the middle of a
+      // portrait image: usually somebody's chest, never the bit worth
+      // showing.
+      //
+      // Filtering here rather than in _featuredVideo also keeps the
+      // FALLBACK honest. Dropping Shorts from the list after it
+      // arrives would mean an installation whose fifteen newest
+      // videos are all Shorts has no hero at all; asking the server
+      // for fifteen non-Shorts gets the newest one that actually
+      // fits, however far back it is.
+      VideosAPI.list(limit: 15, shorts: false),
       WatchProgress.positions(),
     ]);
 
@@ -379,7 +479,14 @@ class _WatchScreenState extends State<WatchScreen> {
     // _loadVideos re-reads WatchProgress too, which is the point:
     // somebody who watches half of something and comes back should
     // see the bar move, not where they were an hour ago.
-    if (mounted) await _loadVideos();
+    //
+    // And the shelf with it. The video they just left is the single
+    // most likely thing to want to continue, so it has to be on the
+    // front of that row when they get back rather than appearing on
+    // the next launch.
+    if (!mounted) return;
+
+    await Future.wait([_loadVideos(), _loadContinue()]);
   }
 
   Future<void> _openCreator(Creator creator) async {
@@ -622,6 +729,16 @@ class _WatchScreenState extends State<WatchScreen> {
   List<Widget> _frontPage(ThemeProvider theme) {
     final blocks = <({double gap, Widget child})>[
       if (_showFeatured) (gap: 0, child: _featured()),
+      // Under the hero, above everything else.
+      //
+      // The hero is the editorial statement and belongs at the top of
+      // the page on every open. This is the personal one, and for
+      // anybody who has watched anything it is the most useful block
+      // here - so it takes the first scroll rather than the first
+      // screen. It does not exist at all until there is something in
+      // it, so a new account never sees an empty frame where their
+      // history would be.
+      if (_showContinue) (gap: 26, child: _continueBlock(theme)),
       if (_showCreators) (gap: 28, child: _creators(theme)),
       if (_showVideoRow) (gap: 12, child: _videoRow()),
       if (_showPodcast) (gap: 24, child: _podcast()),
@@ -642,6 +759,8 @@ class _WatchScreenState extends State<WatchScreen> {
   // inside the widgets so the two answers cannot disagree - which is
   // exactly how the spacing drifted in the first place.
   bool get _showFeatured => _loadingVideos || _featuredVideo != null;
+
+  bool get _showContinue => _loadingContinue || _continueVideos.isNotEmpty;
 
   bool get _showCreators => _loadingCreators || _creatorList.isNotEmpty;
 
@@ -1175,6 +1294,38 @@ class _WatchScreenState extends State<WatchScreen> {
     ];
 
     return palette[id.abs() % palette.length];
+  }
+
+  // ── Continue watching ──────────────────────────────────────────────
+
+  Widget _continueBlock(ThemeProvider theme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // No "See all". The shelf IS all of it - twelve is the whole
+        // list - and a link to a screen showing the same twelve is a
+        // promise of something that is not there.
+        _sectionHeader('Continue watching', theme, action: null),
+        const SizedBox(height: 10),
+        if (_loadingContinue)
+          const _VideoRowSkeleton()
+        else
+          SizedBox(
+            height: 172,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: _continueVideos.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
+              // The same card as the row below, progress bar and all -
+              // it already draws how far through each one somebody
+              // got, which on this shelf is the entire point.
+              itemBuilder: (context, index) =>
+                  _videoCard(_continueVideos[index]),
+            ),
+          ),
+      ],
+    );
   }
 
   // ── The video row ──────────────────────────────────────────────────

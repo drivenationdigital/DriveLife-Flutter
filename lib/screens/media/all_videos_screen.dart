@@ -705,10 +705,11 @@ class VideoGridTile extends StatelessWidget {
           ),
           const SizedBox(height: 2),
           Text(
-            [
-              if (video.lengthLabel.isNotEmpty) video.lengthLabel,
-              if (video.viewLabel.isNotEmpty) video.viewLabel,
-            ].join('  ·  '),
+            // No view count - see the note in video_watch_screen's
+            // author row. For a pulled video it counts OUR plays,
+            // not YouTube's, and the small number that produces
+            // reads as a verdict on the video.
+            video.lengthLabel,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 12, color: Colors.grey.shade600),

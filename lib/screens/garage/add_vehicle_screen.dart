@@ -220,7 +220,57 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   /// phone's original is several megabytes and base64 adds a third, so
   /// two of them is a request many servers simply refuse. Better to
   /// send one photograph than to have the whole scan rejected.
-  static const int _rawPhotoCeiling = 4 * 1024 * 1024;
+  /// The largest UNCOMPRESSED photograph worth sending as it is.
+  ///
+  /// ── WHY THIS IS NOT 4MB ANY MORE ────────────────────────────────
+  ///
+  /// It was, and 4MB is a size the server will not accept - so the
+  /// last-resort rung could hand over a photograph that was certain
+  /// to come back 413. "Some bytes are better than none" is only
+  /// true of bytes that arrive.
+  ///
+  /// This rung exists for the iOS case where both compressors fail:
+  /// compressWithFile cannot place a .heic path, and compressWithList
+  /// can fail on the same file. When that happens nothing downstream
+  /// can shrink it either - _fitScanPayload uses the same encoder -
+  /// so a photograph over this size is dropped, with a line in the
+  /// report saying why, rather than sent to be refused.
+  ///
+  /// Matched to the whole-request budget: a single photograph that
+  /// fills it is still sendable on its own.
+  static const int _rawPhotoCeiling = _scanPayloadCeiling;
+
+  /// The most RAW image bytes one scan may send, across all photos.
+  ///
+  /// ── WHY 640KB AND NOT A ROUND MEGABYTE ──────────────────────────
+  ///
+  /// Because the bytes are not what travels. identifyVehicle base64s
+  /// each photograph into a JSON body, and base64 is four characters
+  /// for every three bytes - so the request is a THIRD larger than
+  /// the number counted here.
+  ///
+  /// A real failure: two photographs totalling 1,020,676 bytes came
+  /// back `identify HTTP 413`. That is a 1.36MB request, and nginx
+  /// refuses anything over 1MB by default. The error log recorded
+  /// 1,020,676 and looked comfortably under the limit, which is
+  /// exactly why it was confusing.
+  ///
+  /// 640KB of bytes is about 875KB on the wire, which leaves room for
+  /// the JSON around it and still fits a default server. Raising the
+  /// server's limit is the better fix and is not something the app
+  /// can do.
+  static const int _scanPayloadCeiling = 640 * 1024;
+
+  /// Quality steps to try when a scan is over [_scanPayloadCeiling].
+  ///
+  /// Not a loop over arbitrary numbers: each step is a real
+  /// compromise, and stopping at the first one that fits means a
+  /// scan is only ever as degraded as it had to be.
+  static const List<({int size, int quality})> _scanShrinkSteps = [
+    (size: 1024, quality: 60),
+    (size: 800, quality: 55),
+    (size: 640, quality: 45),
+  ];
 
   String _ownership = 'current';
   DateTime? _ownedFrom;
@@ -1267,6 +1317,96 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   /// All of that was the price of a URL. The bytes go straight to our
   /// own endpoint instead, get read, and are dropped — so a scan leaves
   /// no trace and Save uploads exactly once, as it always did.
+  /// Shrinks a scan until the request will be accepted.
+  ///
+  /// ── WHY THIS IS SEPARATE FROM THE COMPRESSION ABOVE ─────────────
+  ///
+  /// That loop asks "can I get usable bytes out of this photograph".
+  /// This asks "will the server take all of them at once", and the
+  /// answers are independent: two photographs that each compressed
+  /// perfectly well can still add up to a request that is refused
+  /// before a byte of it is read.
+  ///
+  /// Steps down through [_scanShrinkSteps] and stops at the first
+  /// size that fits, so a scan is only ever as degraded as it had to
+  /// be. If even the smallest step is too big, the last photograph
+  /// is dropped rather than the request failing: one photograph
+  /// identifies a car most of the time, and nothing identifies it
+  /// none of the time.
+  ///
+  /// Mutates [photos] and records what it did in [attempts], which
+  /// is what the failure report sends.
+  Future<void> _fitScanPayload(
+    List<Uint8List> photos,
+    List<Map<String, Object>> attempts,
+  ) async {
+    int total() => photos.fold(0, (sum, p) => sum + p.length);
+
+    if (photos.isEmpty || total() <= _scanPayloadCeiling) return;
+
+    final before = total();
+
+    for (final step in _scanShrinkSteps) {
+      for (var i = 0; i < photos.length; i++) {
+        try {
+          final smaller = await FlutterImageCompress.compressWithList(
+            photos[i],
+            minWidth: step.size,
+            minHeight: step.size,
+            quality: step.quality,
+          );
+
+          // Only when it actually helped. A re-encode can come back
+          // LARGER than it went in, and keeping that would make the
+          // next step start from a worse place.
+          if (smaller.isNotEmpty && smaller.length < photos[i].length) {
+            photos[i] = smaller;
+          }
+        } catch (e) {
+          debugPrint('[AddVehicle] shrink to ${step.size} failed: $e');
+        }
+      }
+
+      if (total() <= _scanPayloadCeiling) break;
+    }
+
+    // Still too big. Better one photograph than a refused request.
+    while (photos.length > 1 && total() > _scanPayloadCeiling) {
+      photos.removeLast();
+    }
+
+    // ── AND IF ONE PHOTOGRAPH IS STILL TOO BIG ──────────────────
+    //
+    // Then it is one the encoder cannot touch - a HEIC that neither
+    // compressor would open, which is why it arrived raw. Shrinking
+    // it here uses that same encoder, so there is nothing further to
+    // try.
+    //
+    // Dropped rather than sent. A request that is certain to be
+    // refused tells the person nothing except that it failed, and
+    // the empty-handed path below at least says what happened to
+    // each photograph.
+    if (photos.length == 1 && photos.first.length > _scanPayloadCeiling) {
+      debugPrint(
+        '[AddVehicle] one photo is ${photos.first.length} bytes and will '
+        'not compress - dropping it rather than being refused',
+      );
+
+      photos.clear();
+    }
+
+    attempts.add({
+      'shrunk_from': before,
+      'shrunk_to': total(),
+      'kept': photos.length,
+    });
+
+    debugPrint(
+      '[AddVehicle] scan payload $before -> ${total()} bytes '
+      'across ${photos.length} photo(s)',
+    );
+  }
+
   Future<void> _scanPhotos() async {
     if (_galleryPicks.isEmpty) return;
 
@@ -1284,6 +1424,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
 
     /// What happened to each photograph, for the failure report.
     final attempts = <Map<String, Object>>[];
+
 
     for (final file in _galleryPicks.take(_scanPhotoLimit)) {
       Uint8List? bytes;
@@ -1384,6 +1525,15 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
 
       if (mounted) setState(() => _scanUploaded++);
     }
+
+    // ── AND NOW MAKE IT FIT ──────────────────────────────────────
+    //
+    // Everything above is about getting SOMETHING out of each
+    // photograph. This is about the request as a whole: two photos
+    // that each compressed fine can still add up to more than the
+    // server will accept, and it answers 413 without reading any of
+    // it.
+    await _fitScanPayload(photos, attempts);
 
     if (photos.isEmpty) {
       debugPrint(

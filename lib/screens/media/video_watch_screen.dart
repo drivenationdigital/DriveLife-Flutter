@@ -9,6 +9,11 @@ import 'package:drivelife/screens/media/video_edit_screen.dart';
 import 'package:drivelife/services/video_audio_handler.dart';
 import 'package:drivelife/widgets/expandable_text.dart';
 import 'package:drivelife/services/watch_progress.dart';
+import 'package:drivelife/config/api_config.dart';
+import 'package:drivelife/utils/video_chapters.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:drivelife/utils/video_links.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:drivelife/providers/theme_provider.dart';
@@ -249,6 +254,23 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
     return _pictureRatio(controller) < 1;
   }
 
+  /// The table of contents, if the description holds one.
+  ///
+  /// Worked out once per video rather than on every build: the
+  /// position ticks several times a second and each one rebuilds this
+  /// screen, which would mean running the parser over a description
+  /// hundreds of lines long a few hundred times a minute to get the
+  /// same answer each time.
+  List<VideoChapter> _chapters = const [];
+
+  /// Whether the full list is showing.
+  ///
+  /// Closed to begin with. A long podcast can have thirty chapters
+  /// and the comments are what most people scroll for; the open
+  /// chapter is on screen either way, which is the part that answers
+  /// "where am I".
+  bool _chaptersOpen = false;
+
   bool _scrubbing = false;
 
   /// Where the finger is during a drag, in seconds.
@@ -308,6 +330,7 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
     WidgetsBinding.instance.addObserver(this);
 
     _video = widget.video;
+    _refreshChapters();
 
     _prepare();
 
@@ -366,15 +389,56 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
     }
   }
 
+  /// Works the chapters out again from whatever [_video] now says.
+  ///
+  /// Called from three places, because all three can change an input
+  /// the parser reads:
+  ///
+  ///  * opening the screen, which is the obvious one;
+  ///  * an edit, which can rewrite the description entirely;
+  ///  * and the moment a YouTube video learns its own length.
+  ///
+  /// That last one matters more than it looks. A synced video is
+  /// created not knowing its duration, so the first parse runs with
+  /// zero - and the "no chapter past the end of the video" check has
+  /// nothing to test against and is skipped. Once the player reports
+  /// the real length, a list of numbers that is not a chapter list
+  /// can finally be recognised as one.
+  void _refreshChapters() {
+    _chapters = parseChapters(_video.description, _video.durationSeconds);
+
+    // A list that just shrank to nothing leaves the toggle open
+    // against no rows; one that just appeared should not arrive
+    // already expanded.
+    if (_chapters.isEmpty) _chaptersOpen = false;
+  }
+
   /// Pulls this video's row again, after an edit.
   Future<void> _reloadVideo() async {
-    final videos = await VideosAPI.list(limit: 50);
+    // ── NARROWED BY ID, BUT STILL ASKING FOR A WINDOW ──────────
+    //
+    // This used to ask for fifty videos and scan them for this one,
+    // which only worked while the video was recent enough to be in
+    // the newest fifty - an edit to anything older silently did
+    // nothing. The id fixes that.
+    //
+    // The limit of fifty stays anyway, deliberately. A server that
+    // predates the `ids` parameter ignores it and honours the limit,
+    // so on that server this behaves exactly as it did before rather
+    // than returning one unrelated video and finding no match. It
+    // costs nothing once the parameter is understood: fifty is the
+    // cap, one id is one row.
+    final videos = await VideosAPI.list(limit: 50, ids: [_video.postId]);
 
     if (!mounted) return;
 
     for (final video in videos) {
       if (video.postId == _video.postId) {
-        setState(() => _video = video);
+        setState(() {
+          _video = video;
+          _refreshChapters();
+        });
+
         return;
       }
     }
@@ -584,6 +648,27 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
         // underneath ours.
         showControls: false,
         showFullscreenButton: false,
+        // ── CAPTIONS: THE VIEWER'S CALL, NOT OURS ────────────────
+        //
+        // This is why every embed arrived with subtitles burned
+        // across it. The package defaults enableCaption to TRUE, and
+        // that writes cc_load_policy=1 - which YouTube documents as
+        // showing captions "even if the user has turned captions
+        // off". We never set it, so we were overriding every
+        // viewer's own preference without meaning to.
+        //
+        // false writes cc_load_policy=0, which is not "force off" -
+        // there is no such parameter - but "stop forcing", so
+        // captions follow whatever that person has chosen on
+        // YouTube. Somebody who watches everything with subtitles
+        // still gets them here.
+        //
+        // It matters more here than in an ordinary embed BECAUSE of
+        // the two lines above: with YouTube's controls hidden there
+        // is no CC button, so whatever this says is final for the
+        // viewer. Forcing a preference we cannot let them change is
+        // the one thing worth avoiding.
+        enableCaption: false,
         // ── AND THE REST OF YOUTUBE'S CHROME ─────────────────────
         //
         // showControls: false removes the control BAR. It does not
@@ -701,6 +786,10 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
     // the next person does not have to wait for it either.
     if (learned && _video.durationSeconds == 0 && mounted) {
       _video = _video.copyWith(durationSecondsOverride: duration.inSeconds);
+
+      // Now that the length is known, the chapter list can be checked
+      // against it - see _refreshChapters.
+      _refreshChapters();
     }
 
     _syncWakelock();
@@ -986,6 +1075,23 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
     // open.
     if (_fullscreen) {
       unawaited(_restorePortrait());
+
+      // ── AND HAND BACK THE EMBED'S FULLSCREEN ───────────────────
+      //
+      // The package counts how many of its players are fullscreen in
+      // a STATIC notifier, and every player that is not fullscreen
+      // while that count is above zero draws itself at zero opacity
+      // so it cannot appear over the one that is.
+      //
+      // Nothing resets that counter except a matching exit, and
+      // nothing resets it at all for the life of the process - so a
+      // single missed decrement makes every video opened afterwards
+      // invisible until the app is killed. Leaving while fullscreen
+      // is the way to miss one.
+      //
+      // Called before close() below, so the widget is still listening
+      // and still able to count it.
+      if (_isYoutube) _yt?.exitFullScreen(lock: false);
     }
 
     final controller = _controller;
@@ -1029,9 +1135,37 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
   void _maybeHideControls() {
     if (!_showControls || _scrubbing) return;
 
+    // Paused, so they stay. Said out loud rather than relied upon:
+    // the Cloudflare path got this for free because its tick stops
+    // when the video does, and the embed's ticker does not stop - so
+    // leaving it implicit meant the two players disagreed.
+    if (!_playing) return;
+
     final shownAt = _shownAt;
 
-    if (shownAt == null) return;
+    // ── PLAYING WITH NO CLOCK: START ONE ─────────────────────────
+    //
+    // This is the "controls I could not get rid of" bug. Pausing sets
+    // _shownAt to null on purpose, so they stay up over a still
+    // frame. Nothing set it again on RESUME - so after any pause the
+    // app did not start itself, the controls were up for good.
+    //
+    // Which pauses? Every one except our own play button, because
+    // that calls _revealControls and re-arms the clock as a side
+    // effect - exactly why pausing and pressing play again cleared
+    // it. The embed pausing itself on a relayout, the lock screen,
+    // losing audio focus, the end of an ad: all of those left it
+    // stuck.
+    //
+    // Arming here rather than in the state handler keeps this the one
+    // place that owns the clock, which is the same reasoning as the
+    // note on _shownAt: a rule enforced in one place cannot be
+    // forgotten by the next thing that pauses a video.
+    if (shownAt == null) {
+      _shownAt = DateTime.now();
+
+      return;
+    }
 
     if (DateTime.now().difference(shownAt) < _lingerFor) return;
 
@@ -1230,6 +1364,32 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
     // settle needed here.
     setState(() => _fullscreen = !_fullscreen);
     _revealControls();
+  }
+
+  /// Sends the video somewhere else.
+  Future<void> _share() async {
+    final uri = videoShareUri(_video, siteBase: ApiConfig.baseUrl);
+
+    // The share sheet anchors to whatever was tapped. Without an
+    // origin iPad pops it from the top-left corner, and on some
+    // iPadOS versions throws instead - the same note the news article
+    // screen carries, for the same reason.
+    final box = context.findRenderObject() as RenderBox?;
+
+    await SharePlus.instance.share(
+      ShareParams(
+        uri: uri,
+        // The title rides along as the subject rather than being
+        // pasted in front of the link. A link on its own line is what
+        // messaging apps unfurl into a preview card; a link with text
+        // wrapped around it often is not.
+        subject: _video.title,
+        title: _video.title,
+        sharePositionOrigin: box == null
+            ? null
+            : box.localToGlobal(Offset.zero) & box.size,
+      ),
+    );
   }
 
   Future<void> _restart() async {
@@ -1492,6 +1652,16 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
                           ],
                         ),
                       ],
+                      // ── BELOW THE CONTROLS, NOT ABOVE THEM ──────
+                      //
+                      // The description is clipped to three lines
+                      // precisely so the scrubber and the transport
+                      // row stay near the top of the page. A chapter
+                      // list between them would undo that - thirty
+                      // rows of it would put the play button below
+                      // the fold on the one screen whose job is one
+                      // video.
+                      ?_chaptersSection(theme),
                       const SizedBox(height: 16),
                       _commentsSection(),
                       const SizedBox(height: 24),
@@ -1508,12 +1678,23 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
 
   /// The bar above the picture.
   ///
-  /// ── A CHEVRON DOWN, NOT AN ARROW BACK ───────────────────────────
+  /// ── AN ARROW BACK, NOT A CHEVRON DOWN ───────────────────────────
   ///
-  /// Because this screen is a thing that was opened over the app
-  /// rather than a place you navigated into, and down is where it
-  /// goes when it closes. Every player people already use says the
-  /// same thing with the same glyph.
+  /// This was a chevron down, on the reasoning that the screen is a
+  /// sheet pulled over the app rather than a place you navigated
+  /// into - which is how a music player behaves and how its glyph
+  /// reads.
+  ///
+  /// It is not how THIS screen behaves. It is a pushed route: it
+  /// arrives by sliding in from the side, it is backed out of with
+  /// the system gesture, and it goes to the list you came from
+  /// rather than minimising to a bar at the bottom. A glyph
+  /// promising a dismiss that does not happen is worse than a plain
+  /// arrow, and the arrow is what the gesture already does.
+  ///
+  /// Icons.adaptive so it is the chevron iOS uses and the arrow
+  /// Android does, which is the one place a platform difference is
+  /// worth having.
   ///
   /// The title is the SHOW, not the episode - the episode is already
   /// under the video in full. Up here it would be truncated to
@@ -1527,9 +1708,9 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
       centerTitle: true,
       leading: IconButton(
         onPressed: () => Navigator.of(context).maybePop(),
-        icon: const Icon(Icons.keyboard_arrow_down_rounded),
-        iconSize: 30,
-        tooltip: 'Close',
+        icon: Icon(Icons.adaptive.arrow_back_rounded),
+        iconSize: 24,
+        tooltip: 'Back',
       ),
       title: Text(
         _video.authorName.isEmpty ? 'DriveLife' : _video.authorName,
@@ -1542,6 +1723,12 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
         ),
       ),
       actions: [
+        IconButton(
+          onPressed: _share,
+          icon: const Icon(Icons.ios_share_rounded),
+          iconSize: 22,
+          tooltip: 'Share',
+        ),
         // One overflow rather than a row of icons. Delete is the only
         // thing in it today and it is admin-only, so for most people
         // this is an empty menu - which is why it is hidden entirely
@@ -2264,31 +2451,214 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
     );
   }
 
+  /// The table of contents, when there is one.
+  Widget? _chaptersSection(ThemeProvider theme) {
+    if (_chapters.isEmpty) return null;
+
+    final current = currentChapter(_chapters, _position.inSeconds);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _chaptersOpen = !_chaptersOpen),
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Text(
+                    'Chapters',
+                    style: TextStyle(
+                      color: theme.textColor,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${_chapters.length}',
+                    style: TextStyle(
+                      color: theme.subtextColor,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const Spacer(),
+                  Icon(
+                    _chaptersOpen
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    size: 22,
+                    color: theme.subtextColor,
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // ── CLOSED STILL ANSWERS THE QUESTION ────────────────
+          //
+          // Collapsing to a bare heading would hide the one thing
+          // somebody actually wants from a chapter list most of the
+          // time, which is what they are in the middle of. So the
+          // open chapter stays on screen and the rest folds away.
+          //
+          // Before the first chapter there is nothing to show, which
+          // is a real state - a list that starts at 2:00 has nothing
+          // to say about the first two minutes.
+          if (!_chaptersOpen && current >= 0)
+            _chapterRow(theme, _chapters[current], true),
+
+          if (_chaptersOpen)
+            for (var i = 0; i < _chapters.length; i++)
+              _chapterRow(theme, _chapters[i], i == current),
+        ],
+      ),
+    );
+  }
+
+  Widget _chapterRow(ThemeProvider theme, VideoChapter chapter, bool on) {
+    // Gold for the one being played, the same colour the progress bar
+    // and the Resume note use for "you are here".
+    final colour = on ? theme.primaryColor : theme.textColor;
+
+    return InkWell(
+      onTap: () {
+        unawaited(_playerSeek(Duration(seconds: chapter.startSeconds)));
+
+        // So the controls are up when the picture jumps, rather than
+        // the video moving under a bare frame with no explanation.
+        _revealControls();
+      },
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Fixed width so the titles line up into a column rather
+            // than stepping in and out as the times change width at
+            // 10:00 and again at 1:00:00.
+            SizedBox(
+              width: 58,
+              child: Text(
+                LongVideo.formatPosition(chapter.startSeconds),
+                style: TextStyle(
+                  color: on ? theme.primaryColor : theme.subtextColor,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            Expanded(
+              child: Text(
+                chapter.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: colour,
+                  fontSize: 14,
+                  fontWeight: on ? FontWeight.w800 : FontWeight.w600,
+                  height: 1.3,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Where this video came from, as a 46-point square.
+  Widget _sourceMark(ThemeProvider theme) {
+    if (!_video.isYoutube) {
+      // A DriveLife upload. The brand gold rather than a logo: an
+      // empty grey square reads as a thumbnail that failed to load.
+      return Container(
+        width: 46,
+        height: 46,
+        decoration: BoxDecoration(
+          color: theme.primaryColor.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Icon(
+          Icons.play_arrow_rounded,
+          size: 26,
+          color: theme.primaryColor,
+        ),
+      );
+    }
+
+    return Container(
+      width: 46,
+      height: 46,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        // YouTube red, flat. Drawn rather than fetched: a remote PNG
+        // for a fixed 46-point glyph is a network round trip, a cache
+        // entry and a failure mode, for something two shapes can say.
+        color: const Color(0xFFFF0000),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: const Icon(
+        Icons.play_arrow_rounded,
+        size: 28,
+        color: Colors.white,
+      ),
+    );
+  }
+
+  /// Opens the channel with YouTube's subscribe prompt already up.
+  ///
+  /// The same link, the same parameter and the same launch mode as
+  /// the creator page's button - see _subscribe there. External
+  /// rather than an in-app webview, because subscribing needs the
+  /// session the YouTube app already has and an embedded browser
+  /// would ask them to sign in again.
+  Future<void> _subscribe() async {
+    final url = _video.creatorChannelUrl;
+
+    if (url.isEmpty) return;
+
+    final opened = await launchUrl(
+      Uri.parse('$url?sub_confirmation=1'),
+      mode: LaunchMode.externalApplication,
+    ).catchError((Object e) {
+      debugPrint('[video] subscribe launch failed: $e');
+
+      return false;
+    });
+
+    if (opened || !mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Could not open YouTube.')),
+    );
+  }
+
   /// Artwork, title and who it is by - the podcast-player row.
   Widget _authorRow() {
     final theme = Provider.of<ThemeProvider>(context);
 
     return Row(
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(6),
-          child: SizedBox(
-            width: 46,
-            height: 46,
-            child: _video.thumbnailUrl.isEmpty
-                ? ColoredBox(color: theme.dividerColor)
-                : CachedNetworkImage(
-                    imageUrl: _video.thumbnailUrl,
-                    fit: BoxFit.cover,
-                    // Decoded at the size drawn. A full-resolution
-                    // poster frame for a 46-point square is megabytes
-                    // of memory for nothing.
-                    memCacheWidth: 140,
-                    errorWidget: (_, __, ___) =>
-                        ColoredBox(color: theme.dividerColor),
-                  ),
-          ),
-        ),
+        // ── NOT THE POSTER FRAME AGAIN ─────────────────────────
+        //
+        // This was a 46-point copy of the thumbnail, sitting directly
+        // under the picture it was a copy of. It said nothing the
+        // video above it had not already said, at a size too small to
+        // make out.
+        //
+        // The source is worth saying and nothing else was saying it
+        // here, so the square carries that instead: YouTube's mark
+        // for a pulled video, and for a DriveLife upload the absence
+        // of one, which is the same rule the list rows and the
+        // creator circles follow.
+        _sourceMark(theme),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -2306,17 +2676,62 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
                 ),
               ),
               const SizedBox(height: 2),
+              // ── NO VIEW COUNT ───────────────────────────────
+              //
+              // It used to sit after the name. Taken out on purpose:
+              // for a video pulled from a channel it counts OUR
+              // plays, not YouTube's, so a film with two million
+              // views on YouTube showed eleven here - which reads as
+              // a verdict on the video rather than a fact about this
+              // app, and is the sort of number that makes a new
+              // section look dead.
+              //
+              // It is still counted and still stored; this is the
+              // only place it was shown on this screen.
               Text(
-                [
-                  _video.authorName.isEmpty ? 'DriveLife' : _video.authorName,
-                  // Only once there are any. "0 views" on a video
-                  // published an hour ago reads as a verdict on it.
-                  if (_video.viewLabel.isNotEmpty) _video.viewLabel,
-                ].join('  ·  '),
+                _video.authorName.isEmpty ? 'DriveLife' : _video.authorName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: theme.subtextColor, fontSize: 13),
               ),
+              // ── SUBSCRIBE, WHERE THE CHANNEL IS NAMED ───────
+              //
+              // Under the creator's name rather than off in a menu,
+              // because it is about them and this is the only line
+              // on the page that mentions them.
+              //
+              // Only for a pulled video: a DriveLife upload has no
+              // channel, and dl_videos_public sends an empty string
+              // for it rather than a link to nowhere.
+              if (_video.creatorChannelUrl.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                InkWell(
+                  onTap: _subscribe,
+                  borderRadius: BorderRadius.circular(6),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.open_in_new_rounded,
+                          size: 13,
+                          color: Color(0xFFFF0000),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Subscribe on YouTube',
+                          style: TextStyle(
+                            color: theme.textColor,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

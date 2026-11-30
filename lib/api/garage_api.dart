@@ -652,13 +652,52 @@ class GarageAPI {
     if (usable.isEmpty) return VehicleGuess.none;
 
     try {
-      final response = await http.post(
+      // ── MULTIPART, THE WAY POST MEDIA GOES ─────────────────────
+      //
+      // This used to base64 the photographs into a JSON body, and
+      // base64 is four characters for every three bytes - so the
+      // request was a third larger than the pictures. Two totalling
+      // 1,020,676 bytes became a 1.36MB request and came back HTTP
+      // 413 from a server that stops at 1MB, while the error log
+      // recorded 1,020,676 and looked comfortably inside it.
+      //
+      // Multipart is what the post upload path has always used, and
+      // it carries bytes as bytes. The same server limit now takes a
+      // third more picture, which is a third better identification
+      // for nothing.
+      //
+      // It is only the TRANSPORT that is borrowed from that path.
+      // Posts also upload to Cloudflare first and send an id, and
+      // this endpoint deliberately does not - see the note at the
+      // top of garage-identify.php. Scanning is a question, not a
+      // decision, and every abandoned add used to leave an image
+      // behind that nothing referenced and nothing would delete.
+      final request = http.MultipartRequest(
+        'POST',
         Uri.parse('$_apiUrl/wp-json/app/v2/garage/identify'),
-        headers: await _getHeaders(),
-        body: jsonEncode({
-          'photos': usable.map(base64Encode).toList(),
-        }),
       );
+
+      // Content-Type is set by MultipartRequest, boundary and all.
+      // Copying ours over the top produces a body no server can
+      // parse, so it is the one header that must not be forwarded.
+      final headers = await _getHeaders();
+      headers.remove('Content-Type');
+      headers.remove('content-type');
+      request.headers.addAll(headers);
+
+      for (var i = 0; i < usable.length; i++) {
+        request.files.add(
+          http.MultipartFile.fromBytes(
+            'photos[]',
+            usable[i],
+            filename: 'scan_$i.jpg',
+          ),
+        );
+      }
+
+      final sent = usable.fold<int>(0, (sum, b) => sum + b.length);
+
+      final response = await http.Response.fromStream(await request.send());
 
       if (response.statusCode != 200) {
         debugPrint('[Garage] identify HTTP ${response.statusCode}');
@@ -671,6 +710,9 @@ class GarageAPI {
             context: 'garage.identify',
             meta: {
               'photos': usable.length,
+              // The number that matters for a 413.
+              // Bytes on the wire now, not base64 characters.
+              'sent_bytes': sent,
               'bytes': usable.fold<int>(0, (sum, b) => sum + b.length),
             },
           ),

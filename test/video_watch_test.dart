@@ -154,6 +154,49 @@ void main() {
     });
   });
 
+  group('what is worth continuing', () {
+    test('most recently watched comes first', () async {
+      // The order the Continue watching shelf is drawn in, and the
+      // only record of it - nothing here stores a timestamp, so the
+      // map's own order has to carry it.
+      await WatchProgress.save(postId: 'a', seconds: 30, durationSeconds: 600);
+      await WatchProgress.save(postId: 'b', seconds: 30, durationSeconds: 600);
+      await WatchProgress.save(postId: 'c', seconds: 30, durationSeconds: 600);
+
+      expect(await WatchProgress.resumable(), ['c', 'b', 'a']);
+    });
+
+    test('watching something again moves it to the front', () async {
+      await WatchProgress.save(postId: 'a', seconds: 30, durationSeconds: 600);
+      await WatchProgress.save(postId: 'b', seconds: 30, durationSeconds: 600);
+
+      // Going back to the older one makes it the newest thing again.
+      // Without the re-insert in _touch it would keep its original
+      // place and the shelf would be in the wrong order.
+      await WatchProgress.save(postId: 'a', seconds: 90, durationSeconds: 600);
+
+      expect(await WatchProgress.resumable(), ['a', 'b']);
+    });
+
+    test('a finished video is not offered to continue', () async {
+      await WatchProgress.save(postId: 'a', seconds: 30, durationSeconds: 600);
+      await WatchProgress.save(
+        postId: 'b',
+        seconds: 595,
+        durationSeconds: 600,
+      );
+
+      // 'b' is still REMEMBERED - that is what draws its Watched
+      // note - but there is nothing left of it to continue.
+      expect(await WatchProgress.resumable(), ['a']);
+      expect((await WatchProgress.positions())['b'], WatchProgress.finished);
+    });
+
+    test('nothing watched is an empty list, not a surprise', () async {
+      expect(await WatchProgress.resumable(), isEmpty);
+    });
+  });
+
   group('several videos', () {
     test('are kept apart', () async {
       await WatchProgress.save(postId: 'a', seconds: 30, durationSeconds: 600);

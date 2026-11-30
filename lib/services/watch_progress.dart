@@ -113,6 +113,30 @@ class WatchProgress {
   /// Everything known, for drawing progress bars on a row of cards.
   static Future<Map<String, int>> positions() => _all();
 
+  /// The videos worth offering to continue, most recently watched
+  /// first.
+  ///
+  /// ── WHERE THE ORDER COMES FROM ─────────────────────────────────
+  ///
+  /// The map, which [_touch] keeps in least-recently-written order.
+  /// That is the only record of WHEN anything was watched - nothing
+  /// here stores a timestamp - and it is enough, because the question
+  /// this answers is "what was I last in the middle of", not "when
+  /// exactly".
+  ///
+  /// [finished] is excluded by the same bound that excludes a
+  /// position of three seconds: there is nothing to continue in
+  /// either case. A finished video belongs in a history, which is a
+  /// different list and a different question.
+  static Future<List<String>> resumable() async {
+    final all = await _all();
+
+    return [
+      for (final entry in all.entries)
+        if (entry.value >= _minimumSeconds) entry.key,
+    ].reversed.toList();
+  }
+
   /// Records where they got to.
   ///
   /// Called often - once every few seconds while something plays - so

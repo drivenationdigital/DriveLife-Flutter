@@ -133,7 +133,20 @@ class PendingImagesResponse {
       data: ((json['data'] as List<dynamic>?) ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(PendingImage.fromJson)
-          .where((image) => image.id.isNotEmpty)
+          // ── DROPPED ONLY IF IT CANNOT BE IDENTIFIED AT ALL ────
+          //
+          // This was `image.id.isNotEmpty`, which assumes every row
+          // is a recognition row keyed by its Cloudflare media id.
+          // Gallery and post tags are not: they are rows in their own
+          // tables, identified by source and tagId, and a photo
+          // record that has gone missing leaves them with a blank
+          // media id and nothing else wrong.
+          //
+          // Filtering on the media id alone therefore threw away
+          // tags the server had correctly returned, silently, after
+          // the count had already been shown to the person. A row is
+          // worth keeping if ANY of its identities survived.
+          .where((image) => image.id.isNotEmpty || (image.tagId ?? 0) > 0)
           .toList(),
       pending: _asInt(counts['pending']),
       accepted: _asInt(counts['accepted']),

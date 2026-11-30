@@ -18,6 +18,7 @@ import 'package:drivelife/screens/events/event_admin_view_screen.dart';
 import 'package:drivelife/screens/events/event_detail_screen.dart';
 import 'package:drivelife/screens/garage/garage_list_screen.dart';
 import 'package:drivelife/screens/tracks/view_track_screen.dart';
+import 'package:drivelife/screens/media/video_link_screen.dart';
 import 'package:drivelife/screens/media/images_of_you_screen.dart';
 import 'package:drivelife/screens/media/media_screen.dart';
 import 'package:drivelife/screens/garage/vehicle_detail_screen.dart';
@@ -82,6 +83,13 @@ class AppRoutes {
   /// notification router does not have to import a screen.
   static const String postTags = '/post-tags';
   static const String vehicleDetail = '/vehicle-detail';
+
+  /// One video, opened from a shared link.
+  ///
+  /// Everything in the app pushes [VideoWatchScreen] directly, because
+  /// it already holds the video. A link holds an id and nothing else,
+  /// so this route is the one path that has to fetch first.
+  static const String videoDetail = '/video-detail';
   static const String points = '/points';
   static const String guess = '/guess';
 
@@ -419,6 +427,9 @@ class AppRoutes {
       case vehicleDetail:
         final args = settings.arguments as Map<String, dynamic>;
         return _slide(VehicleDetailScreen(garageId: args['garageId']));
+      case videoDetail:
+        final args = settings.arguments as Map<String, dynamic>;
+        return _slide(VideoLinkScreen(postId: '${args['postId']}'));
       default:
         debugPrint('⚠️ [AppRoutes] No route defined for: ${settings.name}');
         return _slide(

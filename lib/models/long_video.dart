@@ -101,6 +101,12 @@ class LongVideo {
   /// server sends the URL without the id.
   final String youtubeId;
 
+  /// The channel this came from, for the Subscribe link.
+  ///
+  /// Empty for a DriveLife upload, which has no channel - the screens
+  /// hide the link rather than offering one that goes nowhere.
+  final String creatorChannelUrl;
+
   const LongVideo({
     required this.postId,
     required this.title,
@@ -119,6 +125,7 @@ class LongVideo {
     this.hasCustomThumbnail = false,
     this.source = 'cloudflare',
     this.youtubeId = '',
+    this.creatorChannelUrl = '',
     this.isPodcast = false,
     this.isFeatured = false,
     this.isShort = false,
@@ -211,6 +218,7 @@ class LongVideo {
       hasCustomThumbnail: hasCustomThumbnail,
       source: source,
       youtubeId: youtubeId,
+      creatorChannelUrl: creatorChannelUrl,
       isPodcast: isPodcast,
       isFeatured: isFeatured,
       isShort: isShort,
@@ -263,6 +271,7 @@ class LongVideo {
           ? 'cloudflare'
           : '${json['source'] ?? 'cloudflare'}'.trim(),
       youtubeId: '${json['youtube_id'] ?? ''}'.trim(),
+      creatorChannelUrl: '${json['creator_channel_url'] ?? ''}'.trim(),
       isPodcast: asBool(json['is_podcast']),
       isFeatured: asBool(json['is_featured']),
       isShort: asBool(json['is_short']),

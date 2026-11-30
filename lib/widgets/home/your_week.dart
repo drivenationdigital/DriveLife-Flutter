@@ -1984,8 +1984,8 @@ class YourWeekPanelState extends State<YourWeekPanel> {
               ),
 
               // What the card is FOR: whether there is anything to do.
-              // "Closes 7pm" on a game already guessed would invite a
-              // tap that cannot change anything.
+              // A closing time on a game already guessed would invite
+              // a tap that cannot change anything.
               Positioned(
                 top: 12,
                 right: 12,
@@ -2081,9 +2081,21 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     }
 
     if (game.hasPlayed) return 'Guessed';
-    if (!game.isOpen) return 'Opens 7am';
 
-    return 'Closes 7pm';
+    // ── THE HOURS COME FROM THE GAME ─────────────────────────────
+    //
+    // These were "Opens 7am" and "Closes 7pm", written out. The hours
+    // live on each puzzle's row and are set when it is scheduled, so
+    // moving the game to 8am and 8pm left this badge insisting on 7 -
+    // see the note at the top of guess_screen.dart.
+    //
+    // Without a time the badge says the state alone, which is what it
+    // is really for: whether there is anything to do.
+    if (!game.isOpen) {
+      return game.opensLabel.isEmpty ? 'Not open yet' : 'Opens ${game.opensLabel}';
+    }
+
+    return game.closesLabel.isEmpty ? 'Open' : 'Closes ${game.closesLabel}';
   }
 
   /// Grey bars in the shape of what is coming.

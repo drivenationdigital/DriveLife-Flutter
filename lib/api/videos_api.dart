@@ -95,6 +95,14 @@ class VideosAPI {
     bool following = false,
     /// true for Shorts only, false to leave them out, null for both.
     bool? shorts,
+
+    /// Specific post ids, for a list the app already knows the shape
+    /// of - Continue watching, which holds ids and nothing else.
+    ///
+    /// The server does not honour the ORDER of these. It cannot: the
+    /// order that matters here is when each one was last watched,
+    /// which only the device knows. Sort the result yourself.
+    List<String>? ids,
   }) async {
     final term = search?.trim() ?? '';
 
@@ -111,6 +119,7 @@ class VideosAPI {
         if (home) 'home': '1',
         if (following) 'following': '1',
         if (shorts != null) 'shorts': shorts ? '1' : '0',
+        if (ids != null && ids.isNotEmpty) 'ids': ids.join(','),
       },
     );
 

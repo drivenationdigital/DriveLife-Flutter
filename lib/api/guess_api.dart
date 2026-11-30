@@ -17,6 +17,50 @@ class GuessGame {
   final bool isClosed;
   final int points;
 
+  /// When today's puzzle opens and closes.
+  ///
+  /// ── WHY THESE ARE READ AND NOT ASSUMED ─────────────────────────
+  ///
+  /// Every label about the clock used to be a hardcoded "7am" or
+  /// "7pm" - about ten of them across this screen and the home card.
+  /// The hours are not a constant: they are two columns on each
+  /// game's row, set when it is scheduled, and the server has been
+  /// sending them all along in opens_at and closes_at. The app
+  /// simply never read them.
+  ///
+  /// So moving the game to 8am and 8pm changed when it opened and
+  /// left every sentence about it saying 7, which is worse than
+  /// either time on its own - the app contradicting itself about the
+  /// one fact the screen exists to convey.
+  ///
+  /// Null when a server older than this does not send them. Every
+  /// label falls back to naming no time at all rather than guessing
+  /// one, because a sentence with no hour in it is merely vague and
+  /// a sentence with the wrong hour is wrong.
+  final DateTime? opensAt;
+  final DateTime? closesAt;
+
+  /// "8am", "7:30pm" - the clock as a person would say it.
+  ///
+  /// Empty when the time is unknown, which every caller treats as
+  /// "leave the hour out of the sentence".
+  static String clockLabel(DateTime? at) {
+    if (at == null) return '';
+
+    final hour = at.hour % 12 == 0 ? 12 : at.hour % 12;
+    final suffix = at.hour < 12 ? 'am' : 'pm';
+
+    // Minutes only when there are any. "8:00pm" is how a machine
+    // says it; nobody writing the sentence by hand would.
+    return at.minute == 0
+        ? '$hour$suffix'
+        : '$hour:${at.minute.toString().padLeft(2, '0')}$suffix';
+  }
+
+  String get opensLabel => clockLabel(opensAt);
+
+  String get closesLabel => clockLabel(closesAt);
+
   /// The game's number, as shown on the home card: "#214".
   ///
   /// The server sends the row id. One game per date means ids run with
@@ -61,6 +105,8 @@ class GuessGame {
     required this.options,
     required this.isOpen,
     required this.isClosed,
+    this.opensAt,
+    this.closesAt,
     required this.points,
     this.number = 0,
     this.guessCount = 0,
@@ -108,6 +154,16 @@ class GuessGame {
     return const [];
   }
 
+  /// 'Y-m-d H:i:s' from the server, or null if it is missing or
+  /// unparseable - see the note on [opensAt].
+  static DateTime? _time(Object? value) {
+    final text = '${value ?? ''}'.trim();
+
+    if (text.isEmpty) return null;
+
+    return DateTime.tryParse(text.replaceFirst(' ', 'T'));
+  }
+
   factory GuessGame.fromMap(Map<String, dynamic> map) => GuessGame(
     id: _int(map['id']),
     date: '${map['date'] ?? ''}',
@@ -115,6 +171,12 @@ class GuessGame {
     options: _options(map['options']),
     isOpen: map['is_open'] == true,
     isClosed: map['is_closed'] == true,
+    // Site-local wall clock strings, 'Y-m-d H:i:s'. Parsed as local
+    // rather than UTC on purpose: they are the times the game is
+    // advertised at, not instants, and "closes at 8pm" has to read
+    // as 8pm to everybody.
+    opensAt: _time(map['opens_at']),
+    closesAt: _time(map['closes_at']),
     // 50, matching guess_correct in dl_points_rules(). Only reached
     // when the server sends no 'points' at all — but a fallback that
     // overstates the reward is the exact thing being guarded against.

@@ -11,8 +11,32 @@ import 'package:provider/provider.dart';
 
 /// Guess the car.
 ///
-/// One puzzle a day, four options, one guess, locked in. Opens at 7am,
-/// closes at 7pm, and the answer is revealed to everybody at once.
+/// " at 8pm", or nothing at all when the time is unknown.
+///
+/// A joiner rather than a plain interpolation, so each sentence reads
+/// correctly BOTH ways: "Answer revealed at 8pm" and, against a
+/// server that did not send the time, "Answer revealed". Writing
+/// that condition out at every call site is where a stray " at ."
+/// comes from.
+String _at(String? label) =>
+    label == null || label.isEmpty ? '' : ' at $label';
+
+/// One puzzle a day, four options, one guess, locked in. The answer is
+/// revealed to everybody at once when it closes.
+///
+/// ── NO HOUR IS WRITTEN DOWN IN THIS FILE ────────────────────────────
+///
+/// It used to say "opens at 7am, closes at 7pm", and so did about ten
+/// sentences below. Those hours are not a property of the game: they
+/// are two columns on each puzzle's row, set when it is scheduled.
+/// Moving the game to 8am and 8pm therefore changed the behaviour and
+/// left every sentence here claiming 7 - the screen contradicting
+/// itself about the single fact it exists to convey.
+///
+/// Every label now reads [GuessGame.closesLabel] or
+/// [GuessGame.opensLabel], which come from the row. Where the time is
+/// not known those are empty and the sentence is written to survive
+/// that, so it is vague rather than wrong.
 ///
 /// The server never sends the answer before close, so there is nothing
 /// in this file that could leak it — `game.answer` is simply null until
@@ -192,9 +216,10 @@ class _GuessScreenState extends State<GuessScreen>
       SnackBar(
         content: Text(
           run >= 2
-              ? 'Locked in — day $run of your streak. The answer is '
-                    'revealed at 7pm.'
-              : 'Locked in. The answer is revealed at 7pm.',
+              ? 'Locked in - day $run of your streak. The answer is '
+                    'revealed${_at(played.game?.closesLabel)}.'
+              : 'Locked in. The answer is '
+                    'revealed${_at(played.game?.closesLabel)}.',
         ),
         behavior: SnackBarBehavior.floating,
       ),
@@ -422,8 +447,9 @@ class _GuessScreenState extends State<GuessScreen>
         : game.isClosed
         ? 'The results are in for today\'s Guess the car on DriveLife. '
               'Think you would have got it?'
-        : "Today's Guess the car is up on DriveLife. "
-              'You have until 7pm.';
+        : "Today's Guess the car is up on DriveLife."
+              '${game.closesLabel.isEmpty ? '' : ' You have until '
+                  '${game.closesLabel}.'}';
 
     await SharePlus.instance.share(
       ShareParams(
@@ -692,7 +718,9 @@ class _GuessScreenState extends State<GuessScreen>
                   ),
                 ),
                 Text(
-                  game.isClosed ? 'Closed' : 'Closes 7pm',
+                  game.isClosed
+                      ? 'Closed'
+                      : 'Closes${_at(game.closesLabel)}',
                   style: TextStyle(fontSize: 14.5, color: Colors.grey.shade500),
                 ),
               ],
@@ -772,7 +800,7 @@ class _GuessScreenState extends State<GuessScreen>
                 Expanded(
                   child: Text(
                     !game.isClosed
-                        ? 'Answer revealed at 7pm'
+                        ? 'Answer revealed${_at(game.closesLabel)}'
                         : _revealed.contains(game.id)
                         ? 'Answer: ${game.answer ?? '—'}'
                         : 'Tap reveal to see the answer',
@@ -898,7 +926,9 @@ class _GuessScreenState extends State<GuessScreen>
             ? (game.myCorrect == true ? 'You got it right' : 'Not this time')
             : 'The results are in',
       (true, false) => 'You did not play today',
-      (false, true) => 'Locked in — back at 7pm',
+      (false, true) => game.closesLabel.isEmpty
+          ? 'Locked in - back later'
+          : 'Locked in - back at ${game.closesLabel}',
       (false, false) => 'Pick one below',
     };
 
@@ -1261,7 +1291,7 @@ class _GuessScreenState extends State<GuessScreen>
           Expanded(
             child: Text(
               "Today's results are pending. Standings update when the "
-              'answer is revealed at 7pm.',
+              'answer is revealed${_at(_today?.closesLabel)}.',
               style: TextStyle(
                 fontSize: 13.5,
                 height: 1.35,
@@ -1307,7 +1337,8 @@ class _GuessScreenState extends State<GuessScreen>
               padding: const EdgeInsets.symmetric(horizontal: 36),
               child: Text(
                 _resultsPending
-                    ? 'The first standings appear once today closes at 7pm.'
+                    ? 'The first standings appear once today '
+                          'closes${_at(_today?.closesLabel)}.'
                     : 'Nobody has guessed right yet. Be the first.',
                 textAlign: TextAlign.center,
                 style: TextStyle(

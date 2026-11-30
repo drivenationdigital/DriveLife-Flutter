@@ -557,7 +557,10 @@ class _CreatorScreenState extends State<CreatorScreen> {
 
     if (when.isNotEmpty) parts.add(when);
 
-    if (video.viewLabel.isNotEmpty) parts.add(video.viewLabel);
+    // No view count here either - see the note in
+    // video_watch_screen's author row. It is OUR play count, and on
+    // a creator's own page a number far below their YouTube one is
+    // the worst place to show it.
 
     return parts.join(' · ');
   }
