@@ -237,7 +237,7 @@ class UploadPostProvider with ChangeNotifier {
     // Pass postId in payload so we can navigate to it 👇
     await _notificationsPlugin.show(
       uploadId.hashCode,
-      success ? '✅ Upload Complete' : '❌ Upload Failed',
+      success ? 'Upload Complete' : 'Upload Failed',
       message,
       details,
       payload: postId != null ? 'post:$postId' : null,

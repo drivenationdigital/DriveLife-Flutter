@@ -9,6 +9,7 @@ import 'package:drivelife/services/watch_progress.dart';
 import 'package:drivelife/theme/dl_type.dart';
 import 'package:drivelife/widgets/media/video_list_row.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -157,6 +158,12 @@ class _CreatorScreenState extends State<CreatorScreen> {
     if (_following) return;
 
     final wanted = !_creator.isFollowing;
+
+    // Felt before it is seen. The button changes state optimistically
+    // and the server is told afterwards, so the tap has no other
+    // confirmation until the Watch tab reorders itself - which is on
+    // a screen you are not looking at.
+    HapticFeedback.mediumImpact();
 
     setState(() {
       _following = true;
@@ -345,13 +352,17 @@ class _CreatorScreenState extends State<CreatorScreen> {
                         // down.
                         //
                         // Favourite says what it actually does: puts
-                        // them on the front of your Watch tab. The
-                        // star carries the same meaning without a
-                        // word, which the tick never did.
-                        Icon(Icons.star_rounded, size: 21),
+                        // them on the front of your Watch tab.
+                        //
+                        // The word does not change with the state, only
+                        // the mark does: a star to add one, a tick once
+                        // it is done. "Favourite" and "Favourited" one
+                        // after the other differ by two letters, which
+                        // is not enough to read at a glance. A tick is.
+                        Icon(Icons.check_rounded, size: 21),
                         SizedBox(width: 8),
                         Text(
-                          'Favourited',
+                          'Favourite',
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,

@@ -187,10 +187,6 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
 
   late LongVideo _video;
 
-  /// Where they were when the screen opened, so the "resumed from"
-  /// note can say so without reading the live position.
-  int? _resumedFrom;
-
   /// Throttles saving. The position listener fires many times a
   /// second; the store only wants whole seconds that have changed.
   int _lastSaved = -1;
@@ -570,7 +566,6 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
 
     if (resume != null && resume > 0 && resume < total - 5) {
       await controller.seekTo(Duration(seconds: resume));
-      _resumedFrom = resume;
     }
 
     controller.addListener(_onTick);
@@ -707,8 +702,6 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
         videoStateUpdateInterval: 200,
       ),
     );
-
-    if (usable) _resumedFrom = resume;
 
     _ytPositionSub = controller.videoStateStream.listen(_onYoutubePosition);
     _ytValueSub = controller.stream.listen(_onYoutubeValue);
@@ -1393,17 +1386,6 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
     );
   }
 
-  Future<void> _restart() async {
-    if (!_ready) return;
-
-    await WatchProgress.clear(_video.postId);
-    await _playerSeek(Duration.zero);
-
-    if (mounted) setState(() => _resumedFrom = null);
-
-    await _playerPlay();
-  }
-
   Future<void> _like() async {
     // Optimistic: the count moves on the tap. A like that waits for a
     // round trip reads as a button that did not work.
@@ -1575,45 +1557,6 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
                       _scrubber(),
                       const SizedBox(height: 2),
                       _transportRow(theme),
-                      // Where they came back in, and a way not to.
-                      //
-                      // Start again lost its home when the social row
-                      // went; this is where it belonged all along, next
-                      // to the sentence it answers.
-                      if (_resumedFrom != null) ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Resumed from '
-                                '${LongVideo.formatPosition(_resumedFrom!)}',
-                                style: TextStyle(
-                                  color: theme.subtextColor,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                            InkWell(
-                              onTap: _restart,
-                              borderRadius: BorderRadius.circular(6),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 4,
-                                ),
-                                child: Text(
-                                  'Start again',
-                                  style: TextStyle(
-                                    color: theme.subtextColor,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
                       const SizedBox(height: 18),
                       // A line, because the two halves of this page are
                       // different things: above it is the player, below
@@ -1682,7 +1625,6 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ],
                       ],
                       // ── AFTER THE DESCRIPTION, BEFORE THE COMMENTS ──
                       //
@@ -3029,9 +2971,27 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
             onTap: _openComments,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(
-                'No comments yet. Be the first.',
-                style: TextStyle(color: theme.subtextColor, fontSize: 13.5),
+              // Gold on the half that is the invitation, because the
+              // whole row is tappable and nothing said so. The first
+              // sentence is a statement and stays quiet; the second is
+              // the thing to tap, and now looks like it.
+              child: Text.rich(
+                TextSpan(
+                  style: TextStyle(
+                    color: theme.subtextColor,
+                    fontSize: 13.5,
+                  ),
+                  children: [
+                    const TextSpan(text: 'No comments yet. '),
+                    TextSpan(
+                      text: 'Be the first.',
+                      style: TextStyle(
+                        color: theme.primaryColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           )

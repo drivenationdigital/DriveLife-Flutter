@@ -124,3 +124,33 @@ PostTagPlan planPostTags({
 }
 
 String _key(TaggedEntity t) => '${t.type}:${t.id}';
+
+/// The tags on screen that the server has never been told about.
+///
+/// -- WHY THIS EXISTS -------------------------------------------------
+///
+/// Reloading a post's tags rebuilds the screen's lists from the
+/// server's answer. Anything held that the server has not got is
+/// therefore dropped - and a vehicle the scan has just found is exactly
+/// that: in the list, drawn as a chip, and not yet written anywhere.
+///
+/// So going to photo tagging and coming back made an auto-tagged
+/// vehicle vanish, and reopening the screen brought it back, because
+/// reopening runs the scan again and finds it a second time.
+///
+/// -- AND WHY IT IS NOT SIMPLY "KEEP EVERYTHING MISSING" --------------
+///
+/// A tag that WAS on the server and is not any more was removed on
+/// purpose. Putting those back would undo every removal on the next
+/// reload, which is the same bug pointing the other way.
+///
+/// [tagIds] is what the server was last known to hold, keyed
+/// 'type:entityId'. Absent from it means never written; present and
+/// now missing means deleted. Only the first kind survives.
+List<TaggedEntity> unsavedTags(
+  Iterable<TaggedEntity> held,
+  Map<String, int> tagIds,
+) => [
+  for (final tag in held)
+    if (!tagIds.containsKey(_key(tag))) tag,
+];

@@ -125,20 +125,21 @@ class _PostTaggingScreenState extends State<PostTaggingScreen> {
             ),
           ),
           actions: [
-            // Only once there is a post. While it uploads there is
-            // nothing to be done, and a button that does nothing is
-            // worse than no button.
-            if (finished)
+            // -- ONLY WHEN IT FAILED --------------------------
+            //
+            // A successful upload shows POST ADDED for a beat and then
+            // moves on by itself, so the button was a second way to do
+            // what was about to happen anyway - on screen just long
+            // enough to be aimed at and then gone.
+            //
+            // A failure does not move on. That is the one state with
+            // somewhere to go and no way of getting there, so that is
+            // the only state with a button.
+            if (failed)
               Padding(
                 padding: const EdgeInsets.fromLTRB(0, 8, 14, 8),
                 child: FilledButton(
-                  // The same place the pause leads, so tapping it skips
-                  // the beat rather than taking a different route. Only
-                  // a failed upload has nothing to tag, and that is the
-                  // one case where Done means leave.
-                  onPressed: (!failed && postId > 0)
-                      ? () => _openTags(postId)
-                      : _leave,
+                  onPressed: _leave,
                   style: FilledButton.styleFrom(
                     backgroundColor: _gold,
                     foregroundColor: Colors.white,
@@ -146,7 +147,10 @@ class _PostTaggingScreenState extends State<PostTaggingScreen> {
                     shape: const StadiumBorder(),
                   ),
                   child: const Text(
-                    'Done',
+                    // Not "Done" - nothing was. The post did not
+                    // happen, and this is the way back to the feed to
+                    // try it again.
+                    'Close',
                     style: TextStyle(
                       fontSize: 15.5,
                       fontWeight: FontWeight.w600,

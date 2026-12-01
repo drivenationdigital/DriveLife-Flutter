@@ -3108,7 +3108,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
                         keyboardType: TextInputType.number,
                         maxLength: 4,
                         decoration: _dec(
-                          'Year of manufacture',
+                          'Year',
                           hint: 'e.g. 1972',
                         ).copyWith(counterText: ''),
                         validator: (value) {
@@ -3554,11 +3554,11 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
           const SizedBox(height: 8),
           const Center(
             child: Text(
-              // It usually is a few seconds, and when it is not, the
-              // old line read as a promise being broken. This one is
-              // true either way and points at the button in the corner
-              // rather than leaving it to be found.
-              'Usually a few seconds — or skip and fill it in yourself.',
+              // No number in it. Any figure here is a promise that
+              // a slow connection breaks, and the Skip button in the
+              // corner is the answer for anybody who has waited long
+              // enough to go looking for one.
+              "Sit tight, this won't take long",
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 15, color: Color(0xFF6B6B6B)),
             ),
