@@ -207,6 +207,38 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   /// is.
   static const int _scanPhotoLimit = 2;
 
+  /// Cloudflare ids for the photographs this scan uploaded, keyed by
+  /// the path of the file each came from.
+  ///
+  /// ── WHY IT IS KEYED BY FILE ────────────────────────────────────
+  ///
+  /// So the gallery save can tell which pictures are already on
+  /// Cloudflare. It used to be a plain list, and _saveGallery
+  /// uploaded every pick from scratch - so the two the scan had
+  /// already sent went up a SECOND time, the vehicle got the second
+  /// copies, and the first pair were left on the account with their
+  /// dl_temp_images rows already deleted by the claim. Permanent
+  /// orphans, made by the very step meant to prevent them.
+  ///
+  /// Sent with the vehicle so the server can release the rows, and
+  /// read by _saveGallery so nothing is uploaded twice.
+  ///
+  /// Empty when the scan fell back to sending bytes, which stores
+  /// nothing and so has nothing to release or reuse.
+  final Map<String, String> _scanMediaIds = {};
+
+  /// Whether the vehicle has been created.
+  ///
+  /// Once it has, the scan photographs belong to it and nothing on
+  /// this screen may delete them - see _popsFreely and _leave.
+  ///
+  /// This is a flag rather than an empty map because _saveGallery
+  /// still needs to read the map afterwards, to recognise the
+  /// pictures it has already uploaded. Emptying it was the first
+  /// attempt and it quietly undid the reuse: the save ran after the
+  /// create, found nothing, and uploaded everything again.
+  bool _vehicleCreated = false;
+
   /// How many photographs the plate pass reads.
   ///
   /// The plate is on one end of the car, so a second angle is often
@@ -799,6 +831,18 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
       payload['cover_photo'] = _existingImageUrl;
     }
 
+    // ── RELEASE THE SCAN PHOTOGRAPHS ─────────────────────────────
+    //
+    // The server deletes their dl_temp_images rows, which is what
+    // stops them being reaped an hour from now. The images stay -
+    // they belong to this vehicle as of this request.
+    //
+    // Only on create. Editing an existing vehicle never scanned
+    // anything into that table, so there is nothing to release.
+    if (!_isEditMode && _scanMediaIds.isNotEmpty) {
+      payload['temp_media_ids'] = _scanMediaIds.values.join(',');
+    }
+
     setState(() {
       _saving = true;
       _isUploading = true;
@@ -846,6 +890,20 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
           _isEditMode ? 'Failed to update vehicle' : 'Failed to add vehicle',
         );
       }
+
+      // ── THE VEHICLE EXISTS, SO NOTHING HERE IS TEMPORARY ───────
+      //
+      // Set the instant the create succeeds. Everything that deletes
+      // scan photographs checks this first, so setting it is what
+      // makes it impossible to delete the pictures of a car that has
+      // just been added - the leave prompt has nothing to offer, and
+      // the pop guard lets the screen close without asking.
+      //
+      // The server refuses as well: release only touches rows that
+      // are still unclaimed, and creating the vehicle claimed them.
+      // Two guards for one mistake, because that mistake destroys
+      // somebody's photographs and cannot be undone.
+      _vehicleCreated = true;
 
       _toast(
         _isEditMode
@@ -1038,10 +1096,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
           ),
         ),
       ),
-      suffixIconConstraints: const BoxConstraints(
-        minWidth: 44,
-        minHeight: 44,
-      ),
+      suffixIconConstraints: const BoxConstraints(minWidth: 44, minHeight: 44),
     );
   }
 
@@ -1337,10 +1392,10 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   /// Mutates [photos] and records what it did in [attempts], which
   /// is what the failure report sends.
   Future<void> _fitScanPayload(
-    List<Uint8List> photos,
+    List<({String key, Uint8List bytes})> photos,
     List<Map<String, Object>> attempts,
   ) async {
-    int total() => photos.fold(0, (sum, p) => sum + p.length);
+    int total() => photos.fold(0, (sum, p) => sum + p.bytes.length);
 
     if (photos.isEmpty || total() <= _scanPayloadCeiling) return;
 
@@ -1350,7 +1405,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
       for (var i = 0; i < photos.length; i++) {
         try {
           final smaller = await FlutterImageCompress.compressWithList(
-            photos[i],
+            photos[i].bytes,
             minWidth: step.size,
             minHeight: step.size,
             quality: step.quality,
@@ -1359,8 +1414,8 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
           // Only when it actually helped. A re-encode can come back
           // LARGER than it went in, and keeping that would make the
           // next step start from a worse place.
-          if (smaller.isNotEmpty && smaller.length < photos[i].length) {
-            photos[i] = smaller;
+          if (smaller.isNotEmpty && smaller.length < photos[i].bytes.length) {
+            photos[i] = (key: photos[i].key, bytes: smaller);
           }
         } catch (e) {
           debugPrint('[AddVehicle] shrink to ${step.size} failed: $e');
@@ -1386,10 +1441,10 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
     // refused tells the person nothing except that it failed, and
     // the empty-handed path below at least says what happened to
     // each photograph.
-    if (photos.length == 1 && photos.first.length > _scanPayloadCeiling) {
+    if (photos.length == 1 && photos.first.bytes.length > _scanPayloadCeiling) {
       debugPrint(
-        '[AddVehicle] one photo is ${photos.first.length} bytes and will '
-        'not compress - dropping it rather than being refused',
+        '[AddVehicle] one photo is ${photos.first.bytes.length} bytes and '
+        'will not compress - dropping it rather than being refused',
       );
 
       photos.clear();
@@ -1420,11 +1475,14 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
       _scanSkipped = false;
     });
 
-    final photos = <Uint8List>[];
+    // Paired with the file each came from, so an upload can be
+    // looked up by path later - see _scanMediaIds. A plain list of
+    // bytes loses that the moment one fails to compress and the
+    // indexes stop lining up.
+    final photos = <({String key, Uint8List bytes})>[];
 
     /// What happened to each photograph, for the failure report.
     final attempts = <Map<String, Object>>[];
-
 
     for (final file in _galleryPicks.take(_scanPhotoLimit)) {
       Uint8List? bytes;
@@ -1521,7 +1579,9 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
         'sent': bytes?.length ?? 0,
       });
 
-      if (bytes != null && bytes.isNotEmpty) photos.add(bytes);
+      if (bytes != null && bytes.isNotEmpty) {
+        photos.add((key: file.path, bytes: bytes));
+      }
 
       if (mounted) setState(() => _scanUploaded++);
     }
@@ -1529,11 +1589,12 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
     // ── AND NOW MAKE IT FIT ──────────────────────────────────────
     //
     // Everything above is about getting SOMETHING out of each
-    // photograph. This is about the request as a whole: two photos
-    // that each compressed fine can still add up to more than the
-    // server will accept, and it answers 413 without reading any of
-    // it.
-    await _fitScanPayload(photos, attempts);
+    // photograph. The whole-request budget used to be applied here
+    // too - and it is now applied only on the fallback path, because
+    // Cloudflare takes up to 10MB and shrinking a photograph before
+    // sending it there degrades what the scan sees for nothing.
+    //
+    // See the call in the fallback branch below.
 
     if (photos.isEmpty) {
       debugPrint(
@@ -1554,17 +1615,49 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
         AppLogger.logError(
           error: 'vehicle scan prepared no photographs',
           context: 'add_vehicle.scan',
-          meta: {
-            'picked': _galleryPicks.length,
-            'attempts': attempts,
-          },
+          meta: {'picked': _galleryPicks.length, 'attempts': attempts},
         ),
       );
     }
 
     if (mounted) setState(() => _scanIdentifying = true);
 
-    final guess = await GarageAPI.identifyVehicle(photos);
+    // ── CLOUDFLARE FIRST, BYTES AS THE FALLBACK ──────────────────
+    //
+    // Uploading to Cloudflare and sending ids is the path with no
+    // size limit on it: nothing about the photographs touches our
+    // web server's body limit, which is where the 413s came from.
+    //
+    // The old path is kept, not deleted, and runs when an upload
+    // fails - a flaky connection on the Cloudflare leg should cost a
+    // slower scan, not no scan. Both ask the same endpoint the same
+    // question.
+    final mediaIds = await GarageAPI.uploadScanPhotos(photos);
+
+    // Held so creating the vehicle can release them. An add that is
+    // abandoned sends nothing, which is the point: the server
+    // expires them on its own - see temp-images.php.
+    _scanMediaIds
+      ..clear()
+      ..addAll(mediaIds);
+
+    if (mediaIds.isEmpty) {
+      // Falling back to sending the bytes, which is the path with a
+      // size limit on it - so now the budget applies. Two photos that
+      // each compressed fine can still add up to more than the server
+      // will accept, and it answers 413 without reading any of it.
+      await _fitScanPayload(photos, attempts);
+    }
+
+    final guess = mediaIds.isEmpty
+        // Only the bytes are needed here; the keys existed to match
+        // uploads to files, and there are no uploads.
+        ? await GarageAPI.identifyVehicle(
+            [for (final photo in photos) photo.bytes],
+          )
+        : await GarageAPI.identifyVehicleFromMedia(
+            mediaIds.values.toList(),
+          );
 
     if (!mounted) return;
 
@@ -1817,6 +1910,27 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
     final added = <String>[];
 
     for (final file in _galleryPicks) {
+      // ── ALREADY UP THERE? USE IT ─────────────────────────────
+      //
+      // The scan uploads the first couple of picks to Cloudflare to
+      // work out what the car is. This used to upload every pick
+      // from scratch, so those two went up a SECOND time: the
+      // vehicle got the second copies, and the first pair sat on the
+      // account with their dl_temp_images rows already deleted by
+      // the claim - orphaned permanently, by the step meant to stop
+      // orphans.
+      //
+      // Keyed by path, because that is the only thing the two lists
+      // share. Matching by position breaks the moment a photograph
+      // fails to compress and the indexes stop lining up.
+      final existing = _scanMediaIds[file.path];
+
+      if (existing != null) {
+        added.add(existing);
+
+        continue;
+      }
+
       final id = await CloudflareImages.uploadAndGetId(
         bytes: await file.readAsBytes(),
         fileName:
@@ -2572,590 +2686,691 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
         .join(' ');
   }
 
+  /// Whether backing out needs no conversation.
+  ///
+  /// Two reasons it might: there are uploaded photographs that would
+  /// be thrown away, or this is step two of a new add, where back
+  /// means "back to the photographs" rather than "out of the flow".
+  ///
+  /// Editing never qualifies. Nothing in an edit is held in
+  /// dl_temp_images, so there is nothing to lose and nothing to ask
+  /// about.
+  bool get _popsFreely =>
+      (_vehicleCreated || _scanMediaIds.isEmpty) &&
+      (_isEditMode || _step != 2);
+
+  /// Leaves the add, asking first when there is something to lose.
+  ///
+  /// ── WHY IT ASKS ────────────────────────────────────────────────
+  ///
+  /// Only when photographs have been uploaded for the scan and no
+  /// vehicle has been created from them. That is the one state where
+  /// backing out throws something away - everything else on this
+  /// screen is typed and costs nothing to retype.
+  ///
+  /// Silent on the way out otherwise. A confirmation on every back is
+  /// a dialog people learn to dismiss without reading, which makes
+  /// the one that matters invisible.
+  ///
+  /// ── AND WHY IT DELETES THERE AND THEN ──────────────────────────
+  ///
+  /// An hour is a long time to leave a photograph on the account that
+  /// somebody has just said they do not want. The server also expires
+  /// them on a timer, and that stays - this only fires when the app
+  /// is alive to send it, and a force-quit or a flat battery is
+  /// exactly the abandoned add that produced orphans in the first
+  /// place.
+  Future<void> _leave() async {
+    // Nothing to lose: either nothing was uploaded, or the vehicle
+    // now owns what was. The second is the one that matters - without
+    // it, closing this screen after adding a car would offer to
+    // delete its photographs.
+    if (_vehicleCreated || _scanMediaIds.isEmpty) {
+      if (mounted) Navigator.pop(context);
+
+      return;
+    }
+
+    final leaving = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Leave without adding?'),
+        content: Text(
+          _scanMediaIds.length == 1
+              ? 'The photo you uploaded will be deleted.'
+              : 'The ${_scanMediaIds.length} photos you uploaded will be '
+                    'deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep adding'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+
+    if (leaving != true) return;
+
+    // Captured before popping: the list is about to go out of scope
+    // with the screen, and the call outlives both.
+    final ids = _scanMediaIds.values.toList();
+
+    _scanMediaIds.clear();
+
+    if (mounted) Navigator.pop(context);
+
+    // Not awaited before leaving. Deleting two images is two round
+    // trips to Cloudflare, and holding somebody on a screen they have
+    // just asked to leave - to watch it tidy up after itself - is the
+    // thing the expiry exists to make unnecessary.
+    unawaited(GarageAPI.releaseScanPhotos(ids));
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Provider.of<ThemeProvider>(context);
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF6F6F6),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios, color: Colors.black),
-          // Back from the form means back to the photographs, not out
-          // of the flow. Leaving from step two would throw away the
-          // upload that step one just paid for.
-          //
-          // Nothing is undone by going back: the picks, their uploaded
-          // ids and anything already typed all survive, and returning
-          // re-scans only what has not been sent.
-          onPressed: _scanning
-              ? null
-              : () {
-                  if (!_isEditMode && _step == 2) {
-                    setState(() => _step = 1);
-                    return;
-                  }
+    // ── THE SYSTEM BACK, NOT JUST THE BUTTON ─────────────────────
+    //
+    // A swipe on iOS and the back gesture on Android used to leave
+    // without a word, which is the common way out of a screen and
+    // the one the confirmation was missing.
+    //
+    // canPop is false ONLY when there is something to say - see
+    // _popsFreely. Any other time the gesture behaves exactly as it
+    // always has, because a screen that intercepts every back is a
+    // screen that feels stuck.
+    return PopScope(
+      canPop: _popsFreely,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
 
-                  Navigator.pop(context);
-                },
-        ),
-        centerTitle: true,
-        title: Text(
-          _isEditMode ? 'Edit Vehicle' : 'Add Vehicle',
-          style: const TextStyle(
-            color: Colors.black,
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
+        // Step two of a new add goes back to the photographs, the
+        // same as the arrow in the bar. Leaving from here would
+        // throw away the upload that step one just paid for.
+        if (!_isEditMode && _step == 2) {
+          setState(() => _step = 1);
+
+          return;
+        }
+
+        _leave();
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF6F6F6),
+        appBar: AppBar(
+          backgroundColor: Colors.white,
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_ios, color: Colors.black),
+            // Back from the form means back to the photographs, not out
+            // of the flow. Leaving from step two would throw away the
+            // upload that step one just paid for.
+            //
+            // Nothing is undone by going back: the picks, their uploaded
+            // ids and anything already typed all survive, and returning
+            // re-scans only what has not been sent.
+            onPressed: _scanning
+                ? null
+                : () {
+                    if (!_isEditMode && _step == 2) {
+                      setState(() => _step = 1);
+                      return;
+                    }
+
+                    _leave();
+                  },
           ),
-        ),
-        actions: [
-          // The way out of the wait.
-          //
-          // The scan is normally quick, and when it is not there was
-          // nothing to do but watch it — the back button is disabled
-          // here, because leaving would throw away the preparation
-          // step one just paid for. This leaves with the work intact:
-          // it opens the form now and lets the answer catch up.
-          if (_scanning)
-            TextButton(
-              onPressed: _skipScan,
-              child: const Text(
-                'Skip',
-                style: TextStyle(
-                  color: Color(0xFF6B6B6B),
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w600,
+          centerTitle: true,
+          title: Text(
+            _isEditMode ? 'Edit Vehicle' : 'Add Vehicle',
+            style: const TextStyle(
+              color: Colors.black,
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          actions: [
+            // The way out of the wait.
+            //
+            // The scan is normally quick, and when it is not there was
+            // nothing to do but watch it — the back button is disabled
+            // here, because leaving would throw away the preparation
+            // step one just paid for. This leaves with the work intact:
+            // it opens the form now and lets the answer catch up.
+            if (_scanning)
+              TextButton(
+                onPressed: _skipScan,
+                child: const Text(
+                  'Skip',
+                  style: TextStyle(
+                    color: Color(0xFF6B6B6B),
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-            ),
 
-          // Nothing to save until there is a form. On the photographs
-          // step it would be a button that either does nothing or
-          // creates a vehicle with no make, which is worse.
-          if (_onForm && !_scanning)
-            TextButton(
-              onPressed: _saving ? null : _onSave,
-              child: _saving
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Color(0xFFAE9159),
+            // Nothing to save until there is a form. On the photographs
+            // step it would be a button that either does nothing or
+            // creates a vehicle with no make, which is worse.
+            if (_onForm && !_scanning)
+              TextButton(
+                onPressed: _saving ? null : _onSave,
+                child: _saving
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Color(0xFFAE9159),
+                        ),
+                      )
+                    : Text(
+                        _isEditMode ? 'Update' : 'Save',
+                        style: const TextStyle(
+                          color: Colors.black,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    )
-                  : Text(
-                      _isEditMode ? 'Update' : 'Save',
-                      style: const TextStyle(
-                        color: Colors.black,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-            ),
-        ],
-        // Only while adding. Editing is one screen and always was, so a
-        // progress bar over it would be counting to one.
-        bottom: _isEditMode ? null : _stepBar(),
+              ),
+          ],
+          // Only while adding. Editing is one screen and always was, so a
+          // progress bar over it would be counting to one.
+          bottom: _isEditMode ? null : _stepBar(),
+        ),
+        body: _scanning
+            ? _scanningBody()
+            : !_onForm
+            ? _photosBody()
+            : _formBody(theme),
       ),
-      body: _scanning
-          ? _scanningBody()
-          : !_onForm
-          ? _photosBody()
-          : _formBody(theme),
     );
   }
 
   Widget _formBody(ThemeProvider theme) {
     return Stack(
-        children: [
-          SafeArea(
-            child: Form(
-              key: _formKey,
-              child: ListView(
-                padding: const EdgeInsets.only(bottom: 24),
-                children: [
-                  // What the photographs said, and a way to disown it.
-                  if (_guess.hasGuess)
-                    _guessBanner()
-                  else if (_scanFoundNothing)
-                    _scanFailedNote(),
+      children: [
+        SafeArea(
+          child: Form(
+            key: _formKey,
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: 24),
+              children: [
+                // What the photographs said, and a way to disown it.
+                if (_guess.hasGuess)
+                  _guessBanner()
+                else if (_scanFoundNothing)
+                  _scanFailedNote(),
 
-                  // ── ON BOTH STEPS, DELIBERATELY ───────────────
-                  //
-                  // It was step one only, on the reasoning that the
-                  // photographs had already been asked for. That is
-                  // true and it is not the point: step two is where
-                  // somebody checks what the scan made of them, and
-                  // "enter details manually" drops the banner and left
-                  // a form with no sign that any photograph existed.
-                  // Add one more, or swap the cover, and the only way
-                  // back was the Back button.
-                  _sectionTitle('Vehicle Gallery'),
-                  _buildGallerySection(),
+                // ── ON BOTH STEPS, DELIBERATELY ───────────────
+                //
+                // It was step one only, on the reasoning that the
+                // photographs had already been asked for. That is
+                // true and it is not the point: step two is where
+                // somebody checks what the scan made of them, and
+                // "enter details manually" drops the banner and left
+                // a form with no sign that any photograph existed.
+                // Add one more, or swap the cover, and the only way
+                // back was the Back button.
+                _sectionTitle('Vehicle Gallery'),
+                _buildGallerySection(),
 
-                  _sectionTitle('Ownership Type'),
-                  _card(
-                    child: Column(
-                      children: [
-                        DropdownButtonFormField<String>(
-                          initialValue: _ownership,
-                          dropdownColor: Colors.white,
-                          isExpanded: true,
-                          icon: _caret,
-                          decoration: _dec('Ownership *'),
-                          items: [
-                            const DropdownMenuItem(
-                              value: 'current',
-                              child: Text('Current Vehicle'),
-                            ),
-                            const DropdownMenuItem(
-                              value: 'past',
-                              child: Text('Past Vehicle'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'dream_car',
-                              // Still listed when the allowance is used
-                              // up, greyed with the reason beside it.
-                              // Removing the option entirely would just
-                              // raise the question of where it went.
-                              enabled: _canAddDream,
-                              child: Row(
-                                children: [
+                _sectionTitle('Ownership Type'),
+                _card(
+                  child: Column(
+                    children: [
+                      DropdownButtonFormField<String>(
+                        initialValue: _ownership,
+                        dropdownColor: Colors.white,
+                        isExpanded: true,
+                        icon: _caret,
+                        decoration: _dec('Ownership *'),
+                        items: [
+                          const DropdownMenuItem(
+                            value: 'current',
+                            child: Text('Current Vehicle'),
+                          ),
+                          const DropdownMenuItem(
+                            value: 'past',
+                            child: Text('Past Vehicle'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'dream_car',
+                            // Still listed when the allowance is used
+                            // up, greyed with the reason beside it.
+                            // Removing the option entirely would just
+                            // raise the question of where it went.
+                            enabled: _canAddDream,
+                            child: Row(
+                              children: [
+                                Text(
+                                  'Dream Vehicle',
+                                  style: TextStyle(
+                                    color: _canAddDream
+                                        ? null
+                                        : Colors.grey.shade400,
+                                  ),
+                                ),
+                                if (!_canAddDream) ...[
+                                  const SizedBox(width: 8),
                                   Text(
-                                    'Dream Vehicle',
+                                    '$_dreamLimit max reached',
                                     style: TextStyle(
-                                      color: _canAddDream
-                                          ? null
-                                          : Colors.grey.shade400,
+                                      fontSize: 12.5,
+                                      color: Colors.grey.shade400,
                                     ),
                                   ),
-                                  if (!_canAddDream) ...[
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      '$_dreamLimit max reached',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        color: Colors.grey.shade400,
-                                      ),
-                                    ),
-                                  ],
                                 ],
+                              ],
+                            ),
+                          ),
+                        ],
+                        onChanged: (v) {
+                          if (v == null) return;
+
+                          // A disabled DropdownMenuItem cannot be
+                          // tapped, so this is belt and braces for
+                          // the case where the allowance runs out
+                          // while the form is already open.
+                          if (v == 'dream_car' && !_canAddDream) return;
+
+                          setState(() {
+                            _ownership = v;
+                            if (_ownership != 'past') _ownedTo = null;
+                          });
+                        },
+                      ),
+                      if (_ownership != 'dream_car') ...[
+                        _divider(),
+                        _dateRow(
+                          label: 'Owned From',
+                          date: _ownedFrom,
+                          onTap: () => _pickDate(isFrom: true, theme: theme),
+                        ),
+                      ],
+                      if (_showOwnedTo) ...[
+                        _divider(),
+                        _dateRow(
+                          label: 'Owned To',
+                          date: _ownedTo,
+                          onTap: () => _pickDate(isFrom: false, theme: theme),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+
+                _sectionTitle('Vehicle Details'),
+                _card(
+                  child: Column(
+                    children: [
+                      // Registration first. For a UK car it is the
+                      // field that fills in every other one — typing a
+                      // plate and tapping search populates make,
+                      // model, year and colour — so asking for it last
+                      // meant either typing all of that by hand or
+                      // discovering the shortcut after the work.
+                      //
+                      // The field stays wherever you are: a plate is
+                      // still worth recording, and it is what matches
+                      // a car in somebody else's photographs. Only the
+                      // lookup is UK-only.
+                      TextFormField(
+                        controller: _regCtrl,
+                        textCapitalization: TextCapitalization.characters,
+                        decoration: _plateLoading
+                            ? _dec(
+                                'Registration',
+                                hint: 'Reading the plate…',
+                              ).copyWith(
+                                suffixIcon: const Padding(
+                                  padding: EdgeInsets.all(14),
+                                  child: SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Color(0xFFAE9159),
+                                    ),
+                                  ),
+                                ),
+                                suffixIconConstraints: const BoxConstraints(
+                                  minWidth: 44,
+                                  minHeight: 44,
+                                ),
+                              )
+                            : _regLookupInUi && _canLookUpReg
+                            ? _dec(
+                                'Registration',
+                                hint: 'Your vehicle reg',
+                              ).copyWith(
+                                suffixIcon: Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: _autoFillButton(),
+                                ),
+                                suffixIconConstraints: const BoxConstraints(
+                                  minWidth: 48,
+                                  minHeight: 48,
+                                ),
+                              )
+                            : _dec('Registration', hint: 'Your vehicle plate'),
+                      ),
+                      _divider(),
+                      DropdownButtonFormField<String>(
+                        dropdownColor: theme.cardColor,
+                        focusColor: theme.primaryColor,
+                        initialValue: _make,
+                        isExpanded: true,
+                        icon: _caret,
+                        decoration: _dec(
+                          'Vehicle Make *',
+                          hint: 'Please Select',
+                        ),
+                        items: _makes
+                            .map(
+                              (m) => DropdownMenuItem(value: m, child: Text(m)),
+                            )
+                            .toList(),
+                        validator: (v) {
+                          if (v == null || v.isEmpty) {
+                            return 'Please select a make';
+                          }
+                          return null;
+                        },
+                        onChanged: (v) => setState(() => _make = v),
+                      ),
+                      _divider(),
+                      TextFormField(
+                        controller: _modelCtrl,
+                        decoration: _dec('Model *', hint: 'Your vehicle model'),
+                        validator: (v) => (v == null || v.trim().isEmpty)
+                            ? 'Model is required'
+                            : null,
+                      ),
+                      _divider(),
+                      TextFormField(
+                        controller: _variantCtrl,
+                        decoration: _dec(
+                          'Variant',
+                          hint: 'Add any vehicle variant info',
+                        ),
+                      ),
+                      _divider(),
+                      TextFormField(
+                        controller: _yearCtrl,
+                        keyboardType: TextInputType.number,
+                        maxLength: 4,
+                        decoration: _dec(
+                          'Year of manufacture',
+                          hint: 'e.g. 1972',
+                        ).copyWith(counterText: ''),
+                        validator: (value) {
+                          final text = (value ?? '').trim();
+
+                          // Optional. Plenty of owners will not know it,
+                          // and refusing to save a car over a blank year
+                          // would be a worse outcome than not having one.
+                          if (text.isEmpty) return null;
+
+                          final year = int.tryParse(text);
+
+                          if (year == null) return 'Numbers only';
+
+                          // 1885 is the Benz Patent-Motorwagen; next year
+                          // is allowed because model years run ahead of
+                          // the calendar.
+                          if (year < 1885 || year > DateTime.now().year + 1) {
+                            return 'Check the year';
+                          }
+
+                          return null;
+                        },
+                      ),
+                      _divider(),
+                      TextFormField(
+                        controller: _colourCtrl,
+                        decoration: _dec('Colour', hint: 'Your vehicle colour'),
+                      ),
+                      _divider(),
+                      TextFormField(
+                        controller: _descCtrl,
+                        decoration: _dec(
+                          'Short Description',
+                          hint: 'Add a short description of your vehicle',
+                        ),
+                        maxLength: 200,
+                        maxLines: 3,
+                      ),
+                    ],
+                  ),
+                ),
+
+                _sectionTitle('Vehicle Stats'),
+                _card(
+                  child: Column(
+                    children: [
+                      TextFormField(
+                        controller: _bhpCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: _statsDec('Power (BHP)', 'Enter BHP'),
+                      ),
+                      _divider(),
+                      TextFormField(
+                        controller: _zero62Ctrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: _statsDec(
+                          '0 - 62mph time',
+                          'Enter 0-62 time',
+                        ),
+                      ),
+                      _divider(),
+                      TextFormField(
+                        controller: _topSpeedCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: _statsDec(
+                          'Top Speed (MPH)',
+                          'Enter top speed',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                _sectionTitle('Vehicle Tagging'),
+                _card(
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        title: const Text(
+                          "Allow this vehicle to be discovered & tagged via it's registration",
+                        ),
+                        value: _taggingEnabled,
+                        activeThumbColor: theme.primaryColor,
+                        onChanged: (v) => setState(() => _taggingEnabled = v),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              _taggingEnabled
+                                  ? Icons.visibility_outlined
+                                  : Icons.lock_outline,
+                              size: 16,
+                              color: Colors.grey.shade600,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _taggingEnabled
+                                    ? 'When we read this registration in '
+                                          'someone\'s photo, we tag your '
+                                          'vehicle and let you know. Nothing '
+                                          'appears until you accept it.'
+                                    : 'Nobody can tag this vehicle, and its '
+                                          'registration will not be found in '
+                                          'anyone\'s photos — including '
+                                          'photos of it that already exist.',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  height: 1.4,
+                                  color: Colors.grey.shade600,
+                                ),
                               ),
                             ),
                           ],
-                          onChanged: (v) {
-                            if (v == null) return;
-
-                            // A disabled DropdownMenuItem cannot be
-                            // tapped, so this is belt and braces for
-                            // the case where the allowance runs out
-                            // while the form is already open.
-                            if (v == 'dream_car' && !_canAddDream) return;
-
-                            setState(() {
-                              _ownership = v;
-                              if (_ownership != 'past') _ownedTo = null;
-                            });
-                          },
-                        ),
-                        if (_ownership != 'dream_car') ...[
-                          _divider(),
-                          _dateRow(
-                            label: 'Owned From',
-                            date: _ownedFrom,
-                            onTap: () => _pickDate(isFrom: true, theme: theme),
-                          ),
-                        ],
-                        if (_showOwnedTo) ...[
-                          _divider(),
-                          _dateRow(
-                            label: 'Owned To',
-                            date: _ownedTo,
-                            onTap: () => _pickDate(isFrom: false, theme: theme),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-
-                  _sectionTitle('Vehicle Details'),
-                  _card(
-                    child: Column(
-                      children: [
-                        // Registration first. For a UK car it is the
-                        // field that fills in every other one — typing a
-                        // plate and tapping search populates make,
-                        // model, year and colour — so asking for it last
-                        // meant either typing all of that by hand or
-                        // discovering the shortcut after the work.
-                        //
-                        // The field stays wherever you are: a plate is
-                        // still worth recording, and it is what matches
-                        // a car in somebody else's photographs. Only the
-                        // lookup is UK-only.
-                        TextFormField(
-                          controller: _regCtrl,
-                          textCapitalization: TextCapitalization.characters,
-                          decoration: _plateLoading
-                              ? _dec(
-                                  'Registration',
-                                  hint: 'Reading the plate…',
-                                ).copyWith(
-                                  suffixIcon: const Padding(
-                                    padding: EdgeInsets.all(14),
-                                    child: SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Color(0xFFAE9159),
-                                      ),
-                                    ),
-                                  ),
-                                  suffixIconConstraints: const BoxConstraints(
-                                    minWidth: 44,
-                                    minHeight: 44,
-                                  ),
-                                )
-                              : _regLookupInUi && _canLookUpReg
-                              ? _dec(
-                                  'Registration',
-                                  hint: 'Your vehicle reg',
-                                ).copyWith(
-                                  suffixIcon: Padding(
-                                    padding: const EdgeInsets.only(right: 8),
-                                    child: _autoFillButton(),
-                                  ),
-                                  suffixIconConstraints: const BoxConstraints(
-                                    minWidth: 48,
-                                    minHeight: 48,
-                                  ),
-                                )
-                              : _dec(
-                                  'Registration',
-                                  hint: 'Your vehicle plate',
-                                ),
-                        ),
-                        _divider(),
-                        DropdownButtonFormField<String>(
-                          dropdownColor: theme.cardColor,
-                          focusColor: theme.primaryColor,
-                          initialValue: _make,
-                          isExpanded: true,
-                          icon: _caret,
-                          decoration: _dec(
-                            'Vehicle Make *',
-                            hint: 'Please Select',
-                          ),
-                          items: _makes
-                              .map(
-                                (m) =>
-                                    DropdownMenuItem(value: m, child: Text(m)),
-                              )
-                              .toList(),
-                          validator: (v) {
-                            if (v == null || v.isEmpty) {
-                              return 'Please select a make';
-                            }
-                            return null;
-                          },
-                          onChanged: (v) => setState(() => _make = v),
-                        ),
-                        _divider(),
-                        TextFormField(
-                          controller: _modelCtrl,
-                          decoration: _dec(
-                            'Model *',
-                            hint: 'Your vehicle model',
-                          ),
-                          validator: (v) => (v == null || v.trim().isEmpty)
-                              ? 'Model is required'
-                              : null,
-                        ),
-                        _divider(),
-                        TextFormField(
-                          controller: _variantCtrl,
-                          decoration: _dec(
-                            'Variant',
-                            hint: 'Add any vehicle variant info',
-                          ),
-                        ),
-                        _divider(),
-                        TextFormField(
-                          controller: _yearCtrl,
-                          keyboardType: TextInputType.number,
-                          maxLength: 4,
-                          decoration: _dec(
-                            'Year of manufacture',
-                            hint: 'e.g. 1972',
-                          ).copyWith(counterText: ''),
-                          validator: (value) {
-                            final text = (value ?? '').trim();
-
-                            // Optional. Plenty of owners will not know it,
-                            // and refusing to save a car over a blank year
-                            // would be a worse outcome than not having one.
-                            if (text.isEmpty) return null;
-
-                            final year = int.tryParse(text);
-
-                            if (year == null) return 'Numbers only';
-
-                            // 1885 is the Benz Patent-Motorwagen; next year
-                            // is allowed because model years run ahead of
-                            // the calendar.
-                            if (year < 1885 || year > DateTime.now().year + 1) {
-                              return 'Check the year';
-                            }
-
-                            return null;
-                          },
-                        ),
-                        _divider(),
-                        TextFormField(
-                          controller: _colourCtrl,
-                          decoration: _dec(
-                            'Colour',
-                            hint: 'Your vehicle colour',
-                          ),
-                        ),
-                        _divider(),
-                        TextFormField(
-                          controller: _descCtrl,
-                          decoration: _dec(
-                            'Short Description',
-                            hint: 'Add a short description of your vehicle',
-                          ),
-                          maxLength: 200,
-                          maxLines: 3,
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  _sectionTitle('Vehicle Stats'),
-                  _card(
-                    child: Column(
-                      children: [
-                        TextFormField(
-                          controller: _bhpCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: _statsDec('Power (BHP)', 'Enter BHP'),
-                        ),
-                        _divider(),
-                        TextFormField(
-                          controller: _zero62Ctrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: _statsDec(
-                            '0 - 62mph time',
-                            'Enter 0-62 time',
-                          ),
-                        ),
-                        _divider(),
-                        TextFormField(
-                          controller: _topSpeedCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: _statsDec(
-                            'Top Speed (MPH)',
-                            'Enter top speed',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  _sectionTitle('Vehicle Tagging'),
-                  _card(
-                    child: Column(
-                      children: [
-                        SwitchListTile(
-                          title: const Text(
-                            "Allow this vehicle to be discovered & tagged via it's registration",
-                          ),
-                          value: _taggingEnabled,
-                          activeThumbColor: theme.primaryColor,
-                          onChanged: (v) => setState(() => _taggingEnabled = v),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(
-                                _taggingEnabled
-                                    ? Icons.visibility_outlined
-                                    : Icons.lock_outline,
-                                size: 16,
-                                color: Colors.grey.shade600,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  _taggingEnabled
-                                      ? 'When we read this registration in '
-                                            'someone\'s photo, we tag your '
-                                            'vehicle and let you know. Nothing '
-                                            'appears until you accept it.'
-                                      : 'Nobody can tag this vehicle, and its '
-                                            'registration will not be found in '
-                                            'anyone\'s photos — including '
-                                            'photos of it that already exist.',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    height: 1.4,
-                                    color: Colors.grey.shade600,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        const Divider(height: 1),
-
-                        SwitchListTile(
-                          title: const Text(
-                            'Include my vehicle in interest groups',
-                          ),
-                          value: _interestGroupsEnabled,
-                          activeThumbColor: theme.primaryColor,
-                          onChanged: (v) =>
-                              setState(() => _interestGroupsEnabled = v),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(
-                                _interestGroupsEnabled
-                                    ? Icons.groups_outlined
-                                    : Icons.lock_outline,
-                                size: 16,
-                                color: Colors.grey.shade600,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  _interestGroupsEnabled
-                                      ? 'Content posted of this vehicle will '
-                                            'display in relevant make, model '
-                                            'and category groups.'
-                                      : 'This vehicle and its content stay out '
-                                            'of the make, model and category '
-                                            'groups. Groups you have joined '
-                                            'yourself are unaffected.',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    height: 1.4,
-                                    color: Colors.grey.shade600,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  if (_isEditMode) ...[
-                    const SizedBox(height: 32),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: SizedBox(
-                        width: double.infinity,
-                        height: 50,
-                        child: OutlinedButton(
-                          onPressed: _saving
-                              ? null
-                              : () => _deleteVehicle(theme),
-                          style: OutlinedButton.styleFrom(
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            side: const BorderSide(color: Colors.red),
-                            foregroundColor: Colors.red,
-                          ),
-                          child: _saving
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.red,
-                                  ),
-                                )
-                              : const Text(
-                                  'Delete Vehicle',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
                         ),
                       ),
+
+                      const Divider(height: 1),
+
+                      SwitchListTile(
+                        title: const Text(
+                          'Include my vehicle in interest groups',
+                        ),
+                        value: _interestGroupsEnabled,
+                        activeThumbColor: theme.primaryColor,
+                        onChanged: (v) =>
+                            setState(() => _interestGroupsEnabled = v),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              _interestGroupsEnabled
+                                  ? Icons.groups_outlined
+                                  : Icons.lock_outline,
+                              size: 16,
+                              color: Colors.grey.shade600,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _interestGroupsEnabled
+                                    ? 'Content posted of this vehicle will '
+                                          'display in relevant make, model '
+                                          'and category groups.'
+                                    : 'This vehicle and its content stay out '
+                                          'of the make, model and category '
+                                          'groups. Groups you have joined '
+                                          'yourself are unaffected.',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  height: 1.4,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                if (_isEditMode) ...[
+                  const SizedBox(height: 32),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: OutlinedButton(
+                        onPressed: _saving ? null : () => _deleteVehicle(theme),
+                        style: OutlinedButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          side: const BorderSide(color: Colors.red),
+                          foregroundColor: Colors.red,
+                        ),
+                        child: _saving
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.red,
+                                ),
+                              )
+                            : const Text(
+                                'Delete Vehicle',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                      ),
                     ),
-                  ],
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
+        ),
 
-          // ADD: Upload progress overlay
-          if (_isUploading)
-            Container(
-              color: Colors.black54,
-              child: Center(
-                child: Card(
-                  margin: const EdgeInsets.all(32),
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        CircularProgressIndicator(
-                          value: _uploadProgress,
-                          strokeWidth: 6,
-                          color: theme.primaryColor,
-                          backgroundColor: Colors.grey[300],
+        // ADD: Upload progress overlay
+        if (_isUploading)
+          Container(
+            color: Colors.black54,
+            child: Center(
+              child: Card(
+                margin: const EdgeInsets.all(32),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircularProgressIndicator(
+                        value: _uploadProgress,
+                        strokeWidth: 6,
+                        color: theme.primaryColor,
+                        backgroundColor: Colors.grey[300],
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Uploading ${(_uploadProgress * 100).toInt()}%',
+                        style: const TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.bold,
                         ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'Uploading ${(_uploadProgress * 100).toInt()}%',
-                          style: const TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        // Text(
-                        //   _uploadStatus,
-                        //   textAlign: TextAlign.center,
-                        //   style: const TextStyle(
-                        //     fontSize: 14,
-                        //     color: Colors.grey,
-                        //   ),
-                        // ),
-                        const SizedBox(height: 16),
-                        LinearProgressIndicator(
-                          value: _uploadProgress,
-                          backgroundColor: Colors.grey[300],
-                          color: theme.primaryColor,
-                        ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 8),
+                      // Text(
+                      //   _uploadStatus,
+                      //   textAlign: TextAlign.center,
+                      //   style: const TextStyle(
+                      //     fontSize: 14,
+                      //     color: Colors.grey,
+                      //   ),
+                      // ),
+                      const SizedBox(height: 16),
+                      LinearProgressIndicator(
+                        value: _uploadProgress,
+                        backgroundColor: Colors.grey[300],
+                        color: theme.primaryColor,
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-        ],
+          ),
+      ],
     );
   }
 
@@ -3403,7 +3618,10 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
               : Container(
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFDDDDDD), width: 2),
+                    border: Border.all(
+                      color: const Color(0xFFDDDDDD),
+                      width: 2,
+                    ),
                   ),
                 ),
         ),
@@ -3495,10 +3713,8 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
                 width: 58,
                 height: 44,
                 fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => const SizedBox(
-                  width: 58,
-                  height: 44,
-                ),
+                errorBuilder: (_, __, ___) =>
+                    const SizedBox(width: 58, height: 44),
               ),
             ),
             const SizedBox(width: 12),
