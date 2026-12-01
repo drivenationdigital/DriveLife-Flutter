@@ -142,12 +142,22 @@ class CreatorsAPI {
   /// Raising the cap would move the cliff rather than remove it. This
   /// walks past it.
   ///
-  /// ── WHEN IT STOPS ──────────────────────────────────────────────
+  /// ── WHEN IT STOPS, AND WHY NOT ON A SHORT PAGE ─────────────────
   ///
-  /// On the first short page: fewer rows than asked for means that was
-  /// the end. [maxPages] is the backstop for a server that somehow
-  /// keeps answering with full pages - a bounded wrong answer rather
-  /// than a request loop that never ends.
+  /// Only on an EMPTY page. "Fewer rows than I asked for means the
+  /// end" is the obvious rule and it is wrong here, because the server
+  /// clamps the page size and does not say so: ask for 100 and it
+  /// returns 50. That looks exactly like the last page, so the first
+  /// version of this stopped after fifty creators and the directory
+  /// was still missing everybody after them.
+  ///
+  /// So the offset advances by what ARRIVED rather than by what was
+  /// asked for. Overlapping a page costs a duplicate, which the id set
+  /// throws away; striding past one loses people silently, which is
+  /// the bug this method exists to fix.
+  ///
+  /// [maxPages] is the backstop - a bounded wrong answer rather than a
+  /// request loop that never ends.
   static Future<List<Creator>> listAll({
     int pageSize = 100,
     int maxPages = 20,
@@ -155,8 +165,12 @@ class CreatorsAPI {
     final all = <Creator>[];
     final seen = <int>{};
 
+    var offset = 0;
+
     for (var page = 0; page < maxPages; page++) {
-      final rows = await list(limit: pageSize, offset: page * pageSize);
+      final rows = await list(limit: pageSize, offset: offset);
+
+      if (rows.isEmpty) break;
 
       // Deduped by id. Paging is only as stable as the sort behind
       // it, and a creator added between two requests shifts every
@@ -170,10 +184,10 @@ class CreatorsAPI {
         }
       }
 
-      if (rows.length < pageSize) break;
+      offset += rows.length;
 
-      // A full page that added nobody means the offset was ignored -
-      // a server from before it was understood, answering every page
+      // A page that added nobody means the offset was ignored - a
+      // server from before it was understood, answering every page
       // with the first one. Without this, that server costs maxPages
       // requests to learn nothing, on a tab somebody is waiting on.
       if (fresh == 0) break;
