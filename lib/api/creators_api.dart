@@ -82,6 +82,7 @@ class CreatorsAPI {
   /// is what the Favourite Creators row wants.
   static Future<List<Creator>> list({
     int limit = 20,
+    int offset = 0,
     bool featured = false,
     bool home = false,
     String? search,
@@ -91,6 +92,7 @@ class CreatorsAPI {
     final uri = Uri.parse('$_base/creators').replace(
       queryParameters: {
         'limit': '$limit',
+        if (offset > 0) 'offset': '$offset',
         if (featured) 'featured': '1',
         if (home) 'home': '1',
         if (term.isNotEmpty) 'search': term,
@@ -125,5 +127,58 @@ class CreatorsAPI {
 
       return const [];
     }
+  }
+
+  /// Every creator, however many pages that takes.
+  ///
+  /// ── WHY THIS IS NOT JUST A BIGGER LIMIT ────────────────────────
+  ///
+  /// The server caps a page at 100 and ignores anything larger, so
+  /// asking for more does not get more - it silently gets 100. The
+  /// directory asked for exactly that, which meant creator 101 onwards
+  /// existed, were enabled, and could not be found except by typing
+  /// their name into the search box.
+  ///
+  /// Raising the cap would move the cliff rather than remove it. This
+  /// walks past it.
+  ///
+  /// ── WHEN IT STOPS ──────────────────────────────────────────────
+  ///
+  /// On the first short page: fewer rows than asked for means that was
+  /// the end. [maxPages] is the backstop for a server that somehow
+  /// keeps answering with full pages - a bounded wrong answer rather
+  /// than a request loop that never ends.
+  static Future<List<Creator>> listAll({
+    int pageSize = 100,
+    int maxPages = 20,
+  }) async {
+    final all = <Creator>[];
+    final seen = <int>{};
+
+    for (var page = 0; page < maxPages; page++) {
+      final rows = await list(limit: pageSize, offset: page * pageSize);
+
+      // Deduped by id. Paging is only as stable as the sort behind
+      // it, and a creator added between two requests shifts every
+      // later row by one - which shows the row on the boundary twice.
+      var fresh = 0;
+
+      for (final creator in rows) {
+        if (seen.add(creator.id)) {
+          all.add(creator);
+          fresh++;
+        }
+      }
+
+      if (rows.length < pageSize) break;
+
+      // A full page that added nobody means the offset was ignored -
+      // a server from before it was understood, answering every page
+      // with the first one. Without this, that server costs maxPages
+      // requests to learn nothing, on a tab somebody is waiting on.
+      if (fresh == 0) break;
+    }
+
+    return all;
   }
 }

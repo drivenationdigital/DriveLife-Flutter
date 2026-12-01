@@ -218,7 +218,11 @@ class _WatchScreenState extends State<WatchScreen> {
       case 'YouTube Creators':
         // Everybody, not just the featured ones - the front page row
         // is the editorial pick and this is the directory.
-        final creators = await CreatorsAPI.list(limit: 100);
+        //
+        // listAll, not list: a single request is capped at 100 by the
+        // server, so this used to stop there and leave every creator
+        // past the hundredth out of the directory entirely.
+        final creators = await CreatorsAPI.listAll();
 
         if (!mounted) return;
 
