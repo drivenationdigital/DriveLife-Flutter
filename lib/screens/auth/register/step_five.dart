@@ -1,4 +1,3 @@
-import 'package:drivelife/screens/auth/register/step_six.dart';
 import 'package:drivelife/api/profile_api.dart';
 import 'package:drivelife/providers/registration_provider.dart';
 import 'package:drivelife/providers/theme_provider.dart';
@@ -200,12 +199,17 @@ class _RegisterStepFiveScreenState extends State<RegisterStepFiveScreen> {
       // Clear registration data
       registrationProvider.reset();
 
-      // One more step: the garage prompt. pushReplacement so Back
-      // from there cannot return to a completed signup form.
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const RegisterStepSixScreen()),
-      );
+      // ── BRANDS, THEN THE GARAGE PROMPT ────────────────────────
+      //
+      // Brands sits here rather than back at step three because
+      // saving it needs a signed-in session, and the login a few
+      // lines above is where one first exists. Asked earlier it could
+      // not save at all on a clean device - and on a device already
+      // signed in as somebody else it saved against THAT account.
+      //
+      // pushReplacement so Back from there cannot return to a
+      // completed signup form.
+      Navigator.pushReplacementNamed(context, '/register-brands');
     } catch (e) {
       print('❌ Error completing registration: $e');
 

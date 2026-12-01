@@ -2651,66 +2651,44 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
     final name = _video.authorName.isEmpty ? 'DriveLife' : _video.authorName;
     final avatar = _video.authorAvatar;
 
-    return SizedBox(
-      width: 46,
-      height: 46,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          ClipOval(
-            child: SizedBox(
-              width: 46,
-              height: 46,
-              child: avatar.isEmpty
-                  ? ColoredBox(
-                      color: theme.primaryColor.withValues(alpha: 0.16),
-                      child: Center(
-                        child: Text(
-                          name.characters.first.toUpperCase(),
-                          style: TextStyle(
-                            color: theme.primaryColor,
-                            fontSize: 19,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    )
-                  : CachedNetworkImage(
-                      imageUrl: avatar,
-                      fit: BoxFit.cover,
-                      // Decoded at the size drawn. A full-resolution
-                      // profile picture for a 46-point circle is
-                      // megabytes of memory for nothing.
-                      memCacheWidth: 140,
-                      errorWidget: (_, __, ___) =>
-                          ColoredBox(color: theme.dividerColor),
+    // ── NO SOURCE BADGE ──────────────────────────────────────────
+    //
+    // There was a small red play mark on the corner, to say the video
+    // came from YouTube. The row underneath already says so in words -
+    // "Subscribe on YouTube", with the wordmark next to it - so the
+    // badge was a third telling of the same thing, at the one size on
+    // this screen too small to read.
+    //
+    // Just the picture now. No Stack, because there is nothing left to
+    // stack it against.
+    return ClipOval(
+      child: SizedBox(
+        width: 46,
+        height: 46,
+        child: avatar.isEmpty
+            ? ColoredBox(
+                color: theme.primaryColor.withValues(alpha: 0.16),
+                child: Center(
+                  child: Text(
+                    name.characters.first.toUpperCase(),
+                    style: TextStyle(
+                      color: theme.primaryColor,
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
                     ),
-            ),
-          ),
-
-          // Only for a pulled video. A DriveLife upload carries no
-          // badge, because the absence of one is what says "ours".
-          if (_video.isYoutube)
-            Positioned(
-              right: -2,
-              bottom: -2,
-              child: Container(
-                width: 19,
-                height: 19,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFF0000),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: theme.backgroundColor, width: 2),
+                  ),
                 ),
-                child: const Icon(
-                  Icons.play_arrow_rounded,
-                  size: 11,
-                  color: Colors.white,
-                ),
+              )
+            : CachedNetworkImage(
+                imageUrl: avatar,
+                fit: BoxFit.cover,
+                // Decoded at the size drawn. A full-resolution profile
+                // picture for a 46-point circle is megabytes of memory
+                // for nothing.
+                memCacheWidth: 140,
+                errorWidget: (_, __, ___) =>
+                    ColoredBox(color: theme.dividerColor),
               ),
-            ),
-        ],
       ),
     );
   }
@@ -2756,8 +2734,8 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
         // make out.
         //
         // A round picture of the CREATOR instead - see
-        // _creatorAvatar. The source still gets said, as a badge on
-        // its corner rather than as the whole square.
+        // _creatorAvatar. Where the video came from is said in the
+        // row beside it, in words.
         _creatorAvatar(theme),
         const SizedBox(width: 12),
         Expanded(

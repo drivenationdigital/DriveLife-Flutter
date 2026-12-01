@@ -1,20 +1,40 @@
 import 'package:drivelife/api/brands_api.dart';
 import 'package:drivelife/providers/registration_provider.dart';
 import 'package:drivelife/providers/theme_provider.dart';
+import 'package:drivelife/screens/auth/register/step_six.dart';
 import 'package:drivelife/widgets/interests/brand_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-/// "Which brands are you into?" — signup, straight after the interests.
+/// "Which brands are you into?" - signup, after the photos.
+///
+/// ── WHY IT IS HERE AND NOT AFTER THE INTERESTS ───────────────────────
+///
+/// It used to sit between step three and step four, next to the
+/// interests question it most resembles. It could not save there.
+///
+/// BrandsAPI.save is the only call in signup that authenticates with a
+/// bearer token - every other step posts a bare user_id - and an email
+/// signup has no session at all until step five logs them in. So on a
+/// clean device the save failed, the screen refused to advance, and
+/// with canPop false that was a dead end.
+///
+/// On a device already signed in as somebody else it did worse than
+/// fail: it succeeded, against that other account. The new account was
+/// left with no answer recorded, so the app prompted for brands on the
+/// home screen straight after signup - which is how this was found.
+///
+/// Step five is where the session begins, so this is the first point
+/// the question can be asked and kept. It is the last thing asked
+/// before the garage prompt.
 ///
 /// ── WHY IT IS NOT 'register-step-4' ──────────────────────────────────
 ///
-/// It sits between step three and step four, and the obvious way to do
-/// that is to renumber everything from four up. The numbers are in
-/// route names, in RegistrationProvider's step counter and in whatever
-/// is already in flight for somebody mid-signup when the build ships —
-/// so renumbering is a lot of edges for a screen that only needs to be
-/// in the right place.
+/// Putting it in the sequence by number would mean renumbering every
+/// step after it. The numbers are in route names, in
+/// RegistrationProvider's step counter and in whatever is already in
+/// flight for somebody mid-signup when the build ships - a lot of
+/// edges for a screen that only needs to be in the right place.
 ///
 /// It has a name instead, and the order comes from the navigation
 /// rather than the numbering.
@@ -62,7 +82,13 @@ class _RegisterBrandsScreenState extends State<RegisterBrandsScreen> {
     if (!mounted) return;
 
     context.read<RegistrationProvider>().nextStep();
-    Navigator.pushNamed(context, '/register-step-4');
+
+    // pushReplacement, matching what step five used to do: the signup
+    // is finished behind this and Back must not return into it.
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const RegisterStepSixScreen()),
+    );
   }
 
   @override
