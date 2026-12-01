@@ -336,10 +336,22 @@ class _CreatorScreenState extends State<CreatorScreen> {
                     child: const Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.check_rounded, size: 21),
+                        // ── FAVOURITE, NOT FOLLOW ────────────────
+                        //
+                        // Follow is what you do to a person, and this
+                        // is a YouTube channel - following it here
+                        // sounds like it subscribes you over there,
+                        // which is a different button four lines
+                        // down.
+                        //
+                        // Favourite says what it actually does: puts
+                        // them on the front of your Watch tab. The
+                        // star carries the same meaning without a
+                        // word, which the tick never did.
+                        Icon(Icons.star_rounded, size: 21),
                         SizedBox(width: 8),
                         Text(
-                          'Following',
+                          'Favourited',
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
@@ -360,10 +372,10 @@ class _CreatorScreenState extends State<CreatorScreen> {
                     child: const Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.add_rounded, size: 22),
+                        Icon(Icons.star_outline_rounded, size: 22),
                         SizedBox(width: 8),
                         Text(
-                          'Follow',
+                          'Favourite',
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,

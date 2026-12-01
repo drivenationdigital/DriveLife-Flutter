@@ -10,6 +10,7 @@ import 'package:drivelife/services/video_audio_handler.dart';
 import 'package:drivelife/widgets/expandable_text.dart';
 import 'package:drivelife/services/watch_progress.dart';
 import 'package:drivelife/config/api_config.dart';
+import 'package:drivelife/theme/dl_type.dart';
 import 'package:drivelife/utils/video_chapters.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:drivelife/utils/video_links.dart';
@@ -1558,57 +1559,19 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // ── ONE TITLE, NOT TWO ──────────────────────────
+                      // ── THE CONTROLS COME FIRST ─────────────────────
                       //
-                      // There was a large heading here AND the title
-                      // again inside the artwork row underneath it. The
-                      // heading is gone: the artwork row already carries
-                      // the title, the channel and the view count in the
-                      // space the heading alone was using.
-                      _authorRow(),
-                      if (_video.description.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        // ── CLIPPED, BECAUSE OF WHERE THESE COME FROM ──
-                        //
-                        // A DriveLife upload's description is a line or
-                        // two, typed by whoever uploaded it. A video
-                        // pulled from a channel carries YOUTUBE's
-                        // description - which is chapter timestamps,
-                        // affiliate links, social handles and a sponsor
-                        // read, and can run to hundreds of lines.
-                        //
-                        // Unclipped, that pushed the scrubber, the
-                        // transport row and the comments so far down the
-                        // page that the controls for the video were
-                        // somewhere below the sponsor's discount code.
-                        ExpandableText(
-                          _video.description,
-                          maxLines: 3,
-                          style: TextStyle(
-                            color: theme.subtextColor,
-                            fontSize: 14,
-                            height: 1.45,
-                          ),
-                          toggleStyle: TextStyle(
-                            color: theme.textColor,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                          // The brand gold, which is what every other
-                          // tappable thing in the app is.
-                          linkStyle: TextStyle(
-                            color: theme.primaryColor,
-                            fontSize: 14,
-                            height: 1.45,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 10),
-                      // The scrubber stays below the video. It needs room
-                      // to be dragged accurately and a thin bar over a
-                      // moving picture is hard to hit; the transport
-                      // buttons moved onto the picture instead.
+                      // Directly under the picture, above the title.
+                      // They were below the description, which put the
+                      // play button under a paragraph on a screen whose
+                      // whole job is one video - and pushed it further
+                      // down for every video with a longer title.
+                      //
+                      // Still below the PICTURE rather than on it: the
+                      // scrubber needs room to be dragged accurately and
+                      // a thin bar over a moving image is hard to hit.
+                      // Only the transport buttons sit on the video, and
+                      // only while it is playing.
                       _scrubber(),
                       const SizedBox(height: 2),
                       _transportRow(theme),
@@ -1651,16 +1614,90 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
                             ),
                           ],
                         ),
-                      ],
-                      // ── BELOW THE CONTROLS, NOT ABOVE THEM ──────
+                      const SizedBox(height: 18),
+                      // A line, because the two halves of this page are
+                      // different things: above it is the player, below
+                      // it is what the video IS.
+                      Divider(height: 1, color: theme.dividerColor),
+                      const SizedBox(height: 18),
+                      // ── THE TITLE IS A HEADING AGAIN ────────────────
                       //
-                      // The description is clipped to three lines
-                      // precisely so the scrubber and the transport
-                      // row stay near the top of the page. A chapter
-                      // list between them would undo that - thirty
-                      // rows of it would put the play button below
-                      // the fold on the one screen whose job is one
-                      // video.
+                      // It was folded into the row below to save the
+                      // space a second copy was wasting - the row
+                      // carried the title AND the channel, with a
+                      // heading above repeating the title.
+                      //
+                      // The new design separates them properly rather
+                      // than reverting: the heading owns the title,
+                      // and the row owns the creator. Nothing is said
+                      // twice, and a long title gets two full-width
+                      // lines instead of sharing one with an avatar.
+                      Text(
+                        _video.title,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: theme.textColor,
+                          fontSize: 21,
+                          fontWeight: FontWeight.w800,
+                          height: 1.22,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      _authorRow(),
+                      if (_video.description.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        // ── CLIPPED, BECAUSE OF WHERE THESE COME FROM ──
+                        //
+                        // A DriveLife upload's description is a line or
+                        // two, typed by whoever uploaded it. A video
+                        // pulled from a channel carries YOUTUBE's
+                        // description - which is chapter timestamps,
+                        // affiliate links, social handles and a sponsor
+                        // read, and can run to hundreds of lines.
+                        //
+                        // Unclipped, that pushed the scrubber, the
+                        // transport row and the comments so far down the
+                        // page that the controls for the video were
+                        // somewhere below the sponsor's discount code.
+                        ExpandableText(
+                          _video.description,
+                          maxLines: 3,
+                          style: TextStyle(
+                            color: theme.subtextColor,
+                            fontSize: 14,
+                            height: 1.45,
+                          ),
+                          toggleStyle: TextStyle(
+                            color: theme.textColor,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                          // The brand gold, which is what every other
+                          // tappable thing in the app is.
+                          linkStyle: TextStyle(
+                            color: theme.primaryColor,
+                            fontSize: 14,
+                            height: 1.45,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                      ],
+                      // ── AFTER THE DESCRIPTION, BEFORE THE COMMENTS ──
+                      //
+                      // This used to argue for being below the
+                      // controls, because the controls were below the
+                      // description and a chapter list in between
+                      // would have pushed the play button off the
+                      // screen. The controls sit under the picture
+                      // now, so that reason has gone.
+                      //
+                      // The position is still right for a different
+                      // one: chapters are about the video's contents,
+                      // which is what the description above them is,
+                      // and the comments below are about everyone
+                      // else's opinion of it.
                       ?_chaptersSection(theme),
                       const SizedBox(height: 16),
                       _commentsSection(),
@@ -1771,12 +1808,23 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
         // Speed, as a label rather than an icon, because the value IS
         // the information.
         SizedBox(
-          width: 52,
+          width: 58,
           child: TextButton(
             onPressed: ready ? _cycleSpeed : null,
             style: TextButton.styleFrom(
-              padding: EdgeInsets.zero,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
               foregroundColor: theme.textColor,
+              // ── A PILL, NOT BARE TEXT ────────────────────────
+              //
+              // "1x" on its own does not read as something to press.
+              // The soft fill is what the design uses to say so, and
+              // it is the same wash the like button beside it wears
+              // - the two secondary controls on this row, marked the
+              // same way.
+              backgroundColor: theme.dividerColor.withValues(alpha: 0.45),
+              shape: const StadiumBorder(),
+              minimumSize: const Size(0, 38),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             child: Text(
               _speedLabel,
@@ -2356,7 +2404,18 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
   Widget _scrubber({bool onDark = false}) {
     final theme = Provider.of<ThemeProvider>(context);
 
-    final active = onDark ? Colors.white : theme.textColor;
+    // ── GOLD BEHIND, BLACK ON TOP ────────────────────────────────
+    //
+    // The played part of the bar is the brand gold and the thumb
+    // stays dark. They were both the text colour, which made the bar
+    // one flat black line with a black dot somewhere along it - the
+    // one element on the page that says how far through you are, and
+    // it took a second look to find.
+    //
+    // Over the picture in fullscreen none of that applies: white on
+    // white is invisible, so onDark keeps its own pair.
+    final active = onDark ? Colors.white : theme.primaryColor;
+    final thumb = onDark ? Colors.white : theme.textColor;
     final inactive = onDark ? Colors.white30 : theme.dividerColor;
     final label = onDark ? Colors.white70 : theme.subtextColor;
 
@@ -2378,7 +2437,7 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
             trackHeight: 3,
             activeTrackColor: active,
             inactiveTrackColor: inactive,
-            thumbColor: active,
+            thumbColor: thumb,
             thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
             overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
           ),
@@ -2452,6 +2511,13 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
   }
 
   /// The table of contents, when there is one.
+  ///
+  /// ── A CARD, NOT A RUN OF TEXT ──────────────────────────────────
+  ///
+  /// Chapters sit between the description and the comments, which are
+  /// both paragraphs - so as plain rows they read as more prose. The
+  /// border makes them a control, which is what they are: a list of
+  /// places to jump to.
   Widget? _chaptersSection(ThemeProvider theme) {
     if (_chapters.isEmpty) return null;
 
@@ -2459,70 +2525,98 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
 
     return Padding(
       padding: const EdgeInsets.only(top: 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          InkWell(
-            onTap: () => setState(() => _chaptersOpen = !_chaptersOpen),
-            borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                children: [
-                  Text(
-                    'Chapters',
-                    style: TextStyle(
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: theme.dividerColor, width: 1.4),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            InkWell(
+              onTap: () => setState(() => _chaptersOpen = !_chaptersOpen),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+                child: Row(
+                  children: [
+                    // DlHeading, not a hand-rolled TextStyle. The
+                    // design's section headings are the app's own
+                    // condensed face - Barlow Condensed at w800 - and
+                    // a system font at w900 is a different shape, not
+                    // a bolder version of the same one. Every other
+                    // section heading in the app already uses this.
+                    DlHeading(
+                      'CHAPTERS',
+                      fontSize: 20,
                       color: theme.textColor,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '${_chapters.length}',
-                    style: TextStyle(
+                    const SizedBox(width: 9),
+                    // The count as a chip rather than a bare number,
+                    // so it reads as a quantity of the thing named
+                    // beside it and not as part of the heading.
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.dividerColor.withValues(alpha: 0.5),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${_chapters.length}',
+                        style: TextStyle(
+                          color: theme.subtextColor,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      _chaptersOpen ? 'Show less' : 'Show all',
+                      style: TextStyle(
+                        color: theme.subtextColor,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Icon(
+                      _chaptersOpen
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 22,
                       color: theme.subtextColor,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
                     ),
-                  ),
-                  const Spacer(),
-                  Icon(
-                    _chaptersOpen
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    size: 22,
-                    color: theme.subtextColor,
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
 
-          // ── CLOSED STILL ANSWERS THE QUESTION ────────────────
-          //
-          // Collapsing to a bare heading would hide the one thing
-          // somebody actually wants from a chapter list most of the
-          // time, which is what they are in the middle of. So the
-          // open chapter stays on screen and the rest folds away.
-          //
-          // Before the first chapter there is nothing to show, which
-          // is a real state - a list that starts at 2:00 has nothing
-          // to say about the first two minutes.
-          if (!_chaptersOpen && current >= 0)
-            _chapterRow(theme, _chapters[current], true),
+            // ── CLOSED STILL ANSWERS THE QUESTION ────────────────
+            //
+            // Collapsing to a bare heading would hide the one thing
+            // somebody wants from a chapter list most of the time,
+            // which is what they are in the middle of. So the open
+            // chapter stays on screen and the rest folds away.
+            //
+            // Before the first chapter there is nothing to show,
+            // which is a real state - a list that starts at 2:00 has
+            // nothing to say about the first two minutes.
+            if (!_chaptersOpen && current >= 0)
+              _chapterRow(theme, _chapters[current], true),
 
-          if (_chaptersOpen)
-            for (var i = 0; i < _chapters.length; i++)
-              _chapterRow(theme, _chapters[i], i == current),
-        ],
+            if (_chaptersOpen)
+              for (var i = 0; i < _chapters.length; i++)
+                _chapterRow(theme, _chapters[i], i == current),
+          ],
+        ),
       ),
     );
   }
 
   Widget _chapterRow(ThemeProvider theme, VideoChapter chapter, bool on) {
-    // Gold for the one being played, the same colour the progress bar
-    // and the Resume note use for "you are here".
     final colour = on ? theme.primaryColor : theme.textColor;
 
     return InkWell(
@@ -2533,9 +2627,14 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
         // the video moving under a bare frame with no explanation.
         _revealControls();
       },
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Container(
+        // A wash on the one being played, edge to edge inside the
+        // card. The gold text alone was doing this job and it is a
+        // small difference to spot while a video is moving.
+        color: on
+            ? theme.primaryColor.withValues(alpha: 0.10)
+            : Colors.transparent,
+        padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -2567,58 +2666,119 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
                 ),
               ),
             ),
+
+            // ── ONLY WHILE THE LIST IS OPEN ──────────────────────
+            //
+            // Closed, the open chapter is the only row there is, so
+            // labelling it says nothing the position has not already
+            // said. Open, it is the one row among sixteen worth
+            // finding, and the wash alone is easy to miss on a
+            // bright screen.
+            if (on && _chaptersOpen) ...[
+              const SizedBox(width: 8),
+              Text(
+                'NOW PLAYING',
+                style: TextStyle(
+                  color: theme.primaryColor,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.5,
+                ),
+              ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  /// Where this video came from, as a 46-point square.
-  Widget _sourceMark(ThemeProvider theme) {
-    if (!_video.isYoutube) {
-      // A DriveLife upload. The brand gold rather than a logo: an
-      // empty grey square reads as a thumbnail that failed to load.
-      return Container(
-        width: 46,
-        height: 46,
-        decoration: BoxDecoration(
-          color: theme.primaryColor.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Icon(
-          Icons.play_arrow_rounded,
-          size: 26,
-          color: theme.primaryColor,
-        ),
-      );
-    }
+  /// The creator's own picture, with their source marked on it.
+  ///
+  /// ── A FACE, NOT A LOGO ─────────────────────────────────────────
+  ///
+  /// This row answers "who made this", so it opens with them. The
+  /// square source mark it replaces answered "where is this from",
+  /// which is worth saying and not worth the most prominent spot on
+  /// the line - so it has become a badge on the corner, the same
+  /// shape the list rows and creator circles already use.
+  ///
+  /// The initial stands in when there is no picture: a grey circle
+  /// next to a name reads as a photograph that failed to load rather
+  /// than as an account without one.
+  Widget _creatorAvatar(ThemeProvider theme) {
+    final name = _video.authorName.isEmpty ? 'DriveLife' : _video.authorName;
+    final avatar = _video.authorAvatar;
 
-    return Container(
+    return SizedBox(
       width: 46,
       height: 46,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        // YouTube red, flat. Drawn rather than fetched: a remote PNG
-        // for a fixed 46-point glyph is a network round trip, a cache
-        // entry and a failure mode, for something two shapes can say.
-        color: const Color(0xFFFF0000),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: const Icon(
-        Icons.play_arrow_rounded,
-        size: 28,
-        color: Colors.white,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          ClipOval(
+            child: SizedBox(
+              width: 46,
+              height: 46,
+              child: avatar.isEmpty
+                  ? ColoredBox(
+                      color: theme.primaryColor.withValues(alpha: 0.16),
+                      child: Center(
+                        child: Text(
+                          name.characters.first.toUpperCase(),
+                          style: TextStyle(
+                            color: theme.primaryColor,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    )
+                  : CachedNetworkImage(
+                      imageUrl: avatar,
+                      fit: BoxFit.cover,
+                      // Decoded at the size drawn. A full-resolution
+                      // profile picture for a 46-point circle is
+                      // megabytes of memory for nothing.
+                      memCacheWidth: 140,
+                      errorWidget: (_, __, ___) =>
+                          ColoredBox(color: theme.dividerColor),
+                    ),
+            ),
+          ),
+
+          // Only for a pulled video. A DriveLife upload carries no
+          // badge, because the absence of one is what says "ours".
+          if (_video.isYoutube)
+            Positioned(
+              right: -2,
+              bottom: -2,
+              child: Container(
+                width: 19,
+                height: 19,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFF0000),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: theme.backgroundColor, width: 2),
+                ),
+                child: const Icon(
+                  Icons.play_arrow_rounded,
+                  size: 11,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
 
   /// Opens the channel with YouTube's subscribe prompt already up.
   ///
-  /// The same link, the same parameter and the same launch mode as
-  /// the creator page's button - see _subscribe there. External
-  /// rather than an in-app webview, because subscribing needs the
-  /// session the YouTube app already has and an embedded browser
-  /// would ask them to sign in again.
+  /// The same link, parameter and launch mode as the creator page's
+  /// button. External rather than an in-app webview, because
+  /// subscribing needs the session the YouTube app already has and
+  /// an embedded browser would ask them to sign in again.
   Future<void> _subscribe() async {
     final url = _video.creatorChannelUrl;
 
@@ -2653,29 +2813,22 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
         // video above it had not already said, at a size too small to
         // make out.
         //
-        // The source is worth saying and nothing else was saying it
-        // here, so the square carries that instead: YouTube's mark
-        // for a pulled video, and for a DriveLife upload the absence
-        // of one, which is the same rule the list rows and the
-        // creator circles follow.
-        _sourceMark(theme),
+        // A round picture of the CREATOR instead - see
+        // _creatorAvatar. The source still gets said, as a badge on
+        // its corner rather than as the whole square.
+        _creatorAvatar(theme),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                _video.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: theme.textColor,
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 2),
+              // ── NO TITLE HERE ANY MORE ──────────────────────
+              //
+              // The heading above owns it. This row is about WHO,
+              // and a row that opens with the title again made the
+              // creator's name read as a subtitle of it.
+              //
               // ── NO VIEW COUNT ───────────────────────────────
               //
               // It used to sit after the name. Taken out on purpose:
@@ -2692,7 +2845,11 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
                 _video.authorName.isEmpty ? 'DriveLife' : _video.authorName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: theme.subtextColor, fontSize: 13),
+                style: TextStyle(
+                  color: theme.textColor,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
               // ── SUBSCRIBE, WHERE THE CHANNEL IS NAMED ───────
               //
@@ -2713,12 +2870,29 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
-                          Icons.open_in_new_rounded,
-                          size: 13,
-                          color: Color(0xFFFF0000),
+                        // ── YOUTUBE'S MARK, NOT AN ARROW BOX ─────
+                        //
+                        // This was Icons.open_in_new_rounded in red,
+                        // which says "this opens somewhere else" and
+                        // not WHERE. The design shows YouTube's own
+                        // shape, and the app already draws it this
+                        // way on list rows and creator circles -
+                        // red rounded rectangle, white triangle.
+                        Container(
+                          width: 22,
+                          height: 16,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFF0000),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Icon(
+                            Icons.play_arrow_rounded,
+                            size: 12,
+                            color: Colors.white,
+                          ),
                         ),
-                        const SizedBox(width: 5),
+                        const SizedBox(width: 7),
                         Text(
                           'Subscribe on YouTube',
                           style: TextStyle(
@@ -2746,9 +2920,23 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
         // thing it applies to is.
         InkWell(
           onTap: _like,
-          borderRadius: BorderRadius.circular(20),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          borderRadius: BorderRadius.circular(26),
+          child: Container(
+            // ── THE SAME WASH AS THE SPEED PILL ──────────────────
+            //
+            // Both are secondary controls and the design gives both
+            // the same soft fill. Bare, the heart read as a status
+            // icon rather than as something to press - and it is the
+            // only way to like a video on this screen.
+            //
+            // A pill rather than a circle because the count sits
+            // beside it once there is one; with no count it is round
+            // anyway, which is what the mock shows.
+            decoration: BoxDecoration(
+              color: theme.dividerColor.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(26),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -2802,13 +2990,13 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Comments',
-              style: TextStyle(
-                color: theme.textColor,
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-              ),
+            // Same face and size as CHAPTERS above it - they are
+            // the two section headings on this page and were two
+            // different styles.
+            DlHeading(
+              'COMMENTS',
+              fontSize: 20,
+              color: theme.textColor,
             ),
             if (total > 0)
               TextButton(

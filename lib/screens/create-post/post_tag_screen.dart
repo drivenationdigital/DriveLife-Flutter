@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:drivelife/main.dart' show navigatorKey;
 import 'package:drivelife/api/garage_api.dart';
 import 'package:drivelife/config/feature_flags.dart';
 import 'package:drivelife/api/posts_api.dart';
@@ -548,45 +550,97 @@ class _PostTagScreenState extends State<PostTagScreen> {
   /// The post is already live, so a failure here loses the tags, not the
   /// post — reported in place rather than trapping anybody on a screen
   /// whose work is already published.
-  Future<void> _share() async {
+  /// Closes the screen. The tags finish saving behind it.
+  ///
+  /// ── WHY THIS DOES NOT WAIT ─────────────────────────────────────
+  ///
+  /// Saving tags is two or three round trips, and there is nothing on
+  /// the other side of them for the person to do: the post is already
+  /// live, the tags are already chosen, and every decision has been
+  /// made. Holding a spinner in front of somebody while the app
+  /// finishes its filing is asking them to watch it work.
+  ///
+  /// Editing still waits, because there IS something on the other
+  /// side - it returns a result to the post it came from, and that
+  /// screen reloads from it. Returning true before the save landed
+  /// would reload the old tags.
+  ///
+  /// ── WHAT HAPPENS IF IT FAILS AFTER THEY HAVE GONE ──────────────
+  ///
+  /// The message is shown on whatever screen they have landed on, via
+  /// the root navigator rather than this one's context - this widget
+  /// is disposed by then and its ScaffoldMessenger with it. Nothing
+  /// is lost: the post is live either way and the tags can be added
+  /// again from it.
+  Future<void> _done() async {
     if (_saving) return;
-
-    setState(() => _saving = true);
 
     final userId = _userId(context);
 
-    try {
-      await _persist(userId);
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() => _saving = false);
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Your post is live, but the tags did not save. '
-            '${'$e'.replaceFirst('Exception: ', '')}',
-          ),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
-
-    if (!mounted) return;
-
-    // Editing came from a post, so it goes back to THAT — popping to the
-    // root would throw somebody out of the venue tab they were reading.
-    //
-    // Posting came through the whole create flow, which there is nothing
-    // to return to: the composer is gone and the post is already live.
+    // ── EDITING: THE OLD BEHAVIOUR, DELIBERATELY ─────────────────
     if (widget.editing) {
-      Navigator.of(context).pop(true);
+      setState(() => _saving = true);
+
+      try {
+        await _persist(userId);
+      } catch (e) {
+        if (!mounted) return;
+
+        setState(() => _saving = false);
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Your post is live, but the tags did not save. '
+              '${'$e'.replaceFirst('Exception: ', '')}',
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+
+        return;
+      }
+
+      if (mounted) Navigator.of(context).pop(true);
+
       return;
     }
+
+    // ── POSTING: OUT FIRST, SAVE AFTER ───────────────────────────
+    //
+    // _persist reads only widget.postId and the tag lists, and calls
+    // the API - no setState, no context, no mounted check - so it is
+    // safe to let it run on after this State is disposed. Anything
+    // it needed from the tree would have to be captured here first.
+    final save = _persist(userId);
 
     Navigator.of(context).popUntil((route) => route.isFirst);
+
+    unawaited(
+      save.catchError((Object e) {
+        debugPrint('[PostTag] tags did not save: $e');
+
+        // Read AFTER the gap on purpose: the point is whatever
+        // screen they are on NOW, which is not knowable earlier.
+        // Null-checked, and maybeOf rather than of, so a moment with
+        // no messenger in the tree drops the message instead of
+        // throwing on a screen that has nothing to do with tagging.
+        final root = navigatorKey.currentContext;
+
+        if (root == null) return;
+
+        // ignore: use_build_context_synchronously
+        ScaffoldMessenger.maybeOf(root)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Your post is live, but the tags did not save. '
+              '${'$e'.replaceFirst('Exception: ', '')}',
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }),
+    );
   }
 
   @override
@@ -603,16 +657,28 @@ class _PostTagScreenState extends State<PostTagScreen> {
           elevation: 0,
           scrolledUnderElevation: 0,
           shape: const Border(bottom: BorderSide(color: _line)),
-          leading: TextButton.icon(
-            onPressed: () => Navigator.of(context).maybePop(),
-            icon: const Icon(Icons.chevron_left, color: _ink, size: 24),
-            label: const Text(
-              'Back',
-              style: TextStyle(color: _ink, fontSize: 16),
-            ),
-            style: TextButton.styleFrom(padding: EdgeInsets.zero),
-          ),
-          leadingWidth: 96,
+          // ── NO WAY BACK, BECAUSE THERE IS NOTHING TO GO BACK TO ──
+          //
+          // On the posting path the post is already live by the time
+          // this screen opens - the composer has gone and the upload
+          // has finished. Back therefore did not undo anything; it
+          // walked out of tagging and left the post exactly as
+          // posted, which is what Done does, except Done says so.
+          //
+          // Editing still has somewhere to return to, and keeps it.
+          automaticallyImplyLeading: widget.editing,
+          leading: widget.editing
+              ? TextButton.icon(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.chevron_left, color: _ink, size: 24),
+                  label: const Text(
+                    'Back',
+                    style: TextStyle(color: _ink, fontSize: 16),
+                  ),
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                )
+              : null,
+          leadingWidth: widget.editing ? 96 : 0,
           centerTitle: true,
           title: Text(
             widget.editing ? 'Edit tags' : 'Tag your post',
@@ -629,7 +695,7 @@ class _PostTagScreenState extends State<PostTagScreen> {
                 // Live even while checking: somebody who does not want any
                 // of this should not have to wait for a lookup to finish
                 // before they can post.
-                onPressed: _saving ? null : _share,
+                onPressed: _saving ? null : _done,
                 style: FilledButton.styleFrom(
                   backgroundColor: (_checking || _saving)
                       ? _gold.withValues(alpha: 0.55)
@@ -653,7 +719,10 @@ class _PostTagScreenState extends State<PostTagScreen> {
                         ),
                       )
                     : Text(
-                        widget.editing ? 'Save' : 'Share',
+                        // 'Share' promised something that had already
+                        // happened - the post went live before this
+                        // screen opened. Done is what the button does.
+                        widget.editing ? 'Save' : 'Done',
                         style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
