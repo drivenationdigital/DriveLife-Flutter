@@ -1,3 +1,4 @@
+import 'package:drivelife/api/recap_api.dart';
 import 'package:drivelife/screens/recap/recap_slides.dart';
 import 'package:drivelife/screens/recap/recap_stats.dart';
 import 'package:flutter/material.dart';
@@ -5,16 +6,14 @@ import 'package:flutter/services.dart';
 
 /// The DriveLife Recap - a year, told as a story you tap through.
 ///
-/// ── WHAT THIS IS, AND WHAT IT IS NOT ───────────────────────────────
+/// ── WHERE THE NUMBERS COME FROM ────────────────────────────────────
 ///
-/// A demo. The numbers come from [RecapStats.demo] and no request is
-/// made. Everything about the EXPERIENCE is real - the timing, the
-/// stagger, the gestures - because that is the part nobody can judge
-/// from a description, and the part that decides whether this is worth
-/// building properly.
+/// GET /app/v2/recap, in one request - see endpoints/recap.php. The
+/// whole year arrives together or not at all, which is what lets the
+/// story play through without a slide waiting on anything.
 ///
-/// Swapping the demo data for a fetch is one line in [RecapScreen];
-/// see the note on the constructor.
+/// Passing [stats] skips the fetch. That is how the demo runs, and how
+/// a test drives a particular year.
 ///
 /// ── WHY A STORY AND NOT A PAGE ─────────────────────────────────────
 ///
@@ -39,11 +38,12 @@ import 'package:flutter/services.dart';
 /// interaction vocabulary that needs no instructions, because everybody
 /// has already learnt it somewhere else.
 class RecapScreen extends StatefulWidget {
-  /// The year to tell. Null uses the demo data.
+  /// A year to tell instead of fetching one.
   ///
-  /// When this is wired up, this becomes a fetch in [initState] with a
-  /// loading state in front of it - and nothing else here changes,
-  /// because the player only ever reads a finished [RecapStats].
+  /// Null is the ordinary path: ask the server. Supplying it is for
+  /// the demo and for tests, and nothing else about this screen
+  /// changes either way - the player only ever reads a finished
+  /// [RecapStats].
   final RecapStats? stats;
 
   const RecapScreen({super.key, this.stats});
@@ -54,8 +54,9 @@ class RecapScreen extends StatefulWidget {
 
 class _RecapScreenState extends State<RecapScreen>
     with SingleTickerProviderStateMixin {
-  late final RecapStats _stats = widget.stats ?? RecapStats.demo();
-  late final List<RecapSlide> _slides = recapSlides(_stats);
+  List<RecapSlide> _slides = const [];
+
+  RecapFailure? _failure;
 
   int _index = 0;
 
@@ -64,16 +65,61 @@ class _RecapScreenState extends State<RecapScreen>
   /// One controller for the whole screen rather than one per slide: a
   /// slide is rebuilt from a value, so there is nothing to dispose when
   /// it leaves and nothing to rewind when it comes back.
+  ///
+  /// Built with a placeholder duration and given the real one when the
+  /// first slide exists. It cannot take its length from _slides any
+  /// more, because the slides now arrive from a request.
   late final AnimationController _clock = AnimationController(
     vsync: this,
-    duration: Duration(seconds: _slides.first.seconds),
+    duration: const Duration(seconds: 5),
   )..addStatusListener(_onFinished);
 
   @override
   void initState() {
     super.initState();
 
-    _clock.forward();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final supplied = widget.stats;
+
+    // Handed a year already - the demo, or a test. No request, and no
+    // loading state to flash past on the way to data that is already
+    // here.
+    if (supplied != null) {
+      _start(supplied);
+
+      return;
+    }
+
+    final result = await RecapAPI.mine();
+
+    if (!mounted) return;
+
+    if (!result.ok) {
+      setState(() => _failure = result.failure);
+
+      return;
+    }
+
+    _start(result.stats!);
+  }
+
+  void _start(RecapStats stats) {
+    if (!mounted) return;
+
+    setState(() {
+      _slides = recapSlides(stats);
+      _failure = null;
+      _index = 0;
+    });
+
+    _clock
+      ..stop()
+      ..duration = Duration(seconds: _slides.first.seconds)
+      ..reset()
+      ..forward();
   }
 
   @override
@@ -83,7 +129,7 @@ class _RecapScreenState extends State<RecapScreen>
   }
 
   void _onFinished(AnimationStatus status) {
-    if (status == AnimationStatus.completed) _go(1);
+    if (status == AnimationStatus.completed && _slides.isNotEmpty) _go(1);
   }
 
   /// Moves by [step] slides, or leaves at the end.
@@ -125,6 +171,10 @@ class _RecapScreenState extends State<RecapScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (_failure != null) return _problem(_failure!);
+
+    if (_slides.isEmpty) return _waiting();
+
     final slide = _slides[_index];
     final width = MediaQuery.sizeOf(context).width;
 
@@ -221,6 +271,104 @@ class _RecapScreenState extends State<RecapScreen>
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  /// While the year is being counted.
+  ///
+  /// Deliberately plain and deliberately dark: it is the same black
+  /// the first slide opens on, so arriving is a fade rather than a
+  /// change of scene.
+  Widget _waiting() {
+    return const Scaffold(
+      backgroundColor: Color(0xFF08080A),
+      body: Center(
+        child: SizedBox(
+          width: 26,
+          height: 26,
+          child: CircularProgressIndicator(
+            strokeWidth: 2.4,
+            valueColor: AlwaysStoppedAnimation(kRecapGold),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// When there is no year to show.
+  ///
+  /// ── WHY THREE MESSAGES AND NOT ONE ─────────────────────────────
+  ///
+  /// Because only one of them is worth a Try again button, and
+  /// offering one on the other two trains people to tap it when it
+  /// cannot help. A recap that is not deployed will not become
+  /// deployed by being asked twice.
+  Widget _problem(RecapFailure failure) {
+    final (String line, bool retry) = switch (failure) {
+      RecapFailure.signedOut => ('Sign in to see your recap.', false),
+      RecapFailure.unavailable => (
+        'Your recap is not ready yet. Check back soon.',
+        false,
+      ),
+      RecapFailure.offline => ('Could not load your recap.', true),
+    };
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF08080A),
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Positioned(
+              top: 4,
+              right: 6,
+              child: IconButton(
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.close_rounded, color: Colors.white),
+                tooltip: 'Close',
+              ),
+            ),
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 40),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      line,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        height: 1.4,
+                      ),
+                    ),
+                    if (retry) ...[
+                      const SizedBox(height: 20),
+                      TextButton(
+                        onPressed: () {
+                          setState(() => _failure = null);
+                          _load();
+                        },
+                        style: TextButton.styleFrom(
+                          foregroundColor: kRecapGold,
+                        ),
+                        child: const Text(
+                          'Try again',
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

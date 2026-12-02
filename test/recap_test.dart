@@ -113,7 +113,11 @@ void main() {
       tester.view.devicePixelRatio = 2.0;
       addTearDown(tester.view.reset);
 
-      await tester.pumpWidget(const MaterialApp(home: RecapScreen()));
+      // Handed the year directly, so the test draws slides rather
+      // than making a request it cannot answer.
+      await tester.pumpWidget(
+        MaterialApp(home: RecapScreen(stats: RecapStats.demo())),
+      );
       await tester.pump();
 
       final slides = recapSlides(RecapStats.demo()).length;
@@ -126,6 +130,93 @@ void main() {
         await tester.tapAt(const Offset(280, 400));
         await tester.pump();
       }
+    });
+  });
+
+  group('reading what the server sends', () {
+    test('a full answer parses', () {
+      final stats = RecapStats.fromMap({
+        'year': 2026,
+        'first_name': 'Sam',
+        'vehicles_owned': 3,
+        'miles_logged': 2840,
+        'roads_driven': 14,
+        'favourite_road': 'Hardknott Pass',
+        'posts_shared': 37,
+        'likes_received': 1294,
+        'guesses_played': 200,
+        'guesses_correct': 90,
+        'trivia_played': 11,
+        'trivia_correct': 7,
+        'points_earned': 18450,
+        'rank': 212,
+        'top_percent': 3,
+        'character': 'The Road Tripper',
+        'character_line': 'You covered 2,840 miles.',
+      });
+
+      expect(stats.firstName, 'Sam');
+      expect(stats.milesLogged, 2840);
+      // Both daily games are one slide, so they are one number.
+      expect(stats.gamesPlayed, 211);
+      expect(stats.gamesCorrect, 97);
+      expect(stats.guessAccuracy, 46);
+    });
+
+    // The server leaves a section out when the table behind it is not
+    // deployed - see dl_recap_has_table(). A parser that threw on a
+    // missing key would take somebody's whole year down over a feature
+    // they have never used.
+    test('an answer with almost nothing in it still parses', () {
+      final stats = RecapStats.fromMap({'year': 2026});
+
+      expect(stats.milesLogged, 0);
+      expect(stats.rank, isNull);
+      expect(stats.country, 'UK');
+    });
+
+    test('an empty answer does not guess at the year', () {
+      // Zero would render as "YOUR 0 IN ONE LINE" on the closing
+      // slide. This year is the only sane stand-in.
+      expect(RecapStats.fromMap(const {}).year, DateTime.now().year);
+    });
+
+    test('a null rank stays null rather than becoming zero', () {
+      // "#0 in the UK" is worse than saying nothing, which is why the
+      // slide omits the line entirely when there is no rank.
+      final stats = RecapStats.fromMap({'year': 2026, 'rank': null});
+
+      expect(stats.rank, isNull);
+    });
+
+    test('watching is never claimed', () {
+      // The server has no watch table and the app does not offer its
+      // own figures, so this stays zero - which is what drops the
+      // slide rather than showing an invented one.
+      final stats = RecapStats.fromMap({
+        'year': 2026,
+        'videos_watched': 500,
+        'watch_minutes': 9999,
+      });
+
+      expect(stats.videosWatched, 0);
+      expect(stats.watchMinutes, 0);
+      expect(recapSlides(stats).any((s) => s.seconds == 0), isFalse);
+    });
+
+    test('numbers arriving as strings are still numbers', () {
+      // wpdb returns strings for aggregates, and json_encode passes
+      // them through as strings. A parser that only accepted int would
+      // read a real year as an empty one.
+      final stats = RecapStats.fromMap({
+        'year': '2026',
+        'miles_logged': '2840',
+        'points_earned': '18450',
+      });
+
+      expect(stats.year, 2026);
+      expect(stats.milesLogged, 2840);
+      expect(stats.pointsEarned, 18450);
     });
   });
 }

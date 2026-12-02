@@ -47,6 +47,8 @@ class RecapStats {
     required this.eventsAttended,
     required this.favouriteEvent,
     required this.guessesPlayed,
+    this.triviaPlayed = 0,
+    this.triviaCorrect = 0,
     required this.guessesCorrect,
     required this.bestStreak,
     required this.videosWatched,
@@ -88,6 +90,12 @@ class RecapStats {
 
   // ── Guess the car ────────────────────────────────────────────────
   final int guessesPlayed;
+
+  /// The second daily game. Counted beside the first rather than on a
+  /// slide of its own: they are the same habit, and two near-identical
+  /// slides in a row is where a story starts to feel like a report.
+  final int triviaPlayed;
+  final int triviaCorrect;
   final int guessesCorrect;
   final int bestStreak;
 
@@ -133,9 +141,81 @@ class RecapStats {
     return hours >= 10 ? hours.round().toString() : hours.toStringAsFixed(1);
   }
 
-  /// How often the guess was right, as a whole percent.
+  /// Both daily games together.
+  int get gamesPlayed => guessesPlayed + triviaPlayed;
+
+  int get gamesCorrect => guessesCorrect + triviaCorrect;
+
+  /// How often they were right, as a whole percent.
   int get guessAccuracy =>
-      guessesPlayed == 0 ? 0 : ((guessesCorrect / guessesPlayed) * 100).round();
+      gamesPlayed == 0 ? 0 : ((gamesCorrect / gamesPlayed) * 100).round();
+
+  /// Everything the server sends, with a default for every field.
+  ///
+  /// ── WHY NOTHING HERE IS REQUIRED ───────────────────────────────
+  ///
+  /// The recap reaches across nearly every feature in the app, and the
+  /// server leaves a section out when the table behind it is not
+  /// deployed - see dl_recap_has_table(). A missing key is therefore
+  /// an ordinary answer, not a broken one, and a parser that threw on
+  /// it would take the whole year down over a feature nobody in this
+  /// account uses.
+  ///
+  /// Zero is also what makes the slide disappear rather than show an
+  /// empty one: recapSlides() drops any section whose number is zero.
+  factory RecapStats.fromMap(Map<String, dynamic> map) {
+    int number(String key) {
+      final value = map[key];
+
+      if (value is int) return value;
+      if (value is num) return value.toInt();
+
+      return int.tryParse('${value ?? ''}') ?? 0;
+    }
+
+    String text(String key) => '${map[key] ?? ''}'.trim();
+
+    return RecapStats(
+      year: number('year') == 0 ? DateTime.now().year : number('year'),
+      firstName: text('first_name'),
+      vehiclesOwned: number('vehicles_owned'),
+      vehiclesAdded: number('vehicles_added'),
+      topVehicle: text('top_vehicle'),
+      topVehicleLikes: number('top_vehicle_likes'),
+      roadsDriven: number('roads_driven'),
+      milesLogged: number('miles_logged'),
+      favouriteRoad: text('favourite_road'),
+      postsShared: number('posts_shared'),
+      likesReceived: number('likes_received'),
+      photosTagged: number('photos_tagged'),
+      eventsAttended: number('events_attended'),
+      favouriteEvent: text('favourite_event'),
+      guessesPlayed: number('guesses_played'),
+      guessesCorrect: number('guesses_correct'),
+      triviaPlayed: number('trivia_played'),
+      triviaCorrect: number('trivia_correct'),
+      bestStreak: number('best_streak'),
+      // ── NOT SENT, AND NOT ASKED FOR ────────────────────────────
+      //
+      // The app tracks watch position on the device and the server has
+      // never been told any of it, so there is no table to count.
+      //
+      // Left at zero rather than filled in from WatchProgress on the
+      // way past: a recap is made to be screenshotted, and a number
+      // the app asserts about itself is one anybody can edit. Zero
+      // means recapSlides() drops the slide, which is the honest
+      // outcome until the server records views.
+      videosWatched: 0,
+      watchMinutes: 0,
+      topCreator: '',
+      pointsEarned: number('points_earned'),
+      rank: map['rank'] == null ? null : number('rank'),
+      country: text('country').isEmpty ? 'UK' : text('country'),
+      topPercent: number('top_percent'),
+      character: text('character'),
+      characterLine: text('character_line'),
+    );
+  }
 
   /// A believable year, for judging the thing before it is wired up.
   ///

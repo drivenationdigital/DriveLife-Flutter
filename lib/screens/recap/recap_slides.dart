@@ -56,7 +56,7 @@ List<RecapSlide> recapSlides(RecapStats stats) {
     if (stats.roadsDriven > 0) _roads(stats),
     if (stats.postsShared > 0) _posts(stats),
     if (stats.eventsAttended > 0) _events(stats),
-    if (stats.guessesPlayed > 0) _guess(stats),
+    if (stats.gamesPlayed > 0) _guess(stats),
     if (stats.videosWatched > 0) _watch(stats),
     if (stats.pointsEarned > 0) _points(stats),
     _character(stats),
@@ -118,8 +118,13 @@ RecapSlide _garage(RecapStats stats) => RecapSlide(
         stats.vehiclesAdded == 1
             ? 'One of them joined this year.'
             : '${stats.vehiclesAdded} of them joined this year.',
-      'The ${stats.topVehicle} did the heavy lifting - '
-          '${stats.topVehicleLikes} likes on its own.',
+      // Guarded, because the server sends an empty string for a
+      // garage whose top vehicle has no make, model or plate on
+      // record - and "The  did the heavy lifting" is how that reads
+      // without this.
+      if (stats.topVehicle.isNotEmpty && stats.topVehicleLikes > 0)
+        'The ${stats.topVehicle} did the heavy lifting - '
+            '${stats.topVehicleLikes} likes on its own.',
     ],
   ),
 );
@@ -133,7 +138,16 @@ RecapSlide _roads(RecapStats stats) => RecapSlide(
     unit: 'miles logged',
     lines: [
       'Across ${stats.roadsDriven} roads worth driving.',
-      'You kept going back to ${stats.favouriteRoad}.',
+      // ── NOT "YOU KEPT GOING BACK TO" ───────────────────────────
+      //
+      // That was the demo copy and the data cannot support it.
+      // dl_road_users has a unique key on (road, user, kind), which
+      // is what makes "I have driven this" idempotent - and it also
+      // means the table cannot record driving the same road twice.
+      //
+      // The longest one is a fact it does hold.
+      if (stats.favouriteRoad.isNotEmpty)
+        'The longest was ${stats.favouriteRoad}.',
     ],
   ),
 );
@@ -161,7 +175,8 @@ RecapSlide _events(RecapStats stats) => RecapSlide(
     value: '${stats.eventsAttended}',
     unit: stats.eventsAttended == 1 ? 'event' : 'events',
     lines: [
-      'Best of them: ${stats.favouriteEvent}.',
+      if (stats.favouriteEvent.isNotEmpty)
+        'The last was ${stats.favouriteEvent}.',
       'Some people only ever watch. You went.',
     ],
   ),
@@ -171,13 +186,24 @@ RecapSlide _guess(RecapStats stats) => RecapSlide(
   colours: const [Color(0xFF2B2414), _ink],
   build: (context, t) => _statSlide(
     t: t,
-    label: 'Guess the car',
-    value: '${stats.bestStreak}',
-    unit: 'day streak',
+    // Both daily games, counted together. Two slides saying almost
+    // the same thing back to back is where a story turns into a
+    // report.
+    label: 'The daily games',
+    // The streak is the better headline when there is one - it is the
+    // number people are proud of. Without one, the count of times they
+    // turned up says the same thing less sharply.
+    value: stats.bestStreak > 0
+        ? '${stats.bestStreak}'
+        : '${stats.gamesPlayed}',
+    unit: stats.bestStreak > 0 ? 'day streak' : 'times played',
     lines: [
-      'You played ${stats.guessesPlayed} times and got '
-          '${stats.guessesCorrect} right.',
-      'That is ${stats.guessAccuracy}%, on four options and one guess.',
+      if (stats.bestStreak > 0)
+        'You played ${stats.gamesPlayed} times and got '
+            '${stats.gamesCorrect} right.'
+      else
+        'You got ${stats.gamesCorrect} of them right.',
+      'That is ${stats.guessAccuracy}%, on four options and one go.',
     ],
   ),
 );
