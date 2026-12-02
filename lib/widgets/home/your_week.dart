@@ -4,6 +4,7 @@ import 'package:drivelife/main.dart' show BottomNavProvider;
 import 'package:drivelife/models/venue_model.dart';
 import 'package:drivelife/screens/clubs/open_club_creator.dart';
 import 'package:drivelife/api/guess_api.dart';
+import 'package:drivelife/api/trivia_api.dart';
 import 'package:drivelife/api/posts_api.dart';
 import 'dart:math' as math;
 
@@ -96,6 +97,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
 
   /// Today's puzzle, or null when none is scheduled.
   GuessGame? _guess;
+  TriviaGame? _trivia;
 
   /// Recently spotted cars. Empty hides the section — the tile that
   /// invites somebody to log one stays either way, because an empty
@@ -134,6 +136,21 @@ class YourWeekPanelState extends State<YourWeekPanel> {
 
   /// Just the game. Cheaper than _load for the one thing that
   /// changes when somebody comes back from playing it.
+  /// Today's trivia, for the tile beside the guess card.
+  ///
+  /// Its own request rather than part of the big Future.wait below,
+  /// for the same reason the guess game has one: coming back from
+  /// having played changes what the tile says, and reloading the
+  /// whole panel to find that out would refetch the garage and the
+  /// events as well.
+  Future<void> _loadTrivia() async {
+    final game = await TriviaAPI.today();
+
+    if (!mounted) return;
+
+    setState(() => _trivia = game);
+  }
+
   Future<void> _loadGuess() async {
     final game = await GuessAPI.today();
     if (!mounted) return;
@@ -163,6 +180,11 @@ class YourWeekPanelState extends State<YourWeekPanel> {
       _loadVehicleAndReminder(),
       _loadEvents(),
       GuessAPI.today(),
+      // Beside the guess game, not after it. Hanging this off
+      // _loadGuess was the bug: that one only runs on the way BACK
+      // from the guess screen, so on a cold open the trivia tile had
+      // nothing to draw and hid itself.
+      TriviaAPI.today(),
       // Skipped while their sections are hidden. These were two of the
       // five round trips this panel waits on before it draws anything,
       // and fetching what nothing renders would make the page slower in
@@ -192,8 +214,9 @@ class YourWeekPanelState extends State<YourWeekPanel> {
       _isDream = garage.isDream;
       _events = results[1] as List<Map<String, dynamic>>;
       _guess = results[2] as GuessGame?;
-      _venues = results[3] as List<Venue>;
-      _spots = results[4] as List<RecentSpot>;
+      _trivia = results[3] as TriviaGame?;
+      _venues = results[4] as List<Venue>;
+      _spots = results[5] as List<RecentSpot>;
       _loading = false;
     });
   }
@@ -351,11 +374,34 @@ class YourWeekPanelState extends State<YourWeekPanel> {
         final paired = (constraints.maxWidth - _tileGap) / 2;
         final height = paired * _tileAspect;
 
-        // On a day with no game the invitation takes the full width —
-        // but keeps the PAIRED height, because scaling it to a
-        // full-width tile would make a banner half the screen tall.
-        if (_guess == null) {
+        // ── TWO GAMES, NOT A GAME AND AN ERRAND ──────────────────
+        //
+        // This pair used to be Guess the car and Log a spot. Trivia
+        // takes the second slot because the two are the same KIND of
+        // thing - open it, do it, come back tomorrow - and a row of
+        // two dailies reads as a place to go rather than as two
+        // unrelated buttons.
+        //
+        // Logging a spot is still reachable from the camera and the
+        // create menu, which is where somebody who has just seen
+        // something goes anyway.
+        final hasGuess = _guess != null;
+        final hasTrivia = _trivia != null;
+
+        // On a day with nothing scheduled the one that IS there takes
+        // the full width - but keeps the PAIRED height, because
+        // scaling it to a full-width tile would make a banner half the
+        // screen tall.
+        if (!hasGuess && !hasTrivia) {
           return SizedBox(height: height, child: _logSpotTile(theme));
+        }
+
+        if (!hasTrivia) {
+          return SizedBox(height: height, child: _guessCard(theme));
+        }
+
+        if (!hasGuess) {
+          return SizedBox(height: height, child: _triviaTile(theme));
         }
 
         return SizedBox(
@@ -364,7 +410,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
             children: [
               Expanded(child: _guessCard(theme)),
               const SizedBox(width: _tileGap),
-              Expanded(child: _logSpotTile(theme)),
+              Expanded(child: _triviaTile(theme)),
             ],
           ),
         );
@@ -381,6 +427,183 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   /// Everything on top is white over a scrim, because the artwork is
   /// fixed but not plain — text straight onto it would be legible in
   /// the dark corners and not in the sky.
+  /// Daily trivia, shaped like the guess card beside it.
+  ///
+  /// ── WHY THERE IS NO PHOTOGRAPH ──────────────────────────────────
+  ///
+  /// The guess tile is a cropped picture of a car because the picture
+  /// IS the puzzle. Trivia's puzzle is a sentence the app is not
+  /// allowed to have yet - the server withholds the question until the
+  /// ten seconds start, so there is nothing here to show and nothing
+  /// that could stand in for it honestly.
+  ///
+  /// So it is built rather than photographed: the same black card, the
+  /// same two pills, and the category once there is one to name. Never
+  /// the question, even after it has been answered - this tile sits on
+  /// the home screen where somebody else can read it over a shoulder.
+  Widget _triviaTile(ThemeProvider theme) {
+    final game = _trivia;
+    if (game == null) return const SizedBox.shrink();
+
+    return Material(
+      color: _cardBlack,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () async {
+          await Navigator.pushNamed(context, AppRoutes.trivia);
+          // Coming back from a go changes what this tile says, so it
+          // re-reads rather than showing the state it opened with.
+          if (mounted) await _loadTrivia();
+        },
+        child: SizedBox.expand(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFF26201A), _cardBlack],
+                  ),
+                ),
+              ),
+
+              // Oversized and clipped, sitting behind the text. A
+              // question mark is the one mark that says "trivia"
+              // without a word of explanation.
+              Positioned(
+                right: -18,
+                bottom: -26,
+                child: IgnorePointer(
+                  child: Icon(
+                    Icons.question_mark_rounded,
+                    size: 150,
+                    color: theme.primaryColor.withValues(alpha: 0.10),
+                  ),
+                ),
+              ),
+
+              Positioned(
+                top: 12,
+                left: 12,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.primaryColor,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    'DAILY',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.8,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+
+              Positioned(
+                top: 12,
+                right: 12,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    _triviaStatus(game),
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 14,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const DlHeading(
+                      'Daily trivia',
+                      fontSize: 18,
+                      color: Colors.white,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _triviaLine(game),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white.withValues(alpha: 0.72),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The pill: whether there is anything to do.
+  static String _triviaStatus(TriviaGame game) {
+    if (game.isClosed) {
+      if (!game.answered) return 'Missed';
+
+      return game.myCorrect == true ? 'Correct' : 'Wrong';
+    }
+
+    if (game.answered) return 'Answered';
+
+    // Revealed and not answered, on an open game: they walked away
+    // mid-question. The clock ran out without them.
+    if (game.ranOut) return 'Out of time';
+
+    if (!game.isOpen) {
+      return game.opensLabel.isEmpty
+          ? 'Not open yet'
+          : 'Opens ${game.opensLabel}';
+    }
+
+    return '${game.seconds}s to play';
+  }
+
+  /// The line under the title. Never the question itself.
+  static String _triviaLine(TriviaGame game) {
+    final category = game.category.trim();
+
+    if (category.isNotEmpty && (game.revealed || game.isClosed)) {
+      return '#${game.number} · $category';
+    }
+
+    final played = game.playCount;
+
+    if (played <= 0) return '#${game.number} · be the first';
+
+    return '#${game.number} · $played played';
+  }
+
   Widget _logSpotTile(ThemeProvider theme) {
     return Material(
       color: _cardBlack,

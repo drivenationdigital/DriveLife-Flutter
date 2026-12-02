@@ -80,4 +80,36 @@ void main() {
       expect(game.closesLabel, '');
     });
   });
+
+  group('the three states of a game', () {
+    GuessGame game({required bool open, required bool closed}) => GuessGame(
+      id: 1,
+      date: '2026-11-30',
+      image: '',
+      options: const ['A', 'B', 'C', 'D'],
+      isOpen: open,
+      isClosed: closed,
+      points: 50,
+      opensAt: DateTime(2026, 11, 30, 8),
+      closesAt: DateTime(2026, 11, 30, 20),
+    );
+
+    // Between midnight and the opening hour the puzzle exists and is
+    // served, but cannot be played. The screen used to read "not
+    // closed" as "playable" and left four dead options on show.
+    test('before the opening hour it is not yet open', () {
+      expect(game(open: false, closed: false).notYetOpen, isTrue);
+    });
+
+    test('while it is running it is not', () {
+      expect(game(open: true, closed: false).notYetOpen, isFalse);
+    });
+
+    // The important half: after close both reads are "cannot play",
+    // and treating that as "not yet open" would offer to come back at
+    // 8am on a game that finished at 8pm.
+    test('after close it is not, however dead the options are', () {
+      expect(game(open: false, closed: true).notYetOpen, isFalse);
+    });
+  });
 }

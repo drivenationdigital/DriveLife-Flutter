@@ -18,8 +18,7 @@ import 'package:provider/provider.dart';
 /// server that did not send the time, "Answer revealed". Writing
 /// that condition out at every call site is where a stray " at ."
 /// comes from.
-String _at(String? label) =>
-    label == null || label.isEmpty ? '' : ' at $label';
+String _at(String? label) => label == null || label.isEmpty ? '' : ' at $label';
 
 /// One puzzle a day, four options, one guess, locked in. The answer is
 /// revealed to everybody at once when it closes.
@@ -449,7 +448,7 @@ class _GuessScreenState extends State<GuessScreen>
               'Think you would have got it?'
         : "Today's Guess the car is up on DriveLife."
               '${game.closesLabel.isEmpty ? '' : ' You have until '
-                  '${game.closesLabel}.'}';
+                        '${game.closesLabel}.'}';
 
     await SharePlus.instance.share(
       ShareParams(
@@ -718,9 +717,7 @@ class _GuessScreenState extends State<GuessScreen>
                   ),
                 ),
                 Text(
-                  game.isClosed
-                      ? 'Closed'
-                      : 'Closes${_at(game.closesLabel)}',
+                  game.isClosed ? 'Closed' : 'Closes${_at(game.closesLabel)}',
                   style: TextStyle(fontSize: 14.5, color: Colors.grey.shade500),
                 ),
               ],
@@ -739,54 +736,64 @@ class _GuessScreenState extends State<GuessScreen>
           ),
 
           const SizedBox(height: 18),
-          Center(child: _prompt(theme, game)),
 
-          // Under the verdict, not beside it. "Not this time" is the
-          // headline and this is the consolation, and a reader who
-          // only takes in one line should take in that one.
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Center(child: _crowdNote(theme, game)),
-          ),
+          // Nothing to prompt for before it opens. "Pick one below" is
+          // a lie when there is nothing below to pick, and the panel
+          // that replaces the options says the whole of it on its own.
+          if (!game.notYetOpen) ...[
+            Center(child: _prompt(theme, game)),
 
-          const SizedBox(height: 14),
+            // Under the verdict, not beside it. "Not this time" is the
+            // headline and this is the consolation, and a reader who
+            // only takes in one line should take in that one.
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Center(child: _crowdNote(theme, game)),
+            ),
+
+            const SizedBox(height: 14),
+          ],
 
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Column(
-              children: [
-                for (var row = 0; row < 2; row++) ...[
-                  if (row > 0) const SizedBox(height: 10),
-                  // IntrinsicHeight is what makes the stretch legal.
-                  //
-                  // CrossAxisAlignment.stretch tells a Row to force its
-                  // children to the full cross-axis extent. Inside a
-                  // Column in a ListView that extent is UNBOUNDED, so
-                  // the Row handed its children a tight infinite
-                  // height and BoxConstraints.debugAssertIsValid threw
-                  // before anything painted.
-                  //
-                  // IntrinsicHeight measures the taller of the two
-                  // options first and gives the Row that height, so
-                  // stretch has something finite to stretch to. The
-                  // alternative — dropping stretch — lets a two-line
-                  // option like "Mercedes SLR McLaren" sit taller than
-                  // the one beside it, which is the ragged pair the
-                  // mock does not have.
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (var col = 0; col < 2; col++) ...[
-                          if (col > 0) const SizedBox(width: 10),
-                          Expanded(child: _option(theme, game, row * 2 + col)),
-                        ],
+            child: game.notYetOpen
+                ? _beforeOpening(theme, game)
+                : Column(
+                    children: [
+                      for (var row = 0; row < 2; row++) ...[
+                        if (row > 0) const SizedBox(height: 10),
+                        // IntrinsicHeight is what makes the stretch legal.
+                        //
+                        // CrossAxisAlignment.stretch tells a Row to force its
+                        // children to the full cross-axis extent. Inside a
+                        // Column in a ListView that extent is UNBOUNDED, so
+                        // the Row handed its children a tight infinite
+                        // height and BoxConstraints.debugAssertIsValid threw
+                        // before anything painted.
+                        //
+                        // IntrinsicHeight measures the taller of the two
+                        // options first and gives the Row that height, so
+                        // stretch has something finite to stretch to. The
+                        // alternative — dropping stretch — lets a two-line
+                        // option like "Mercedes SLR McLaren" sit taller than
+                        // the one beside it, which is the ragged pair the
+                        // mock does not have.
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var col = 0; col < 2; col++) ...[
+                                if (col > 0) const SizedBox(width: 10),
+                                Expanded(
+                                  child: _option(theme, game, row * 2 + col),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
                       ],
-                    ),
+                    ],
                   ),
-                ],
-              ],
-            ),
           ),
 
           const SizedBox(height: 16),
@@ -926,9 +933,10 @@ class _GuessScreenState extends State<GuessScreen>
             ? (game.myCorrect == true ? 'You got it right' : 'Not this time')
             : 'The results are in',
       (true, false) => 'You did not play today',
-      (false, true) => game.closesLabel.isEmpty
-          ? 'Locked in - back later'
-          : 'Locked in - back at ${game.closesLabel}',
+      (false, true) =>
+        game.closesLabel.isEmpty
+            ? 'Locked in - back later'
+            : 'Locked in - back at ${game.closesLabel}',
       (false, false) => 'Pick one below',
     };
 
@@ -944,6 +952,62 @@ class _GuessScreenState extends State<GuessScreen>
         fontSize: 16,
         fontWeight: FontWeight.w800,
         color: colour,
+      ),
+    );
+  }
+
+  /// What stands where the four options go, before the game opens.
+  ///
+  /// ── WHY NOT JUST GREY THE OPTIONS OUT ──────────────────────────
+  ///
+  /// Because they were already dead and did not look it. A tap did
+  /// nothing between midnight and the opening hour, which reads as the
+  /// app being broken rather than as the game not having started -
+  /// there is no way to tell those apart from a button that ignores
+  /// you.
+  ///
+  /// Hiding the answers has a second use: they are a day's puzzle, and
+  /// there is no reason to let somebody read the four candidates for
+  /// eight hours before they are allowed to choose.
+  ///
+  /// ── AND WHY THE HOUR IS NOT WRITTEN HERE ───────────────────────
+  ///
+  /// It comes off the game's own row - see GuessGame.opensAt. The hours
+  /// moved from 7 to 8 once already, and every sentence that had the
+  /// old one spelled out had to be found by hand. A game scheduled for
+  /// some other hour says that hour.
+  Widget _beforeOpening(ThemeProvider theme, GuessGame game) {
+    final opens = game.opensLabel;
+
+    return Container(
+      width: double.infinity,
+      // Roughly the two rows of options it stands in for, so the card
+      // does not change height when the game opens.
+      constraints: const BoxConstraints(minHeight: 134),
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF3A3A3E)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.schedule_rounded, size: 26, color: theme.primaryColor),
+          const SizedBox(height: 10),
+          Text(
+            opens.isEmpty
+                ? 'Come back later to play'
+                : 'Come back at $opens to play',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1126,66 +1190,66 @@ class _GuessScreenState extends State<GuessScreen>
       // a history row was missing was a way to ask it to.
       onTap: () => _viewDate(game.date),
       child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: _photo(game.image, width: 64, height: 48),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: _photo(game.image, width: 64, height: 48),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _prettyDate(game.date),
+                    style: TextStyle(fontSize: 13, color: theme.subtextColor),
+                  ),
+                  Text(
+                    game.answer ?? '—',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      color: theme.textColor,
+                    ),
+                  ),
+                  Text(
+                    solved == null
+                        ? _guessedLabel(game)
+                        : '${_guessedLabel(game)}  ·  $solved',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13.5, color: theme.subtextColor),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  _prettyDate(game.date),
-                  style: TextStyle(fontSize: 13, color: theme.subtextColor),
-                ),
-                Text(
-                  game.answer ?? '—',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  !played ? 'No guess' : (right ? 'Correct' : 'Wrong'),
                   style: TextStyle(
-                    fontSize: 15.5,
+                    fontSize: 14.5,
                     fontWeight: FontWeight.w800,
-                    color: theme.textColor,
+                    color: right ? theme.primaryColor : theme.subtextColor,
                   ),
                 ),
                 Text(
-                  solved == null
-                      ? _guessedLabel(game)
-                      : '${_guessedLabel(game)}  ·  $solved',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13.5, color: theme.subtextColor),
+                  right ? '+${game.points} pts' : '0 pts',
+                  style: TextStyle(fontSize: 13, color: theme.subtextColor),
                 ),
               ],
             ),
-          ),
-          const SizedBox(width: 10),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                !played ? 'No guess' : (right ? 'Correct' : 'Wrong'),
-                style: TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w800,
-                  color: right ? theme.primaryColor : theme.subtextColor,
-                ),
-              ),
-              Text(
-                right ? '+${game.points} pts' : '0 pts',
-                style: TextStyle(fontSize: 13, color: theme.subtextColor),
-              ),
-            ],
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }

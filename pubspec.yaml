@@ -16,8 +16,8 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 4.8.8+5
-# version: 4.9.0+111
+# version: 4.8.8+5
+version: 4.9.1+112
 
 environment:
   sdk: ^3.9.2
@@ -122,6 +122,12 @@ dependencies:
   youtube_player_flutter: ^10.0.1
   audio_service: ^0.18.19
 
+  # Short sound effects - the trivia countdown. NOT audio_service,
+  # which is above it: that one is for background media with a
+  # notification and a lock screen, and using it for a 55ms tick means
+  # claiming an audio session the phone will show controls for.
+  audioplayers: ^6.1.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -191,6 +197,10 @@ flutter:
     # "Continue with Google" button -- see the note in the file.
     - assets/google-g.svg
     - assets/bg-points.jpg
+    # The trivia countdown. The directory, not each file, because the
+    # set will grow and a missing entry fails silently at runtime
+    # rather than at build time.
+    - assets/sounds/
     - assets/nav-icons/
     - assets/video01.mp4
     - assets/svgs/heart.svg

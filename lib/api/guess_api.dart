@@ -61,6 +61,20 @@ class GuessGame {
 
   String get closesLabel => clockLabel(closesAt);
 
+  /// Scheduled, but the clock has not reached it yet.
+  ///
+  /// The server sends two flags rather than three states: is_open is
+  /// "opens_at <= now < closes_at" and is_closed is "now >= closes_at".
+  /// Both false is the gap before the start - between midnight and the
+  /// opening hour, when today's puzzle exists and is served but cannot
+  /// be played.
+  ///
+  /// Named because the screen has to tell that gap from being open.
+  /// Reading it as "not closed, so playable" is what left the four
+  /// options on screen looking tappable at 2am when nothing would
+  /// happen if you tapped one.
+  bool get notYetOpen => !isOpen && !isClosed;
+
   /// The game's number, as shown on the home card: "#214".
   ///
   /// The server sends the row id. One game per date means ids run with

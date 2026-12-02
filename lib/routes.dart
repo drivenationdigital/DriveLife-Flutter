@@ -32,6 +32,7 @@ import 'package:drivelife/utils/deeplinks_helper.dart';
 import 'package:drivelife/widgets/auth/email_verification.dart';
 import 'package:drivelife/widgets/profile/post_detail_screen.dart';
 import 'package:drivelife/screens/auth/register/step_brands.dart';
+import 'package:drivelife/screens/trivia/trivia_screen.dart';
 import 'package:flutter/material.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/auth/splash_screen.dart';
@@ -92,6 +93,7 @@ class AppRoutes {
   static const String videoDetail = '/video-detail';
   static const String points = '/points';
   static const String guess = '/guess';
+  static const String trivia = '/trivia';
 
   static const String editProfile = '/edit-profile';
   static const String manageSocialLinks = '/manage-social-links';
@@ -411,6 +413,8 @@ class AppRoutes {
             highlightCommentId: args['highlightCommentId'],
           ),
         );
+      case trivia:
+        return _slide(const TriviaScreen());
       case guess:
         // Optional arguments: opened from the home card there are
         // none, from a result notification there is a tab, and from a
