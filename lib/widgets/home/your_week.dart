@@ -4,6 +4,7 @@ import 'package:drivelife/main.dart' show BottomNavProvider;
 import 'package:drivelife/models/venue_model.dart';
 import 'package:drivelife/screens/clubs/open_club_creator.dart';
 import 'package:drivelife/api/guess_api.dart';
+import 'package:drivelife/widgets/home/app_update_tile.dart';
 import 'package:drivelife/api/trivia_api.dart';
 import 'package:drivelife/api/posts_api.dart';
 import 'dart:math' as math;
@@ -1271,6 +1272,18 @@ class YourWeekPanelState extends State<YourWeekPanel> {
           children: [
             _greeting(theme),
             const SizedBox(height: 14),
+
+            // ── ABOVE THE LOADING GATE, DELIBERATELY ──────────────
+            //
+            // Outside the `if (_loading)` below, so it does not wait
+            // on the garage and the events to arrive. It owns its own
+            // request and draws nothing at all when there is nothing
+            // to say, which is nearly always - see AppUpdateTile.
+            //
+            // First thing under the greeting when it does appear,
+            // because an announcement that has to be scrolled to is
+            // not an announcement.
+            const AppUpdateTile(),
 
             if (_loading)
               _skeleton()
