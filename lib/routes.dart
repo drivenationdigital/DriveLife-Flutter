@@ -416,7 +416,15 @@ class AppRoutes {
           ),
         );
       case trivia:
-        return _slide(const TriviaScreen());
+        // Optional arguments: opened from the home tile there are
+        // none, from a result notification there is a tab.
+        final triviaArgs = settings.arguments as Map<String, dynamic>?;
+
+        return _slide(
+          TriviaScreen(
+            tab: int.tryParse('${triviaArgs?['tab'] ?? 0}') ?? 0,
+          ),
+        );
       case recap:
         // No arguments. The recap is always about the person signed
         // in, and a recap that could be asked for by user id is a

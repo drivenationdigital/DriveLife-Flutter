@@ -34,7 +34,14 @@ import 'package:share_plus/share_plus.dart';
 /// way. It starts from the server's own remaining_ms rather than from
 /// the full ten seconds, which is what keeps the two close.
 class TriviaScreen extends StatefulWidget {
-  const TriviaScreen({super.key});
+  /// Which half to open on: 0 play, 1 leaderboard.
+  ///
+  /// The result notification lands on the leaderboard, because the
+  /// result is why it was sent and the question is over by the time it
+  /// arrives. Everything else opens the question.
+  final int tab;
+
+  const TriviaScreen({super.key, this.tab = 0});
 
   @override
   State<TriviaScreen> createState() => _TriviaScreenState();
@@ -46,7 +53,11 @@ class _TriviaScreenState extends State<TriviaScreen>
   static const Color _panel = Color(0xFF1C1C1F);
   static const Color _gold = Color(0xFFAE9159);
 
-  late final TabController _tabs = TabController(length: 2, vsync: this);
+  late final TabController _tabs = TabController(
+    length: 2,
+    vsync: this,
+    initialIndex: widget.tab == 1 ? 1 : 0,
+  );
 
   TriviaGame? _today;
   List<TriviaGame> _history = const [];

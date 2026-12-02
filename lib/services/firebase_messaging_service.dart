@@ -493,6 +493,15 @@ class FirebaseMessagingService {
           arguments: {'tab': id == 'leaderboard' ? 1 : 0},
         );
         break;
+      case 'trivia-view':
+        // Same split as the guess game: the result push lands on the
+        // leaderboard, because the result is why it was sent, and the
+        // question is over by then. Anything else opens the question.
+        nav.pushNamed(
+          AppRoutes.trivia,
+          arguments: {'tab': id == 'leaderboard' ? 1 : 0},
+        );
+        break;
       case 'vehicle-view':
         nav.pushNamed(AppRoutes.vehicleDetail, arguments: {'garageId': id});
         break;
