@@ -331,4 +331,10 @@ class FeatureFlags {
   /// Turning this off also drops the tab count on the event detail screen, so
   /// the TabController, the tabs and the TabBarView stay in agreement.
   static const bool eventCommunityGallery = true;
+
+  // The Recap has no flag here on purpose. It is switched on and off
+  // from the server - see RecapConfigAPI and the Recap page in the
+  // data admin - because the moment you want it off is usually the
+  // moment something is wrong with somebody's numbers, and that is
+  // the worst possible time to be waiting on App Store review.
 }

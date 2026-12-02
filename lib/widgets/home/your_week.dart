@@ -4,6 +4,7 @@ import 'package:drivelife/main.dart' show BottomNavProvider;
 import 'package:drivelife/models/venue_model.dart';
 import 'package:drivelife/screens/clubs/open_club_creator.dart';
 import 'package:drivelife/api/guess_api.dart';
+import 'package:drivelife/api/recap_config_api.dart';
 import 'package:drivelife/widgets/home/app_update_tile.dart';
 import 'package:drivelife/api/trivia_api.dart';
 import 'package:drivelife/api/posts_api.dart';
@@ -100,6 +101,12 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   GuessGame? _guess;
   TriviaGame? _trivia;
 
+  /// Whether there is a recap to offer, and what to call it.
+  ///
+  /// Hidden until the server says otherwise. A tile that appears
+  /// because a request failed is a tile nobody chose to show.
+  RecapConfig _recap = RecapConfig.hidden;
+
   /// Recently spotted cars. Empty hides the section — the tile that
   /// invites somebody to log one stays either way, because an empty
   /// list is exactly when the invitation matters most.
@@ -181,6 +188,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
       _loadVehicleAndReminder(),
       _loadEvents(),
       GuessAPI.today(),
+      RecapConfigAPI.get(),
       // Beside the guess game, not after it. Hanging this off
       // _loadGuess was the bug: that one only runs on the way BACK
       // from the guess screen, so on a cold open the trivia tile had
@@ -215,9 +223,10 @@ class YourWeekPanelState extends State<YourWeekPanel> {
       _isDream = garage.isDream;
       _events = results[1] as List<Map<String, dynamic>>;
       _guess = results[2] as GuessGame?;
-      _trivia = results[3] as TriviaGame?;
-      _venues = results[4] as List<Venue>;
-      _spots = results[5] as List<RecentSpot>;
+      _recap = results[3] as RecapConfig;
+      _trivia = results[4] as TriviaGame?;
+      _venues = results[5] as List<Venue>;
+      _spots = results[6] as List<RecentSpot>;
       _loading = false;
     });
   }
@@ -416,6 +425,74 @@ class YourWeekPanelState extends State<YourWeekPanel> {
           ),
         );
       },
+    );
+  }
+
+  /// "Your 2026 Recap is ready."
+  ///
+  /// Deliberately the loudest thing in the section: gold on black with
+  /// the year set large, because it is live for a few weeks a year and
+  /// competes with a daily game that is there every day.
+  Widget _recapBanner(ThemeProvider theme) {
+    const gold = Color(0xFFAE9159);
+
+    return Material(
+      color: const Color(0xFF0B0B0B),
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.pushNamed(context, AppRoutes.recap),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: gold.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.auto_awesome_rounded,
+                  color: gold,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Both lines come from the server, so the
+                    // wording can change with the season without a
+                    // release - "Your 2026 Recap" becomes "Your 2027
+                    // Recap" in a text box.
+                    DlHeading(
+                      _recap.title,
+                      fontSize: 20,
+                      color: Colors.white,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _recap.subtitle,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white.withValues(alpha: 0.7),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: gold, size: 26),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -1302,6 +1379,16 @@ class YourWeekPanelState extends State<YourWeekPanel> {
               const SizedBox(height: 28),
               DlHeading('Get involved', fontSize: 22, color: theme.textColor),
               const SizedBox(height: 10),
+
+              // Above the tiles, full width, and only in season. A
+              // recap is a once-a-year thing and belongs at the top of
+              // the section while it is live - squeezed in beside the
+              // daily game it would read as another permanent feature.
+              if (_recap.usable) ...[
+                _recapBanner(theme),
+                const SizedBox(height: 10),
+              ],
+
               _playRow(theme),
 
               if (_showSpots && _spots.isNotEmpty) ...[
