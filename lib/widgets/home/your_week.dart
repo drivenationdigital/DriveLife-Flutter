@@ -16,6 +16,7 @@ import 'package:drivelife/screens/garage/add_vehicle_screen.dart';
 import 'package:drivelife/providers/points_provider.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/theme/dl_type.dart';
+import 'package:drivelife/config/feature_flags.dart';
 import 'package:drivelife/routes.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -369,6 +370,68 @@ class YourWeekPanelState extends State<YourWeekPanel> {
           ),
         );
       },
+    );
+  }
+
+  /// "Your 2026 Recap is ready."
+  ///
+  /// Deliberately the loudest thing in the section: gold on black with
+  /// the year set large, because it is live for a few weeks a year and
+  /// competes with a daily game that is there every day.
+  Widget _recapBanner(ThemeProvider theme) {
+    const gold = Color(0xFFAE9159);
+
+    return Material(
+      color: const Color(0xFF0B0B0B),
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.pushNamed(context, AppRoutes.recap),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: gold.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.auto_awesome_rounded,
+                  color: gold,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const DlHeading(
+                      'Your 2026 Recap',
+                      fontSize: 20,
+                      color: Colors.white,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Your year on DriveLife, in numbers.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white.withValues(alpha: 0.7),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: gold, size: 26),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -1066,6 +1129,16 @@ class YourWeekPanelState extends State<YourWeekPanel> {
               const SizedBox(height: 28),
               DlHeading('Get involved', fontSize: 22, color: theme.textColor),
               const SizedBox(height: 10),
+
+              // Above the tiles, full width, and only in season. A
+              // recap is a once-a-year thing and belongs at the top of
+              // the section while it is live - squeezed in beside the
+              // daily game it would read as another permanent feature.
+              if (FeatureFlags.recap) ...[
+                _recapBanner(theme),
+                const SizedBox(height: 10),
+              ],
+
               _playRow(theme),
 
               if (_showSpots && _spots.isNotEmpty) ...[

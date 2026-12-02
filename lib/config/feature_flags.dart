@@ -331,4 +331,26 @@ class FeatureFlags {
   /// Turning this off also drops the tab count on the event detail screen, so
   /// the TabController, the tabs and the TabBarView stay in agreement.
   static const bool eventCommunityGallery = true;
+
+  /// The DriveLife Recap - the year-in-review story.
+  ///
+  /// -- WHY IT SHIPS OFF -----------------------------------------
+  ///
+  /// The experience is built and runs, but on DEMO numbers: there is
+  /// no endpoint behind it yet, so every account would be shown the
+  /// same invented year. That is worse than no recap, because a recap
+  /// is a claim about somebody's own twelve months and being wrong
+  /// about it is the one thing it cannot survive.
+  ///
+  /// On, it adds a card to Get involved on the home screen. Turning it
+  /// on before the aggregation exists is how you ship fiction.
+  ///
+  /// IT DEFAULTS TO TRUE ON THIS BRANCH, so the demo runs with no
+  /// arguments. That default is the one thing here that must not reach
+  /// main - set it to false, or drop the default and pass
+  /// `--dart-define=DL_RECAP=true` to see it.
+  static const bool recap = bool.fromEnvironment(
+    'DL_RECAP',
+    defaultValue: true,
+  );
 }
