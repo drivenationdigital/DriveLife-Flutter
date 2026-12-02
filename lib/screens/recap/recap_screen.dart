@@ -1,4 +1,5 @@
 import 'package:drivelife/api/recap_api.dart';
+import 'package:drivelife/screens/recap/recap_share_card.dart';
 import 'package:drivelife/screens/recap/recap_slides.dart';
 import 'package:drivelife/screens/recap/recap_stats.dart';
 import 'package:flutter/material.dart';
@@ -56,6 +57,10 @@ class _RecapScreenState extends State<RecapScreen>
     with SingleTickerProviderStateMixin {
   List<RecapSlide> _slides = const [];
 
+  /// Held because the share card is built from the whole year, not
+  /// from whichever slide happens to be on screen.
+  RecapStats? _stats;
+
   RecapFailure? _failure;
 
   int _index = 0;
@@ -110,7 +115,8 @@ class _RecapScreenState extends State<RecapScreen>
     if (!mounted) return;
 
     setState(() {
-      _slides = recapSlides(stats);
+      _stats = stats;
+      _slides = recapSlides(stats, onShare: stats.worthSharing ? _share : null);
       _failure = null;
       _index = 0;
     });
@@ -274,6 +280,29 @@ class _RecapScreenState extends State<RecapScreen>
         ),
       ),
     );
+  }
+
+  /// Opens the share card, with the story held still behind it.
+  ///
+  /// ── WHY THE CLOCK STOPS ────────────────────────────────────────
+  ///
+  /// The last slide runs for eight seconds and the story pops itself
+  /// at the end of it. Without this, opening the share sheet and
+  /// pausing to look at the card would close the screen out from
+  /// under it.
+  ///
+  /// It does not start again afterwards. Somebody who has just shared
+  /// their recap has finished with it, and a countdown resuming
+  /// underneath the share sheet they are still looking at is the app
+  /// hurrying them along.
+  Future<void> _share() async {
+    final stats = _stats;
+
+    if (stats == null) return;
+
+    _clock.stop();
+
+    await RecapShareSheet.show(context, stats);
   }
 
   /// While the year is being counted.

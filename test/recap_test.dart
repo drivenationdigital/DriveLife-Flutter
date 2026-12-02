@@ -69,11 +69,11 @@ void main() {
     });
 
     test('a full year gets the lot', () {
-      // Opening, garage, roads, posts, spots, group, events, games,
-      // watching, points, character. The count is the point of this
-      // one: a slide quietly dropping out of a good year is the
-      // failure it exists to catch.
-      expect(recapSlides(RecapStats.demo()).length, 11);
+      // Opening, garage, roads, posts, best posts, spots, group,
+      // events, games, watching, rhythm, points, character. The count
+      // is the point of this one: a slide quietly dropping out of a
+      // good year is the failure it exists to catch.
+      expect(recapSlides(RecapStats.demo()).length, 13);
     });
 
     test('each slide has a colour pair and a duration worth reading', () {
@@ -221,6 +221,123 @@ void main() {
       expect(stats.year, 2026);
       expect(stats.milesLogged, 2840);
       expect(stats.pointsEarned, 18450);
+    });
+  });
+
+  group('the slides added for substance', () {
+    test('the top three only appear when there are some', () {
+      final bare = RecapStats.fromMap({'year': 2026, 'posts_shared': 4});
+
+      // Posts with no likes produce no ranked list, and a "best of the
+      // year" slide with nothing on it is worse than no slide.
+      expect(bare.topPosts, isEmpty);
+      expect(recapSlides(bare).length, 3);
+    });
+
+    test('a ranked list parses, picture or no picture', () {
+      final stats = RecapStats.fromMap({
+        'year': 2026,
+        'top_posts': [
+          {'id': 9, 'likes': 412, 'image': 'https://x/1.jpg'},
+          // The second has no picture. A post whose image will not
+          // load is still a post worth naming.
+          {'id': 8, 'likes': 287, 'image': ''},
+        ],
+      });
+
+      expect(stats.topPosts.length, 2);
+      expect(stats.topPosts.first.likes, 412);
+      expect(stats.topPosts.first.image, 'https://x/1.jpg');
+      expect(stats.topPosts.last.image, isNull);
+    });
+
+    test('showing up counts games as well as posts', () {
+      // The server unions posts, guesses and trivia answers - somebody
+      // who plays every morning and never posts is one of the most
+      // engaged people here, and this is the field that says so.
+      final stats = RecapStats.fromMap({
+        'year': 2026,
+        'days_active': 196,
+        'busiest_month': 'August',
+        'busiest_month_count': 41,
+      });
+
+      expect(stats.daysActive, 196);
+      expect(stats.busiestMonth, 'August');
+      expect(recapSlides(stats).map((s) => s.seconds).length, 3);
+    });
+  });
+
+  group('what the share card is given', () {
+    test('a good year offers plenty, strongest first', () {
+      final picks = RecapStats.demo().highlights;
+
+      expect(picks.length, greaterThanOrEqualTo(6));
+      expect(picks.first.label, 'miles driven');
+      // Formatted on the way out, so the card never does its own
+      // version of this and the two never drift apart.
+      expect(picks.first.value, '2,840');
+    });
+
+    test('nothing that did not happen is offered', () {
+      // The whole point of letting the YEAR choose: a card that
+      // hard-codes miles and posts shows blanks to somebody who does
+      // neither.
+      final gamer = RecapStats.fromMap({
+        'year': 2026,
+        'days_active': 300,
+        'guesses_played': 290,
+        'best_streak': 64,
+      });
+
+      final labels = gamer.highlights.map((h) => h.label).toList();
+
+      expect(labels, contains('days here'));
+      expect(labels, contains('day game streak'));
+      expect(labels, isNot(contains('miles driven')));
+      expect(labels, isNot(contains('posts shared')));
+    });
+
+    test('a streak of one is not a streak', () {
+      final stats = RecapStats.fromMap({'year': 2026, 'best_streak': 1});
+
+      expect(stats.highlights.map((h) => h.label), isNot(contains('day game streak')));
+    });
+
+    test('an empty year is not worth sending', () {
+      // One figure and a lot of white space makes somebody's year
+      // look smaller than it was, which is the opposite of what
+      // sharing it is for. The button is not drawn for these.
+      expect(RecapStats.fromMap({'year': 2026}).worthSharing, isFalse);
+
+      final thin = RecapStats.fromMap({'year': 2026, 'posts_shared': 3});
+
+      expect(thin.highlights.length, 1);
+      expect(thin.worthSharing, isFalse);
+    });
+
+    test('two is enough', () {
+      final stats = RecapStats.fromMap({
+        'year': 2026,
+        'posts_shared': 3,
+        'days_active': 12,
+      });
+
+      expect(stats.worthSharing, isTrue);
+    });
+
+    test('the named things are named, and only the ones there are', () {
+      final stats = RecapStats.fromMap({
+        'year': 2026,
+        'top_vehicle': 'Nissan Skyline R34 GT-R',
+        'busiest_month': 'August',
+      });
+
+      final names = stats.highlightNames;
+
+      expect(names.length, 2);
+      expect(names.first.label, 'Most liked');
+      expect(names.first.value, 'Nissan Skyline R34 GT-R');
     });
   });
 }

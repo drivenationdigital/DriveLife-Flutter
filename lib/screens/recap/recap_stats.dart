@@ -1,5 +1,28 @@
 import 'package:flutter/material.dart';
 
+/// One of the year's best posts.
+@immutable
+class RecapPost {
+  const RecapPost({required this.id, required this.likes, this.image});
+
+  final int id;
+  final int likes;
+  final String? image;
+
+  factory RecapPost.fromMap(Map<String, dynamic> map) {
+    final likes = map['likes'];
+    final id = map['id'];
+
+    return RecapPost(
+      id: id is int ? id : int.tryParse('${id ?? ''}') ?? 0,
+      likes: likes is int ? likes : int.tryParse('${likes ?? ''}') ?? 0,
+      image: '${map['image'] ?? ''}'.trim().isEmpty
+          ? null
+          : '${map['image']}'.trim(),
+    );
+  }
+}
+
 /// One person's year on DriveLife, as the recap tells it.
 ///
 /// ── WHERE THESE NUMBERS COME FROM ──────────────────────────────────
@@ -46,6 +69,10 @@ class RecapStats {
     required this.photosTagged,
     required this.eventsAttended,
     this.spotsLogged = 0,
+    this.daysActive = 0,
+    this.busiestMonth = '',
+    this.busiestMonthCount = 0,
+    this.topPosts = const [],
     this.topGroup = '',
     this.topGroupPosts = 0,
     required this.favouriteEvent,
@@ -89,6 +116,25 @@ class RecapStats {
 
   // ── The turning up ───────────────────────────────────────────────
   final int eventsAttended;
+
+  /// Days they did anything at all - posted, guessed or answered.
+  ///
+  /// The union of three habits rather than just posting: somebody who
+  /// plays the daily game every morning and never posts is one of the
+  /// most engaged people here, and counting only posts would tell them
+  /// they showed up zero times.
+  final int daysActive;
+
+  /// The month they were here most, by name.
+  final String busiestMonth;
+  final int busiestMonthCount;
+
+  /// Their three best posts of the year, by likes.
+  ///
+  /// The only slide that shows somebody their own work rather than a
+  /// count of it - and a picture of the thing they made is worth more
+  /// than the number of people who liked it.
+  final List<RecapPost> topPosts;
 
   /// Vehicles spotted in the wild and logged.
   ///
@@ -153,6 +199,73 @@ class RecapStats {
   /// One line explaining the label, in the person's own numbers.
   final String characterLine;
 
+  /// The year's headline numbers, strongest first.
+  ///
+  /// ── WHY THE CARD DOES NOT CHOOSE THESE ─────────────────────────
+  ///
+  /// Because what is worth putting on a shared card is a fact about
+  /// the YEAR, not about the layout. A card that hard-codes "miles,
+  /// posts, likes" shows three blanks to somebody who does not drive
+  /// far, does not post and plays the daily game every morning.
+  ///
+  /// So the list is everything that actually happened, in the order
+  /// that flatters it, and whatever is left after the zeros are
+  /// dropped is what gets drawn.
+  ///
+  /// ── AND WHY THE ORDER IS THIS ORDER ────────────────────────────
+  ///
+  /// Effort first. Miles and days cost something to earn; likes are
+  /// other people's opinion of you, which is the most shareable thing
+  /// here and so comes early; counts of things you own come last,
+  /// because owning three cars says less about a year than driving
+  /// 2,800 miles does.
+  List<({String value, String label})> get highlights {
+    String comma(int value) {
+      final digits = value.toString();
+      final out = StringBuffer();
+
+      for (var i = 0; i < digits.length; i++) {
+        if (i > 0 && (digits.length - i) % 3 == 0) out.write(',');
+        out.write(digits[i]);
+      }
+
+      return out.toString();
+    }
+
+    return [
+      if (milesLogged > 0) (value: comma(milesLogged), label: 'miles driven'),
+      if (daysActive > 0) (value: '$daysActive', label: 'days here'),
+      if (likesReceived > 0)
+        (value: comma(likesReceived), label: 'likes received'),
+      if (postsShared > 0) (value: '$postsShared', label: 'posts shared'),
+      if (spotsLogged > 0) (value: '$spotsLogged', label: 'spots logged'),
+      if (eventsAttended > 0)
+        (value: '$eventsAttended', label: 'events attended'),
+      if (roadsDriven > 0) (value: '$roadsDriven', label: 'roads driven'),
+      if (bestStreak > 1) (value: '$bestStreak', label: 'day game streak'),
+      if (gamesPlayed > 0) (value: '$gamesPlayed', label: 'games played'),
+      if (vehiclesOwned > 0) (value: '$vehiclesOwned', label: 'in the garage'),
+      if (photosTagged > 0) (value: '$photosTagged', label: 'photos tagged'),
+    ];
+  }
+
+  /// The one-line facts worth naming under the numbers.
+  List<({String label, String value})> get highlightNames => [
+    if (topVehicle.isNotEmpty) (label: 'Most liked', value: topVehicle),
+    if (favouriteRoad.isNotEmpty) (label: 'Longest road', value: favouriteRoad),
+    if (topGroup.isNotEmpty) (label: 'Home ground', value: topGroup),
+    if (busiestMonth.isNotEmpty) (label: 'Busiest month', value: busiestMonth),
+    if (favouriteEvent.isNotEmpty) (label: 'Last event', value: favouriteEvent),
+  ];
+
+  /// Whether there is enough of a year to be worth sending anybody.
+  ///
+  /// Two numbers is the floor. One is not a summary, it is a
+  /// statistic, and a card carrying a single figure and a lot of
+  /// empty space makes somebody's year look smaller than it was -
+  /// which is the opposite of what sharing it is for.
+  bool get worthSharing => highlights.length >= 2;
+
   /// Hours, rounded the way a person would say it.
   String get watchHours {
     final hours = watchMinutes / 60;
@@ -209,6 +322,15 @@ class RecapStats {
       photosTagged: number('photos_tagged'),
       eventsAttended: number('events_attended'),
       spotsLogged: number('spots_logged'),
+      daysActive: number('days_active'),
+      busiestMonth: text('busiest_month'),
+      busiestMonthCount: number('busiest_month_count'),
+      topPosts: (map['top_posts'] is List)
+          ? (map['top_posts'] as List)
+                .whereType<Map>()
+                .map((row) => RecapPost.fromMap(Map<String, dynamic>.from(row)))
+                .toList()
+          : const [],
       topGroup: text('top_group'),
       topGroupPosts: number('top_group_posts'),
       favouriteEvent: text('favourite_event'),
@@ -262,6 +384,14 @@ class RecapStats {
     eventsAttended: 6,
     favouriteEvent: 'Players Classic',
     spotsLogged: 28,
+    daysActive: 196,
+    busiestMonth: 'August',
+    busiestMonthCount: 41,
+    topPosts: [
+      RecapPost(id: 1, likes: 412),
+      RecapPost(id: 2, likes: 287),
+      RecapPost(id: 3, likes: 194),
+    ],
     topGroup: 'JDM UK',
     topGroupPosts: 41,
     guessesPlayed: 211,

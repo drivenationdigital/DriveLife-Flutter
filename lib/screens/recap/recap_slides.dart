@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/screens/recap/recap_stats.dart';
 import 'package:drivelife/theme/dl_type.dart';
 import 'package:flutter/material.dart';
@@ -49,19 +50,32 @@ class RecapSlide {
 /// A slide whose number is zero is dropped rather than shown empty -
 /// see [recapSlides]. "You attended 0 events" is a scolding, and this
 /// is meant to be a gift.
-List<RecapSlide> recapSlides(RecapStats stats) {
+///
+/// [onShare] is what the last slide's button calls. It is handed in
+/// rather than built here because sharing has to STOP THE CLOCK first:
+/// the final slide is eight seconds long and the story pops itself at
+/// the end of it, which would close the screen out from under the
+/// share sheet somebody had just opened.
+List<RecapSlide> recapSlides(RecapStats stats, {VoidCallback? onShare}) {
   final slides = <RecapSlide>[
     _opening(stats),
     if (stats.vehiclesOwned > 0) _garage(stats),
     if (stats.roadsDriven > 0) _roads(stats),
     if (stats.postsShared > 0) _posts(stats),
+    // Straight after the posts count, because it is the answer to the
+    // question that number raises: which ones?
+    if (stats.topPosts.isNotEmpty) _bestPosts(stats),
     if (stats.spotsLogged > 0) _spots(stats),
     if (stats.topGroupPosts > 0) _group(stats),
     if (stats.eventsAttended > 0) _events(stats),
     if (stats.gamesPlayed > 0) _guess(stats),
     if (stats.videosWatched > 0) _watch(stats),
+    // Late, and deliberately: it is the slide that says the year was a
+    // habit rather than a handful of good days, which is the note to
+    // leave on before the verdict.
+    if (stats.daysActive > 0) _rhythm(stats),
     if (stats.pointsEarned > 0) _points(stats),
-    _character(stats),
+    _character(stats, onShare),
   ];
 
   return slides;
@@ -169,6 +183,107 @@ RecapSlide _posts(RecapStats stats) => RecapSlide(
   ),
 );
 
+/// The top three, with their pictures.
+///
+/// ── WHY THIS SLIDE LOOKS NOTHING LIKE THE OTHERS ───────────────────
+///
+/// Because eight screens of one enormous number become a spreadsheet
+/// with a gradient behind it. A ranked list is the shape every Wrapped
+/// has, and this is the only slide that shows somebody their own work
+/// instead of a count of it.
+RecapSlide _bestPosts(RecapStats stats) => RecapSlide(
+  colours: const [Color(0xFF2A1726), _ink],
+  seconds: 7,
+  build: (context, t) => Column(
+    mainAxisAlignment: MainAxisAlignment.center,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _rise(t, 0, _label('Your best of the year')),
+      const SizedBox(height: 18),
+      for (var i = 0; i < stats.topPosts.length; i++) ...[
+        if (i > 0) const SizedBox(height: 12),
+        _rise(t, 0.15 + (i * 0.12), _postRow(i + 1, stats.topPosts[i])),
+      ],
+    ],
+  ),
+);
+
+Widget _postRow(int place, RecapPost post) {
+  return Row(
+    children: [
+      SizedBox(
+        width: 34,
+        child: DlHeading(
+          '$place',
+          fontSize: 32,
+          color: place == 1 ? kRecapGold : Colors.white38,
+        ),
+      ),
+      const SizedBox(width: 10),
+      ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: SizedBox(
+          width: 58,
+          height: 58,
+          child: post.image == null
+              // A post whose picture will not load is still a post
+              // worth naming. The place and the likes carry it.
+              ? const ColoredBox(color: Color(0xFF2E2E34))
+              : CachedNetworkImage(
+                  imageUrl: post.image!,
+                  fit: BoxFit.cover,
+                  memCacheWidth: 180,
+                  errorWidget: (_, __, ___) =>
+                      const ColoredBox(color: Color(0xFF2E2E34)),
+                ),
+        ),
+      ),
+      const SizedBox(width: 14),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DlHeading(
+              '${post.likes}',
+              fontSize: 30,
+              height: 1,
+              color: Colors.white,
+            ),
+            Text(
+              post.likes == 1 ? 'like' : 'likes',
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: kRecapGold,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+/// How often they were here, and when they were here most.
+RecapSlide _rhythm(RecapStats stats) => RecapSlide(
+  colours: const [Color(0xFF15232B), _ink],
+  build: (context, t) => _statSlide(
+    t: t,
+    label: 'You showed up',
+    value: '${stats.daysActive}',
+    unit: stats.daysActive == 1 ? 'day this year' : 'days this year',
+    lines: [
+      if (stats.busiestMonth.isNotEmpty)
+        '${stats.busiestMonth} was your busiest month.',
+      if (stats.daysActive >= 180)
+        'That is most days. Not many people manage that.'
+      else if (stats.daysActive >= 52)
+        'More than once a week, all year.',
+    ],
+  ),
+);
+
 RecapSlide _spots(RecapStats stats) => RecapSlide(
   colours: const [Color(0xFF1E2430), _ink],
   build: (context, t) => _statSlide(
@@ -178,8 +293,7 @@ RecapSlide _spots(RecapStats stats) => RecapSlide(
     unit: stats.spotsLogged == 1 ? 'vehicle logged' : 'vehicles logged',
     lines: [
       'Cars other people walked straight past.',
-      if (stats.spotsLogged >= 12)
-        'That is more than one a month, all year.',
+      if (stats.spotsLogged >= 12) 'That is more than one a month, all year.',
     ],
   ),
 );
@@ -278,7 +392,7 @@ RecapSlide _points(RecapStats stats) => RecapSlide(
   ),
 );
 
-RecapSlide _character(RecapStats stats) => RecapSlide(
+RecapSlide _character(RecapStats stats, VoidCallback? onShare) => RecapSlide(
   colours: const [Color(0xFF3A2E14), Color(0xFF14100A)],
   seconds: 8,
   build: (context, t) => Column(
@@ -305,28 +419,55 @@ RecapSlide _character(RecapStats stats) => RecapSlide(
         0.6,
         Row(
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              decoration: BoxDecoration(
-                color: kRecapGold,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.ios_share_rounded, size: 17, color: Colors.white),
-                  SizedBox(width: 8),
-                  Text(
-                    'Share your recap',
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                    ),
+            // ── A REAL BUTTON NOW ────────────────────────────────
+            //
+            // This was a Container that looked like one and did
+            // nothing at all. Its own gesture detector rather than
+            // relying on the player's: the whole screen is a tap
+            // target for "next slide", and the inner recogniser is
+            // what stops a tap on Share also advancing past it.
+            // ── NO BUTTON WHEN THERE IS NOTHING TO SEND ────────
+            //
+            // A card carrying one figure and a lot of empty space
+            // makes somebody's year look smaller than it was, which
+            // is the opposite of what sharing it is for. The screen
+            // passes null for those years - see RecapStats
+            // .worthSharing - and the button is not drawn at all
+            // rather than drawn and dead.
+            if (onShare != null)
+              GestureDetector(
+                onTap: onShare,
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 12,
                   ),
-                ],
+                  decoration: BoxDecoration(
+                    color: kRecapGold,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.ios_share_rounded,
+                        size: 17,
+                        color: Colors.white,
+                      ),
+                      SizedBox(width: 8),
+                      Text(
+                        'Share your recap',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-            ),
           ],
         ),
       ),
