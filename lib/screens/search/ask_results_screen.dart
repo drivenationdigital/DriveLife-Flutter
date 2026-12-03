@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drivelife/api/search_api.dart';
 import 'package:drivelife/models/driving_road.dart';
 import 'package:drivelife/providers/theme_provider.dart';
@@ -258,6 +260,23 @@ class SearchExplainer extends StatelessWidget {
           const SearchNote(
             icon: Icons.filter_alt_off_rounded,
             text: 'Common words were ignored so the useful ones could match.',
+          ),
+        ],
+
+        // ── SAY WHEN A FOLLOW-UP CARRIED SOMETHING FORWARD ────────
+        //
+        // "what about in scotland?" names no kind, so it searched
+        // whatever the question before it did. That is the right
+        // answer and an invisible one: unsaid, it is impossible to
+        // tell from the search having simply misread the question.
+        if (intent != null && intent.inherited) ...[
+          const SizedBox(height: 9),
+          SearchNote(
+            icon: Icons.subdirectory_arrow_right_rounded,
+            text: intent.labels.isEmpty
+                ? 'Carried on from your last question.'
+                : 'Carried on from your last question, still in '
+                      '${intent.labels.join(' and ').toLowerCase()}.',
           ),
         ],
 
@@ -588,6 +607,398 @@ class SearchImage extends StatelessWidget {
   }
 }
 
+/// How far along one question is.
+enum SearchStage {
+  /// Asked, nothing back yet.
+  reading,
+
+  /// The question has been read, and the search is running.
+  ///
+  /// This is the only stage that can name what it is doing, because
+  /// it is the only one that knows. See SearchAPI.parse.
+  searching,
+
+  /// Answered.
+  done,
+
+  /// Could not be answered.
+  failed,
+}
+
+/// One question and whatever has come back for it so far.
+///
+/// ── A THREAD, NOT A SCREEN THAT RELOADS ────────────────────────────
+///
+/// Keeping the previous questions on screen is most of what makes a
+/// follow-up feel like a follow-up: you can see what you asked, what
+/// it thought you meant, and what it found, and ask the next thing
+/// without losing any of it.
+@immutable
+class SearchTurn {
+  const SearchTurn({
+    required this.question,
+    this.stage = SearchStage.reading,
+    this.reading,
+    this.outcome,
+  });
+
+  final String question;
+  final SearchStage stage;
+
+  /// What the fast parse made of the question, when it got back
+  /// before the search did. Null means it could not be settled by
+  /// words alone, which is not an error.
+  final SearchIntent? reading;
+
+  final SearchOutcome? outcome;
+
+  SearchTurn copyWith({
+    SearchStage? stage,
+    SearchIntent? reading,
+    SearchOutcome? outcome,
+  }) => SearchTurn(
+    question: question,
+    stage: stage ?? this.stage,
+    reading: reading ?? this.reading,
+    outcome: outcome ?? this.outcome,
+  );
+
+  /// The kinds a follow-up should carry on from.
+  ///
+  /// Empty unless this turn actually settled on something narrow: a
+  /// question that looked everywhere tells the next one nothing, and
+  /// inheriting it would make every follow-up look everywhere too.
+  List<String> get contextKinds {
+    final intent = outcome?.intent ?? reading;
+
+    if (intent == null || !intent.wasRouted || intent.kinds.length > 3) {
+      return const [];
+    }
+
+    return intent.kinds;
+  }
+}
+
+/// The question, as the person asked it.
+class SearchQuestionBubble extends StatelessWidget {
+  const SearchQuestionBubble({required this.question, super.key});
+
+  final String question;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Provider.of<ThemeProvider>(context);
+
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 300),
+        margin: const EdgeInsets.only(left: 40),
+        padding: const EdgeInsets.fromLTRB(14, 9, 14, 10),
+        decoration: BoxDecoration(
+          color: _gold.withValues(alpha: theme.isDarkMode ? 0.22 : 0.16),
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(16),
+            topRight: Radius.circular(16),
+            bottomLeft: Radius.circular(16),
+            bottomRight: Radius.circular(4),
+          ),
+        ),
+        child: Text(
+          question,
+          style: TextStyle(
+            fontSize: 14,
+            height: 1.3,
+            fontWeight: FontWeight.w600,
+            color: theme.textColor,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// What it is doing, while it is doing it.
+///
+/// ── EVERY WORD HERE IS TRUE WHEN IT IS SHOWN ───────────────────────
+///
+/// It would be easy, and would look the same, to cycle through
+/// "Reading your question", "Searching events", "Checking dates" on a
+/// timer. That version claims to search events on a question that
+/// never touches them, and the first time somebody notices, nothing
+/// else the screen says can be trusted either.
+///
+/// So this says only what it knows: a generic line until the parse
+/// comes back, and the real kinds once it has.
+class SearchThinking extends StatefulWidget {
+  const SearchThinking({required this.turn, super.key});
+
+  final SearchTurn turn;
+
+  /// The line shown for a turn at this stage. Pure, so the wording can
+  /// be tested without running the animation.
+  static String lineFor(SearchTurn turn) {
+    final reading = turn.reading;
+
+    if (turn.stage == SearchStage.reading || reading == null) {
+      return 'Reading your question';
+    }
+
+    final labels = reading.labels.isNotEmpty
+        ? reading.labels
+        : reading.kinds;
+
+    if (labels.isEmpty) {
+      return 'Searching';
+    }
+
+    return 'Searching ${_list(labels)}';
+  }
+
+  static String _list(List<String> parts) => switch (parts.length) {
+    0 => '',
+    1 => parts.first.toLowerCase(),
+    2 => '${parts[0].toLowerCase()} and ${parts[1].toLowerCase()}',
+    _ =>
+      '${parts.take(parts.length - 1).map((p) => p.toLowerCase()).join(', ')}'
+          ' and ${parts.last.toLowerCase()}',
+  };
+
+  @override
+  State<SearchThinking> createState() => _SearchThinkingState();
+}
+
+class _SearchThinkingState extends State<SearchThinking>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Provider.of<ThemeProvider>(context);
+    final reading = widget.turn.reading;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            AnimatedBuilder(
+              animation: _pulse,
+              builder: (_, _) => Row(
+                children: [
+                  for (var i = 0; i < 3; i++) ...[
+                    if (i > 0) const SizedBox(width: 4),
+                    Opacity(
+                      // Staggered thirds, so the three dots read as a
+                      // wave rather than blinking together.
+                      opacity: 0.3 + 0.7 * _wave((_pulse.value - i / 6) % 1),
+                      child: Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(
+                          color: _gold,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                SearchThinking.lineFor(widget.turn),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: theme.subtextColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+
+        // The dates, once they are known. This is the single most
+        // useful thing to show early: a question about "the 28th"
+        // that resolved to the wrong year is obvious here and
+        // invisible in a list of results.
+        if (reading != null && reading.hasDates) ...[
+          const SizedBox(height: 7),
+          SearchNote(
+            icon: Icons.event_rounded,
+            text: searchDateRange(reading.from!, reading.to!),
+          ),
+        ],
+
+        const SizedBox(height: 14),
+        const SearchSkeleton(),
+      ],
+    );
+  }
+
+  /// 0 at the ends, 1 in the middle.
+  static double _wave(double t) => t < 0.5 ? t * 2 : (1 - t) * 2;
+}
+
+/// Placeholder tiles, so the answer does not arrive into an empty page.
+///
+/// Deliberately the same shape and size as real results: the list does
+/// not jump when they are replaced, which is what makes the arrival
+/// read as the answer appearing rather than the page reloading.
+class SearchSkeleton extends StatefulWidget {
+  const SearchSkeleton({this.tiles = 4, super.key});
+
+  final int tiles;
+
+  @override
+  State<SearchSkeleton> createState() => _SearchSkeletonState();
+}
+
+class _SearchSkeletonState extends State<SearchSkeleton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shimmer = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _shimmer.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Provider.of<ThemeProvider>(context);
+
+    final base = theme.isDarkMode
+        ? Colors.white.withValues(alpha: 0.05)
+        : const Color(0xFFF1F1F1);
+
+    final lift = theme.isDarkMode
+        ? Colors.white.withValues(alpha: 0.10)
+        : const Color(0xFFE4E4E4);
+
+    Widget block(double height, double widthFactor, int step) =>
+        AnimatedBuilder(
+          animation: _shimmer,
+          builder: (_, _) {
+            final t = (_shimmer.value + step * 0.18) % 1;
+
+            return FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: widthFactor,
+              child: Container(
+                height: height,
+                decoration: BoxDecoration(
+                  color: Color.lerp(base, lift, t < 0.5 ? t * 2 : (1 - t) * 2),
+                  borderRadius: BorderRadius.circular(height > 30 ? 12 : 4),
+                ),
+              ),
+            );
+          },
+        );
+
+    Widget tile(int step) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AspectRatio(aspectRatio: 1, child: block(200, 1, step)),
+        const SizedBox(height: 8),
+        block(10, 0.8, step + 1),
+        const SizedBox(height: 5),
+        block(8, 0.5, step + 2),
+      ],
+    );
+
+    return Column(
+      children: [
+        for (var i = 0; i < widget.tiles; i += 2) ...[
+          if (i > 0) const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: tile(i)),
+              const SizedBox(width: 12),
+              Expanded(child: tile(i + 1)),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Fades and lifts its child into place, a beat after the one before.
+///
+/// The delay is what makes an answer read as being delivered rather
+/// than simply appearing. Capped, because the tenth group arriving two
+/// seconds late is not drama, it is a slow app.
+class SearchReveal extends StatefulWidget {
+  const SearchReveal({required this.step, required this.child, super.key});
+
+  final int step;
+  final Widget child;
+
+  @override
+  State<SearchReveal> createState() => _SearchRevealState();
+}
+
+class _SearchRevealState extends State<SearchReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _in = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 260),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+
+    final delay = Duration(milliseconds: (widget.step * 70).clamp(0, 500));
+
+    Future<void>.delayed(delay, () {
+      if (mounted) {
+        _in.forward();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _in.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final eased = CurvedAnimation(parent: _in, curve: Curves.easeOutCubic);
+
+    return AnimatedBuilder(
+      animation: eased,
+      builder: (_, child) => Opacity(
+        opacity: eased.value,
+        child: Transform.translate(
+          offset: Offset(0, 10 * (1 - eased.value)),
+          child: child,
+        ),
+      ),
+      child: widget.child,
+    );
+  }
+}
+
 /// What the search found, and why.
 ///
 /// ── WHY THE GROUPS ARE NOT MERGED INTO ONE LIST ────────────────────
@@ -607,27 +1018,140 @@ class AskResultsScreen extends StatefulWidget {
 }
 
 class _AskResultsScreenState extends State<AskResultsScreen> {
-  SearchOutcome? _outcome;
-  bool _loading = true;
+  final List<SearchTurn> _turns = [];
+  final TextEditingController _followUp = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+  final FocusNode _focus = FocusNode();
+
+  bool get _busy =>
+      _turns.isNotEmpty &&
+      (_turns.last.stage == SearchStage.reading ||
+          _turns.last.stage == SearchStage.searching);
 
   @override
   void initState() {
     super.initState();
-    _search();
+    _ask(widget.question);
   }
 
-  Future<void> _search() async {
-    setState(() => _loading = true);
+  @override
+  void dispose() {
+    _followUp.dispose();
+    _scroll.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
 
-    final outcome = await SearchAPI.ask(widget.question);
+  /// Ask, and keep the turn up to date as the two calls land.
+  ///
+  /// ── BOTH REQUESTS GO AT ONCE ─────────────────────────────────────
+  ///
+  /// Not one after the other. The parse exists to fill the waiting
+  /// time, so running it first and the search afterwards would ADD its
+  /// latency to every question to pay for a nicer wait - which is the
+  /// wrong trade in both directions. Fired together, it costs nothing
+  /// in wall-clock and simply arrives first.
+  Future<void> _ask(String question, {int? replace}) async {
+    final text = question.trim();
 
-    if (!mounted) {
+    if (text.isEmpty || _busy) {
       return;
     }
 
+    // Where this turn goes, and therefore which turn it follows. A
+    // retry re-runs in place: appending the same question again would
+    // make the thread a record of the network rather than of the
+    // conversation.
+    final index = replace != null && replace < _turns.length
+        ? replace
+        : _turns.length;
+
+    // What the question BEFORE this one was about, so "what about in
+    // scotland?" carries on rather than starting from nothing.
+    final context = index == 0
+        ? const <String>[]
+        : _turns[index - 1].contextKinds;
+
     setState(() {
-      _outcome = outcome;
-      _loading = false;
+      final fresh = SearchTurn(question: text);
+
+      if (index < _turns.length) {
+        _turns[index] = fresh;
+      } else {
+        _turns.add(fresh);
+      }
+    });
+
+    _toBottom();
+
+    void update(SearchTurn Function(SearchTurn) change) {
+      if (!mounted || index >= _turns.length) {
+        return;
+      }
+
+      setState(() => _turns[index] = change(_turns[index]));
+    }
+
+    final answer = SearchAPI.ask(text, context: context);
+
+    unawaited(
+      SearchAPI.parse(text, context: context).then((reading) {
+        // Only if the answer is not already in: a parse that arrives
+        // second would otherwise replace a finished turn with a
+        // loading one.
+        if (reading == null || _turns.length <= index) {
+          return;
+        }
+
+        update(
+          (turn) => turn.stage == SearchStage.reading
+              ? turn.copyWith(stage: SearchStage.searching, reading: reading)
+              : turn,
+        );
+
+        _toBottom();
+      }),
+    );
+
+    final outcome = await answer;
+
+    update(
+      (turn) => turn.copyWith(
+        stage: outcome.ok ? SearchStage.done : SearchStage.failed,
+        outcome: outcome,
+      ),
+    );
+
+    _toBottom();
+  }
+
+  void _send() {
+    final text = _followUp.text.trim();
+
+    if (text.isEmpty || _busy) {
+      return;
+    }
+
+    HapticFeedback.selectionClick();
+    _followUp.clear();
+    _ask(text);
+  }
+
+  /// Keep the newest turn in view.
+  ///
+  /// After a frame, because the thing being scrolled to does not exist
+  /// until the list has been laid out with it in.
+  void _toBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) {
+        return;
+      }
+
+      _scroll.animateTo(
+        _scroll.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
     });
   }
 
@@ -675,9 +1199,7 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
           onPressed: () => Navigator.of(context).maybePop(),
         ),
         title: Text(
-          widget.question,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+          'Ask DriveLife',
           style: TextStyle(
             fontSize: 15.5,
             fontWeight: FontWeight.w700,
@@ -685,42 +1207,73 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
           ),
         ),
       ),
-      body: _body(theme),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView.builder(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+                itemCount: _turns.length,
+                itemBuilder: (_, i) => _turnView(theme, _turns[i], i),
+              ),
+            ),
+            _composer(theme),
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _body(ThemeProvider theme) {
-    if (_loading) {
-      return const Center(
-        child: SizedBox(
-          width: 26,
-          height: 26,
-          child: CircularProgressIndicator(strokeWidth: 2.4, color: _gold),
-        ),
-      );
-    }
+  Widget _turnView(ThemeProvider theme, SearchTurn turn, int index) => Padding(
+    padding: EdgeInsets.only(top: index == 0 ? 0 : 26),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SearchQuestionBubble(question: turn.question),
+        const SizedBox(height: 16),
+        switch (turn.stage) {
+          SearchStage.reading ||
+          SearchStage.searching => SearchThinking(turn: turn),
+          SearchStage.failed => SearchProblem(
+            failure: turn.outcome?.failure ?? SearchFailure.offline,
+            onRetry: () => _ask(turn.question, replace: index),
+          ),
+          SearchStage.done => _answer(theme, turn),
+        },
+      ],
+    ),
+  );
 
-    final outcome = _outcome;
+  Widget _answer(ThemeProvider theme, SearchTurn turn) {
+    final outcome = turn.outcome;
 
-    if (outcome == null || !outcome.ok) {
-      return _problem(theme, outcome?.failure ?? SearchFailure.offline);
+    if (outcome == null) {
+      return const SizedBox.shrink();
     }
 
     if (outcome.empty) {
-      return _nothing(theme, outcome);
+      return SearchReveal(step: 0, child: SearchNothing(outcome: outcome));
     }
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 40),
+    var step = 0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SearchExplainer(outcome: outcome),
-        const SizedBox(height: 22),
+        SearchReveal(step: step++, child: SearchExplainer(outcome: outcome)),
 
         for (final group in outcome.groups) ...[
-          SearchGroupHeading(group: group),
+          const SizedBox(height: 20),
+          SearchReveal(step: step++, child: SearchGroupHeading(group: group)),
           const SizedBox(height: 10),
-          ..._results(group),
-          const SizedBox(height: 26),
+          // Revealed as one block per group rather than per tile: a
+          // grid whose halves arrive separately reads as a layout
+          // settling, not as an answer landing.
+          SearchReveal(
+            step: step++,
+            child: Column(children: _results(group)),
+          ),
         ],
       ],
     );
@@ -783,38 +1336,157 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
     return rows;
   }
 
-  /// Found nothing.
+  /// Where the next question is typed.
   ///
-  /// The most useful thing here is not sympathy, it is the words it
-  /// searched for. The usual cause is that the distinctive word was
-  /// not the one the person thought mattered, and seeing "gt3" after
-  /// typing "photos of GT3s" explains the result immediately.
-  Widget _nothing(ThemeProvider theme, SearchOutcome outcome) {
+  /// The hint says "Ask another question", not "Ask a follow-up": a
+  /// follow-up sounds like it has to be about the last answer, and the
+  /// box takes anything. Carrying context forward is something the
+  /// screen does quietly when it helps, not a rule people have to know.
+  ///
+  /// Disabled while a question is in flight rather than queued: two
+  /// answers arriving in an order nobody chose is worse than waiting a
+  /// moment, and the context a question inherits comes from the turn
+  /// before it - which does not exist yet.
+  Widget _composer(ThemeProvider theme) {
+    final ready = !_busy;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      decoration: BoxDecoration(
+        color: theme.backgroundColor,
+        border: Border(
+          top: BorderSide(
+            color: theme.isDarkMode
+                ? Colors.white.withValues(alpha: 0.08)
+                : const Color(0xFFE8E8E8),
+          ),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                color: theme.isDarkMode
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : const Color(0xFFF2F2F2),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TextField(
+                controller: _followUp,
+                focusNode: _focus,
+                enabled: ready,
+                minLines: 1,
+                maxLines: 4,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _send(),
+                style: TextStyle(fontSize: 14.5, color: theme.textColor),
+                decoration: InputDecoration(
+                  border: InputBorder.none,
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                  hintText: ready
+                      ? 'Ask another question'
+                      : 'Searching...',
+                  hintStyle: TextStyle(
+                    fontSize: 14.5,
+                    color: theme.subtextColor,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 9),
+          // Listens to the field so the button is live only when there
+          // is something to send - a send button that does nothing is
+          // a button that teaches people not to trust buttons.
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _followUp,
+            builder: (_, value, _) {
+              final can = ready && value.text.trim().isNotEmpty;
+
+              return Material(
+                color: can
+                    ? _gold
+                    : theme.subtextColor.withValues(alpha: 0.22),
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: can ? _send : null,
+                  child: const SizedBox(
+                    width: 42,
+                    height: 42,
+                    child: Icon(
+                      Icons.arrow_upward_rounded,
+                      size: 20,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+}
+
+/// Found nothing.
+///
+/// ── IT HAS TO SURVIVE BEING NESTED ─────────────────────────────────
+///
+/// This used to be a whole page, so it was a ListView. Now it is one
+/// answer inside a thread that is itself a ListView - and a scrollable
+/// inside a scrollable on the same axis has no bounded height, which
+/// is a crash rather than a layout quirk. A Column cannot make that
+/// mistake.
+///
+/// The most useful thing here is not sympathy, it is the words it
+/// searched for. The usual cause is that the distinctive word was not
+/// the one the person thought mattered, and seeing "gt3" after typing
+/// "photos of GT3s" explains the result immediately.
+class SearchNothing extends StatelessWidget {
+  const SearchNothing({required this.outcome, super.key});
+
+  final SearchOutcome outcome;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Provider.of<ThemeProvider>(context);
     final intent = outcome.intent;
     final words = intent?.keywords ?? const <String>[];
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(28, 40, 28, 40),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          Icons.search_off_rounded,
-          size: 34,
-          color: theme.subtextColor.withValues(alpha: 0.7),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          'Nothing found',
-          style: TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w800,
-            color: theme.textColor,
-          ),
+        Row(
+          children: [
+            Icon(
+              Icons.search_off_rounded,
+              size: 19,
+              color: theme.subtextColor.withValues(alpha: 0.75),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              'Nothing found',
+              style: TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w800,
+                color: theme.textColor,
+              ),
+            ),
+          ],
         ),
 
         if (words.isNotEmpty) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           SearchedFor(intent: intent!),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           Text(
             words.length > 1
                 // Several words, all required: the likeliest fix is
@@ -831,7 +1503,7 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
             ),
           ),
         ] else ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Text(
             'Those were all common words, so there was nothing specific '
             'to look for. Try a make, a model or a place name.',
@@ -845,35 +1517,38 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
         ],
 
         if (intent != null && intent.hasDates) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           SearchNote(
             icon: Icons.event_rounded,
             text: 'Dates searched: '
                 '${searchDateRange(intent.from!, intent.to!)}',
           ),
         ],
-
-        const SizedBox(height: 26),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            onPressed: () => Navigator.of(context).maybePop(),
-            style: TextButton.styleFrom(padding: EdgeInsets.zero),
-            child: const Text(
-              'Ask something else',
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: _gold,
-              ),
-            ),
-          ),
-        ),
       ],
     );
   }
+}
 
-  Widget _problem(ThemeProvider theme, SearchFailure failure) {
+/// Could not answer at all.
+///
+/// Left-aligned and compact rather than centred on the page: it is one
+/// turn in a conversation now, not the whole screen, and a block of
+/// centred text in the middle of a thread reads as the app having
+/// given up on everything rather than on this one question.
+class SearchProblem extends StatelessWidget {
+  const SearchProblem({
+    required this.failure,
+    required this.onRetry,
+    super.key,
+  });
+
+  final SearchFailure failure;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Provider.of<ThemeProvider>(context);
+
     final (String title, String line) = switch (failure) {
       SearchFailure.offline => (
         'No connection',
@@ -885,53 +1560,59 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
       ),
     };
 
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(36, 0, 36, 60),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
           children: [
             Icon(
               Icons.cloud_off_rounded,
-              size: 34,
-              color: theme.subtextColor.withValues(alpha: 0.7),
+              size: 19,
+              color: theme.subtextColor.withValues(alpha: 0.75),
             ),
-            const SizedBox(height: 14),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                color: theme.textColor,
-              ),
-            ),
-            const SizedBox(height: 7),
-            Text(
-              line,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13.5,
-                height: 1.45,
-                fontWeight: FontWeight.w500,
-                color: theme.subtextColor,
-              ),
-            ),
-            const SizedBox(height: 20),
-            TextButton(
-              onPressed: _search,
-              child: const Text(
-                'Try again',
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                title,
                 style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: _gold,
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
+                  color: theme.textColor,
                 ),
               ),
             ),
           ],
         ),
-      ),
+        const SizedBox(height: 8),
+        Text(
+          line,
+          style: TextStyle(
+            fontSize: 13.5,
+            height: 1.45,
+            fontWeight: FontWeight.w500,
+            color: theme.subtextColor,
+          ),
+        ),
+        const SizedBox(height: 6),
+        TextButton(
+          onPressed: onRetry,
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(0, 36),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: const Text(
+            'Try again',
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: _gold,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
+

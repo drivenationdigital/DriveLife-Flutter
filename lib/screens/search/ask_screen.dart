@@ -497,6 +497,14 @@ class _AskScreenState extends State<AskScreen> {
   }
 
   Widget _suggestions(ThemeProvider theme) {
+    // ── ONE PER KIND, AND EACH TEACHES SOMETHING DIFFERENT ─────────
+    //
+    // These are not decoration. Nobody knows what a box like this
+    // accepts until they see examples, and the examples are the only
+    // documentation it has - so between them they have to cover every
+    // kind the search can return AND every shape of question it
+    // understands: a date, a place, a model, a registration, a
+    // question phrased as a question.
     const items = <_Suggestion>[
       _Suggestion(
         icon: Icons.calendar_today_outlined,
@@ -505,22 +513,62 @@ class _AskScreenState extends State<AskScreen> {
         detail: 'Meets, shows and track days',
       ),
       _Suggestion(
+        icon: Icons.photo_library_outlined,
+        kind: 'Photos',
+        question: 'Photos of GT3s',
+        detail: 'Cars the scan spotted in galleries',
+      ),
+      _Suggestion(
         icon: Icons.location_on_outlined,
         kind: 'Venues',
         question: 'Car friendly venues near me',
-        detail: 'Cafés, circuits and great roads',
+        detail: 'Cafés, meet spots and showrooms',
       ),
       _Suggestion(
         icon: Icons.directions_car_outlined,
         kind: 'Vehicles',
-        question: 'Photos of GT3s',
-        detail: 'Make, model, spec or registration',
+        question: 'Golf GTI builds',
+        detail: 'Make, model or spec',
+      ),
+      _Suggestion(
+        icon: Icons.sports_score_outlined,
+        kind: 'Tracks',
+        question: 'Tracks and circuits',
+        detail: 'Track days and race circuits',
+      ),
+      _Suggestion(
+        icon: Icons.groups_outlined,
+        kind: 'Clubs',
+        question: 'Porsche owners club',
+        detail: 'Owners clubs and groups',
+      ),
+      _Suggestion(
+        icon: Icons.route_outlined,
+        kind: 'Roads',
+        question: 'Best driving roads',
+        detail: 'Routes worth the detour',
       ),
       _Suggestion(
         icon: Icons.person_outline_rounded,
-        kind: 'Users',
+        kind: 'People',
         question: 'Who else drives an R35?',
         detail: 'Owners, creators and friends',
+      ),
+      // A date in full, because "28th december" is the shape that
+      // used to come back empty and is now the thing this is best at.
+      _Suggestion(
+        icon: Icons.event_outlined,
+        kind: 'A date',
+        question: 'Events on 28th December',
+        detail: 'Any day, month or weekend',
+      ),
+      // The one search nothing else in the app can do: a plate finds
+      // a car in OTHER people's photos.
+      _Suggestion(
+        icon: Icons.pin_outlined,
+        kind: 'A plate',
+        question: 'LM19 KDO',
+        detail: 'Finds the car, and photos of it',
       ),
     ];
 

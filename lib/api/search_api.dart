@@ -137,7 +137,9 @@ class SearchIntent {
     required this.timeframe,
     required this.source,
     this.keywords = const [],
+    this.labels = const [],
     this.joiner = 'AND',
+    this.inherited = false,
     this.from,
     this.to,
   });
@@ -160,7 +162,12 @@ class SearchIntent {
       for (final k in (map['keywords'] as List<dynamic>? ?? const []))
         if (k != null && '$k'.trim().isNotEmpty) '$k'.trim(),
     ],
+    labels: [
+      for (final l in (map['labels'] as List<dynamic>? ?? const []))
+        if (l != null && '$l'.trim().isNotEmpty) '$l'.trim(),
+    ],
     joiner: '${map['joiner'] ?? 'AND'}',
+    inherited: map['inherited'] == true,
     from: _date(map['from']),
     to: _date(map['to']),
   );
@@ -186,9 +193,23 @@ class SearchIntent {
   /// ignored rather than searched for and missed.
   final List<String> keywords;
 
+  /// The kinds as people read them - "Tracks & circuits", not
+  /// "tracks". Sent by the server so the app does not keep a second
+  /// copy of the naming that would drift out of step with it.
+  final List<String> labels;
+
   /// 'AND' when every word had to appear, 'OR' when nothing
   /// distinctive survived and any of them counted.
   final String joiner;
+
+  /// Whether this question named no kind of its own and carried on
+  /// from the one before it.
+  ///
+  /// Said out loud on screen. A follow-up that silently searched
+  /// something else would be indistinguishable from a misread
+  /// question, and the whole point of a thread is that you can see
+  /// what it thought you meant.
+  final bool inherited;
 
   /// The dates a timeframe resolved to, when there was one.
   final DateTime? from;
@@ -275,7 +296,73 @@ class SearchAPI {
   /// The token is sent when there is one but not required: the
   /// endpoint is open, and it only uses the caller's identity to
   /// rate-limit the AI routing. A signed-out search still works.
-  static Future<SearchOutcome> ask(String question, {int limit = 8}) async {
+  /// How the question reads, before searching for anything.
+  ///
+  /// ── WHY THIS IS A SECOND CALL ────────────────────────────────────
+  ///
+  /// So the screen can say what it understood while the search is
+  /// still running. The route touches no tables, so it answers in
+  /// milliseconds, and "Reading that as: Events, Sun 28 Dec" is on
+  /// screen before the results are.
+  ///
+  /// Null when the words alone did not settle it - which is not a
+  /// failure, it means the search itself will decide. The screen shows
+  /// a plain "Searching" for those rather than inventing a guess.
+  static Future<SearchIntent?> parse(
+    String question, {
+    List<String> context = const [],
+  }) async {
+    final text = question.trim();
+
+    if (text.isEmpty) {
+      return null;
+    }
+
+    try {
+      final token = await _auth.getToken();
+
+      final response = await http
+          .post(
+            Uri.parse('$_base/wp-json/app/v2/search/parse'),
+            headers: {
+              'Content-Type': 'application/json',
+              if (token != null) 'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({'q': text, 'context': context}),
+          )
+          // Short on purpose. This is the step that exists to be fast,
+          // and a slow one is worth skipping rather than waiting for -
+          // the search behind it answers the same question properly.
+          .timeout(const Duration(seconds: 6));
+
+      if (response.statusCode != 200) {
+        return null;
+      }
+
+      final decoded = jsonDecode(response.body);
+
+      if (decoded is! Map<String, dynamic>) {
+        return null;
+      }
+
+      return switch (decoded['intent']) {
+        final Map<String, dynamic> m => SearchIntent.fromMap(m),
+        _ => null,
+      };
+    } catch (error) {
+      // Silent on purpose: this is an enhancement to the waiting
+      // state, and the search is still going to answer.
+      debugPrint('SearchAPI.parse failed: $error');
+
+      return null;
+    }
+  }
+
+  static Future<SearchOutcome> ask(
+    String question, {
+    int limit = 8,
+    List<String> context = const [],
+  }) async {
     final text = question.trim();
 
     if (text.isEmpty) {
@@ -292,7 +379,11 @@ class SearchAPI {
               'Content-Type': 'application/json',
               if (token != null) 'Authorization': 'Bearer $token',
             },
-            body: jsonEncode({'q': text, 'limit': limit}),
+            body: jsonEncode({
+              'q': text,
+              'limit': limit,
+              'context': context,
+            }),
           )
           // The server caps its own AI call at five seconds and falls
           // back to a keyword search, so anything past this is the
