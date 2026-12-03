@@ -9,7 +9,6 @@ import 'package:drivelife/screens/media/video_edit_screen.dart';
 import 'package:drivelife/services/video_audio_handler.dart';
 import 'package:drivelife/widgets/expandable_text.dart';
 import 'package:drivelife/services/watch_progress.dart';
-import 'package:drivelife/config/api_config.dart';
 import 'package:drivelife/theme/dl_type.dart';
 import 'package:drivelife/utils/video_chapters.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -1362,7 +1361,11 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
 
   /// Sends the video somewhere else.
   Future<void> _share() async {
-    final uri = videoShareUri(_video, siteBase: ApiConfig.baseUrl);
+    // No siteBase: the default is the public web home. It used to be
+    // handed ApiConfig.baseUrl, which is the WORDPRESS host - so a
+    // DriveLife upload was already being shared as a carevents.com
+    // link with no page behind it.
+    final uri = videoShareUri(_video);
 
     // The share sheet anchors to whatever was tapped. Without an
     // origin iPad pops it from the top-left corner, and on some

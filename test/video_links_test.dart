@@ -7,10 +7,10 @@ void main() {
   const site = 'https://drivelife.test';
 
   group('what a video is shared as', () {
-    test('a YouTube video is shared as a YouTube link', () {
-      // Not wrapped in a DriveLife link. Theirs works everywhere,
-      // unfurls a preview, and opens in the YouTube app; ours would
-      // do none of that for a video we did not make.
+    test('a YouTube video is shared as a DriveLife link', () {
+      // It used to be handed straight to youtu.be. That gave away the
+      // view, the referral and the ranking on every share - which is
+      // the one moment somebody is recommending us to a friend.
       const video = LongVideo(
         postId: '900000001',
         title: 'Drag race',
@@ -20,16 +20,18 @@ void main() {
 
       expect(
         videoShareUri(video, siteBase: site).toString(),
-        'https://youtu.be/dQw4w9WgXcQ',
+        'https://drivelife.test/video/900000001?ref=share',
       );
     });
 
-    test('a DriveLife upload is shared as a DriveLife link', () {
+    test('a DriveLife upload is shared the same way', () {
+      // One shape for both. The page on the other end works out which
+      // it is; the link does not have to.
       const video = LongVideo(postId: '4321', title: 'Our film');
 
       expect(
         videoShareUri(video, siteBase: site).toString(),
-        'https://drivelife.test/video/4321',
+        'https://drivelife.test/video/4321?ref=share',
       );
     });
 
@@ -40,19 +42,28 @@ void main() {
 
       expect(
         videoShareUri(video, siteBase: 'https://drivelife.test/').toString(),
-        'https://drivelife.test/video/7',
+        'https://drivelife.test/video/7?ref=share',
       );
     });
 
-    test('a YouTube video with no id falls back to our own link', () {
-      // The source says YouTube but nothing says which video. A link
-      // to youtu.be/ with no id is a 404; ours at least resolves.
-      const video = LongVideo(postId: '55', title: 'x', source: 'youtube');
+    test('the default host is the public site, not the API', () {
+      // It used to be given ApiConfig.baseUrl, which is the WordPress
+      // host - so the link pointed at a domain with no page on it.
+      const video = LongVideo(postId: '42', title: 'x');
 
       expect(
-        videoShareUri(video, siteBase: site).toString(),
-        'https://drivelife.test/video/55',
+        videoShareUri(video).toString(),
+        'https://app.mydrivelife.com/video/42?ref=share',
       );
+    });
+
+    test('ref=share does not stop the id being read back', () {
+      // The round trip is the whole contract between these two, and
+      // adding a query parameter is exactly the kind of change that
+      // quietly breaks it.
+      const video = LongVideo(postId: '900000001', title: 'x');
+
+      expect(videoIdFrom(videoShareUri(video)), '900000001');
     });
   });
 

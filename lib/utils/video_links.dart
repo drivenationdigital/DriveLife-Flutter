@@ -16,33 +16,51 @@ library;
 
 import 'package:drivelife/models/long_video.dart';
 
+/// The public web home for a shared link.
+///
+/// The same host the rest of the app shares to - see post_card.dart
+/// and event_detail_screen.dart, which write /post/ and /event/ links
+/// against it. It is the SEO site, and it has a page for every one of
+/// those paths.
+const String kDriveLifeShareBase = 'https://app.mydrivelife.com';
+
 /// Where to send somebody for this video.
 ///
-/// ── A YOUTUBE VIDEO IS SHARED AS A YOUTUBE VIDEO ────────────────────
+/// ── EVERY VIDEO IS SHARED AS A DRIVELIFE LINK ───────────────────────
 ///
-/// Not as a DriveLife link that happens to play one. The YouTube link
-/// works for everybody: it opens in their app if they have it, in a
-/// browser if they do not, and it carries a title and a thumbnail into
-/// whatever they paste it in. A DriveLife link wrapping the same video
-/// does none of that and gains nothing - we did not make the video and
-/// the person receiving it has no reason to install an app to watch
-/// it.
+/// Including the YouTube ones, which this used to hand straight to
+/// youtu.be. The reasoning then was that their link works everywhere
+/// and unfurls a preview, which is true and is not the whole story:
+/// every share also gave away the view, the referral and the search
+/// ranking to a channel we do not own. A share is the one moment
+/// somebody is recommending us to a friend, and we were spending it on
+/// somebody else's page.
 ///
-/// A DriveLife upload has nowhere else to be, so it gets our own link.
-Uri videoShareUri(LongVideo video, {required String siteBase}) {
-  if (video.isYoutube && video.youtubeId.isNotEmpty) {
-    // youtu.be rather than the watch?v= form: shorter, and the one
-    // YouTube itself produces from its own share button.
-    return Uri.parse('https://youtu.be/${video.youtubeId}');
-  }
-
+/// What makes this defensible is that the page on the other end is not
+/// a bare wrapper around their embed. It carries the full description
+/// and the chapter list as crawlable text, VideoObject structured data
+/// and a way into the app - see app/video/[id] in the SEO site. A
+/// redirect to YouTube with our domain in front of it would deserve
+/// the old comment's scepticism; this does not.
+///
+/// ── WHY THE ID AND NOT A SLUG ───────────────────────────────────────
+///
+/// Because [videoIdFrom] has to read it back out, and a title that
+/// gets edited would break every link already sent. The page sets its
+/// own canonical and its own title, which is what the ranking is
+/// actually built on.
+Uri videoShareUri(LongVideo video, {String siteBase = kDriveLifeShareBase}) {
   // Trailing slashes doubled up as `//video/` and some link scanners
   // treat that as a different path.
   final base = siteBase.endsWith('/')
       ? siteBase.substring(0, siteBase.length - 1)
       : siteBase;
 
-  return Uri.parse('$base/video/${video.postId}');
+  // ref=share, matching every other link the app sends. It is how a
+  // visit that came from somebody's WhatsApp is told apart from one
+  // that came from search, which is the only way to know whether any
+  // of this worked.
+  return Uri.parse('$base/video/${video.postId}?ref=share');
 }
 
 /// The video id in a link, or null if it is not a video link.
