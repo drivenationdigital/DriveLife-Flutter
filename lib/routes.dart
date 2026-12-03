@@ -33,6 +33,7 @@ import 'package:drivelife/widgets/auth/email_verification.dart';
 import 'package:drivelife/widgets/profile/post_detail_screen.dart';
 import 'package:drivelife/screens/auth/register/step_brands.dart';
 import 'package:drivelife/screens/recap/recap_screen.dart';
+import 'package:drivelife/screens/search/ask_screen.dart';
 import 'package:drivelife/screens/trivia/trivia_screen.dart';
 import 'package:flutter/material.dart';
 import 'screens/auth/login_screen.dart';
@@ -102,6 +103,10 @@ class AppRoutes {
   static const String createPost = '/create-post';
   static const String garageList = '/garage-list';
   static const String search = '/search';
+
+  // Not /search, which is the existing tabbed search over one kind of
+  // thing at a time. This is the free-text one.
+  static const String ask = '/ask';
   static const String shop = '/shop';
   static const String checkout = '/checkout';
   static const String orderSuccess = '/order-success';
@@ -415,6 +420,8 @@ class AppRoutes {
             highlightCommentId: args['highlightCommentId'],
           ),
         );
+      case ask:
+        return _slide(const AskScreen());
       case trivia:
         // Optional arguments: opened from the home tile there are
         // none, from a result notification there is a tab.
