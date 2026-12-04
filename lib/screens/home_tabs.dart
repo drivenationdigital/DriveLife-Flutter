@@ -1384,6 +1384,16 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
       return;
     }
 
+    // Read off the live feed rather than from a library-level key.
+    // That key used to be shared by every PostsScreen ever built,
+    // which is one place too many during a route change - see the note
+    // on PostsScreenState.searchKey.
+    //
+    // Null until the feed has built once. The tip is simply left out
+    // then: it points at a button that is not on screen yet, and
+    // DlCoachMarks would skip it anyway.
+    final searchKey = _postsScreenKey.currentState?.searchKey;
+
     await DlCoachMarks.show(context, [
       DlCoachTip(
         id: 'watch_tab_v1',
@@ -1393,21 +1403,26 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
             'Find and watch your favourite creators here - full videos and '
             'clips from across DriveLife.',
       ),
-      DlCoachTip(
-        id: 'ask_search_v1',
-        target: postsSearchKey,
-        title: 'Search, rewritten',
-        body:
-            'Ask it a question the way you would say it - "car events near '
-            'York" or "photos of GT3s" - and it works out what you meant.',
-      ),
+      if (searchKey != null)
+        DlCoachTip(
+          id: 'ask_search_v1',
+          target: searchKey,
+          title: 'Search, rewritten',
+          body:
+              'Ask it a question the way you would say it - "car events near '
+              'York" or "photos of GT3s" - and it works out what you meant.',
+        ),
     ]);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Provider.of<ThemeProvider>(context);
-    final accountManager = Provider.of<AccountManager>(context);
+    // Read for the subscription, not for a value: it is what makes a
+    // switch rebuild this shell, and what makes didChangeDependencies
+    // fire so the account-type check there runs at all. Removing it
+    // because nothing reads the result would silently stop both.
+    Provider.of<AccountManager>(context);
 
     // The line above already subscribes to account changes, so a switch
     // brings us here. This is the only place that notices.
@@ -1417,12 +1432,20 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
     // Subscribe so the scaffold rebuilds when the active tab changes.
     context.watch<BottomNavProvider>();
 
-    // ✅ Rebuild screens if account type changes
-    final currentAccountType = accountManager.activeAccount?.accountType;
-    if (currentAccountType != _lastAccountType) {
-      _lastAccountType = currentAccountType;
-      _buildScreens();
-    }
+    // ── THE ACCOUNT-TYPE REBUILD IS NOT DONE HERE ──────────────────
+    //
+    // It used to be, as a copy of the check in
+    // didChangeDependencies(). _buildScreens() is async in name only -
+    // every await in it is commented out - so its closing
+    // setState(() => _screens = screens) ran SYNCHRONOUSLY, from
+    // inside build(). That is markNeedsBuild during a build, and the
+    // frame it corrupts is the one where the shell is being rebuilt
+    // for a new account.
+    //
+    // didChangeDependencies() is the right place and already does it:
+    // the Provider.of above registers the dependency, so every
+    // notifyListeners() from AccountManager calls it before build()
+    // and the check there has already run by the time we get here.
 
     // Safety check
     if (_screens.isEmpty) {

@@ -2,9 +2,12 @@ import 'package:share_plus/share_plus.dart';
 import 'dart:ui' show ImageFilter;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/guess_api.dart';
+import 'package:drivelife/models/game_boosts.dart';
+import 'package:drivelife/providers/points_provider.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/routes.dart';
 import 'package:drivelife/theme/dl_type.dart';
+import 'package:drivelife/widgets/games/boost_button.dart';
 import 'package:drivelife/widgets/points/points_reward.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -97,6 +100,14 @@ class _GuessScreenState extends State<GuessScreen>
 
   bool _loading = true;
   bool _sending = false;
+
+  /// A points purchase is in flight.
+  ///
+  /// Separate from [_sending], which is a guess being saved. They lock
+  /// different things: a guess in flight must not be followed by a
+  /// hint, and a hint in flight must not be followed by a guess, so
+  /// both buttons read both flags.
+  bool _buying = false;
 
   /// Finished games whose answer this person has asked to see.
   ///
@@ -220,6 +231,140 @@ class _GuessScreenState extends State<GuessScreen>
               : 'Locked in. The answer is '
                     'revealed${_at(played.game?.closesLabel)}.',
         ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  /// Spend points to cut the four options down to two.
+  ///
+  /// The two struck options come back from the server with the
+  /// refreshed game, so the screen never has to work out which are
+  /// wrong - it is not told the answer and could not.
+  ///
+  /// Nothing is reset on a refusal. The server says why in a sentence
+  /// written for the player, and that sentence is shown as it arrived
+  /// rather than being guessed at from a status code.
+  Future<void> _buyHint(ThemeProvider theme, GuessGame game) async {
+    if (_buying || _sending) return;
+
+    final allowance = game.boosts.hint;
+    if (allowance == null || !allowance.available) return;
+
+    // Captured before the dialog, not read back after it. Reaching
+    // through the context after an await is the pattern that crashes
+    // when the screen has gone, and the provider itself outlives the
+    // widget.
+    final points = context.read<PointsProvider>();
+
+    final yes = await confirmBoost(
+      context,
+      theme: theme,
+      title: 'Use a hint?',
+      body:
+          'Two wrong options are crossed out, leaving two to pick from. '
+          'It costs ${allowance.cost} points, and you get '
+          '${allowance.perWeek} a week. The win is still worth '
+          '${game.points}.',
+      confirmLabel: 'Use ${allowance.cost} points',
+      balance: points.loaded ? points.current : null,
+    );
+
+    if (!yes || !mounted) return;
+
+    setState(() => _buying = true);
+
+    final bought = await GuessAPI.buyHint(date: _viewingDate);
+    if (!mounted) return;
+
+    setState(() {
+      _buying = false;
+      if (bought.game != null) _today = bought.game;
+    });
+
+    if (!bought.result.ok) {
+      _boostRefused(bought.result, 'Could not use a hint just now.');
+      return;
+    }
+
+    // Only when points actually left the wallet. A repeat of a request
+    // that had already succeeded charges nothing, and refreshing then
+    // would re-read a balance that has not moved.
+    if (bought.result.charged) {
+      points.refresh();
+    }
+  }
+
+  /// Spend points to buy back the day that broke the streak.
+  ///
+  /// The server picks the day - only yesterday is ever for sale - and
+  /// rebuilds the streak afterwards rather than adding one to it,
+  /// because the streak is derived from the games played and the
+  /// rebuild is the only thing that decides what it is.
+  Future<void> _repairStreak(ThemeProvider theme) async {
+    if (_buying) return;
+
+    final allowance = _streak.repair;
+    final day = _streak.repairDate;
+
+    if (allowance == null || day == null || !allowance.available) return;
+
+    final points = context.read<PointsProvider>();
+
+    final yes = await confirmBoost(
+      context,
+      theme: theme,
+      title: 'Buy back ${_prettyDate(day)}?',
+      body:
+          'Your streak carries on as if you had played that day. It '
+          'costs ${allowance.cost} points, and you get '
+          '${allowance.perWeek} a week.',
+      confirmLabel: 'Spend ${allowance.cost} points',
+      balance: points.loaded ? points.current : null,
+    );
+
+    if (!yes || !mounted) return;
+
+    setState(() => _buying = true);
+
+    final bought = await GuessAPI.repairStreak();
+    if (!mounted) return;
+
+    setState(() {
+      _buying = false;
+      if (bought.result.ok) _streak = bought.streak;
+    });
+
+    if (!bought.result.ok) {
+      _boostRefused(bought.result, 'Could not buy that day back.');
+      return;
+    }
+
+    if (bought.result.charged) {
+      points.refresh();
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          bought.streak.current >= 2
+              ? 'Bought back - day ${bought.streak.current} of your streak.'
+              : 'Bought back. Play today to keep it going.',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  /// Say what the server said.
+  ///
+  /// [fallback] is only for a request that never got an answer - a
+  /// dropped connection has no server wording to show, and inventing
+  /// "you have no points" for it would be a lie.
+  void _boostRefused(BoostPurchase result, String fallback) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.message ?? fallback),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -572,45 +717,73 @@ class _GuessScreenState extends State<GuessScreen>
           width: atRisk ? 1.4 : 1,
         ),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: run >= 2 ? gold : theme.dividerColor,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.local_fire_department_rounded,
-              size: 21,
-              color: run >= 2 ? Colors.white : theme.subtextColor,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  headline,
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: theme.textColor,
-                  ),
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: run >= 2 ? gold : theme.dividerColor,
+                  shape: BoxShape.circle,
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  note,
-                  style: TextStyle(fontSize: 13.5, color: theme.subtextColor),
+                child: Icon(
+                  Icons.local_fire_department_rounded,
+                  size: 21,
+                  color: run >= 2 ? Colors.white : theme.subtextColor,
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      headline,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: theme.textColor,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      note,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: theme.subtextColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_streak.playedToday)
+                const Icon(Icons.check_circle_rounded, color: gold, size: 22),
+            ],
           ),
-          if (_streak.playedToday)
-            const Icon(Icons.check_circle_rounded, color: gold, size: 22),
+
+          // Only when the server has a day for sale. It sells
+          // yesterday and nothing older, and it refuses once a streak
+          // has been broken long enough to be gone - so there is no
+          // version of this that offers to resurrect a run from
+          // last month.
+          if (_streak.canRepair) ...[
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.only(left: 50),
+              child: BoostButton(
+                theme: theme,
+                icon: Icons.restore_rounded,
+                label: 'Buy back ${_prettyDate(_streak.repairDate!)}',
+                allowance: _streak.repair!,
+                busy: _buying,
+                onPressed: () => _repairStreak(theme),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -750,6 +923,11 @@ class _GuessScreenState extends State<GuessScreen>
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Center(child: _crowdNote(theme, game)),
             ),
+
+            // Above the options, not below them: it changes what the
+            // options look like, and an offer to change something
+            // placed after it reads as an afterthought.
+            _hintRow(theme, game),
 
             const SizedBox(height: 14),
           ],
@@ -1012,6 +1190,55 @@ class _GuessScreenState extends State<GuessScreen>
     );
   }
 
+  /// "Use a hint - 25 pts", or what became of the one already used.
+  ///
+  /// ── WHY IT DISAPPEARS RATHER THAN GREYS OUT ─────────────────────
+  ///
+  /// Everywhere except an open, unplayed game there is nothing to buy:
+  /// after a guess is locked in a hint changes nothing, and on a closed
+  /// game it would be selling help with a question already answered.
+  /// A disabled button in those places invites a tap and explains
+  /// nothing.
+  ///
+  /// Within an open game it does the opposite and stays put when the
+  /// week's allowance is spent, because "used this week" is the answer
+  /// to why there is no hint today.
+  Widget _hintRow(ThemeProvider theme, GuessGame game) {
+    final boosts = game.boosts;
+    final allowance = boosts.hint;
+
+    if (!game.isOpen || game.hasPlayed || allowance == null) {
+      return const SizedBox.shrink();
+    }
+
+    if (boosts.hintUsed) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Center(
+          child: Text(
+            'Hint used - two options crossed out.',
+            style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Center(
+        child: BoostButton(
+          theme: theme,
+          onDark: true,
+          icon: Icons.lightbulb_outline_rounded,
+          label: 'Use a hint',
+          allowance: allowance,
+          busy: _buying,
+          onPressed: _sending ? null : () => _buyHint(theme, game),
+        ),
+      ),
+    );
+  }
+
   /// One of the four.
   ///
   /// After close it colours itself: green for the right answer, red for
@@ -1032,6 +1259,16 @@ class _GuessScreenState extends State<GuessScreen>
     final isAnswer = shown && game.answerIndex == index;
     final wrongPick = shown && chosen && !isAnswer;
 
+    // Crossed out by a paid hint. Known to be wrong, so it is drawn
+    // as spent and cannot be tapped: the whole point of paying was to
+    // stop it being a possibility, and letting a thumb land on one
+    // anyway would be selling a safety net with a hole in it.
+    //
+    // Kept visible rather than removed. Two options vanishing would
+    // reflow the grid under a thumb already on its way down, and the
+    // pair that was eliminated is worth seeing.
+    final struck = !shown && game.boosts.struck(index);
+
     final border = isAnswer
         ? const Color(0xFF4CAF50)
         : wrongPick
@@ -1045,7 +1282,7 @@ class _GuessScreenState extends State<GuessScreen>
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: game.isOpen && !game.hasPlayed && !_sending
+        onTap: game.isOpen && !game.hasPlayed && !_sending && !struck
             ? () => _guess(index)
             : null,
         child: Container(
@@ -1054,7 +1291,7 @@ class _GuessScreenState extends State<GuessScreen>
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
             border: Border.all(
-              color: border,
+              color: struck ? const Color(0xFF2C2C30) : border,
               width: chosen || isAnswer ? 2 : 1,
             ),
             borderRadius: BorderRadius.circular(12),
@@ -1066,11 +1303,17 @@ class _GuessScreenState extends State<GuessScreen>
               Text(
                 game.options[index],
                 textAlign: TextAlign.center,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
                   height: 1.2,
-                  color: Colors.white,
+                  color: struck ? Colors.white30 : Colors.white,
+                  decoration: struck ? TextDecoration.lineThrough : null,
+                  decorationColor: Colors.white30,
+                  // Said twice on purpose - struck through AND faded.
+                  // A line through text on a dark panel is easy to
+                  // miss at a glance, and this is the one state where
+                  // misreading it costs points.
                 ),
               ),
 

@@ -24,17 +24,6 @@ import '../api/posts_api.dart';
 import '../services/auth_service.dart';
 import '../components/post_card.dart';
 
-/// What the "search is new" coach mark points at.
-///
-/// A library-level key rather than one owned by this screen's state:
-/// the tip is shown by the shell above it (see _showWhatsNew in
-/// home_tabs.dart), which has no handle on this widget and should not
-/// need one to find out where a button is.
-///
-/// Safe as a single global because exactly one For You feed is ever
-/// mounted - it is a tab in the shell, not something pushed twice.
-final GlobalKey postsSearchKey = GlobalKey();
-
 class PostsScreen extends StatefulWidget {
   /// Told which way the feed is scrolling, so the shell can slide its
   /// bottom bar out of the way. Null when nothing is listening.
@@ -114,6 +103,24 @@ class PostsScreenState extends State<PostsScreen>
 
   final GlobalKey<_PostsTabState> _latestKey = GlobalKey<_PostsTabState>();
   final GlobalKey<_PostsTabState> _followingKey = GlobalKey<_PostsTabState>();
+
+  /// What the "search is new" coach mark points at.
+  ///
+  /// ── WHY THIS IS NOT A LIBRARY-LEVEL KEY ──────────────────────────
+  ///
+  /// It was one, on the reasoning that exactly one For You feed is ever
+  /// mounted - a tab in the shell, not something pushed twice. That
+  /// holds while the app is sitting still and stops holding during a
+  /// route change: switching account does
+  /// pushNamedAndRemoveUntil(home), which BUILDS the new shell before
+  /// the old one is disposed. For that moment there are two
+  /// PostsScreens, and one GlobalKey in two places is not a warning -
+  /// the framework hands it to the newcomer and detaches the old
+  /// subtree mid-layout.
+  ///
+  /// The shell reads it through the `GlobalKey<PostsScreenState>` it
+  /// already holds, so it still needs no new handle on this widget.
+  final GlobalKey searchKey = GlobalKey();
 
   @override
   void initState() {
@@ -336,6 +343,7 @@ class PostsScreenState extends State<PostsScreen>
                   controller: _tabController,
                   theme: theme,
                   tabs: _visibleTabs,
+                  searchKey: searchKey,
                 ),
               ),
             ),
@@ -1000,10 +1008,17 @@ class _CustomTabBar extends StatelessWidget {
   /// the TabBarView cannot disagree about how many there are.
   final List<PostTabType> tabs;
 
+  /// Anchors the search coach mark. Passed down rather than owned
+  /// here: this bar is a StatelessWidget and is rebuilt by an
+  /// AnimatedBuilder on every tab animation frame, so a key made in
+  /// build() would be a new one each frame.
+  final GlobalKey searchKey;
+
   const _CustomTabBar({
     required this.controller,
     required this.theme,
     required this.tabs,
+    required this.searchKey,
   });
 
   /// "Featured" is the curated tab — same feed as the old "For You", renamed.
@@ -1052,7 +1067,7 @@ class _CustomTabBar extends StatelessWidget {
   /// target.
   Widget _searchButton(BuildContext context) {
     return GestureDetector(
-      key: postsSearchKey,
+      key: searchKey,
       // Pushed, not switched to. Search is something you do from where
       // you already are and come back from; the bottom bar made it a
       // place you went instead, and going back meant choosing a tab.

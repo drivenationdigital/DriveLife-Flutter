@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/trivia_api.dart';
+import 'package:drivelife/models/game_boosts.dart';
+import 'package:drivelife/providers/points_provider.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/services/trivia_sounds.dart';
 import 'package:drivelife/theme/dl_type.dart';
+import 'package:drivelife/widgets/games/boost_button.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -65,6 +68,21 @@ class _TriviaScreenState extends State<TriviaScreen>
 
   bool _loading = true;
   bool _sending = false;
+
+  /// A points purchase is in flight.
+  ///
+  /// Separate from [_sending], which is an answer being saved. Both
+  /// read both flags: buying twenty seconds while an answer is in
+  /// flight would pay for time on a question already decided.
+  bool _buying = false;
+
+  /// How long the last +20s purchase took to come back.
+  ///
+  /// The button is withdrawn once the clock is inside this, so it is
+  /// never offered when the request could not arrive before the
+  /// deadline - see [BoostTiming]. Starts on an assumption and is
+  /// replaced by a real measurement after the first purchase.
+  Duration _boostTrip = BoostTiming.assumed;
 
   /// Ticks the countdown. One timer for the screen, started when the
   /// question is revealed and stopped the moment it is answered or
@@ -168,9 +186,14 @@ class _TriviaScreenState extends State<TriviaScreen>
   void _startCountdown(TriviaGame game, int remainingMs) {
     _tick?.cancel();
 
-    final capped = remainingMs > game.seconds * 1000
-        ? game.seconds * 1000
-        : remainingMs;
+    // Bought seconds count towards the ceiling. Without them in the
+    // sum this cap would quietly throw away the twenty seconds just
+    // paid for - the server honours them in dl_trivia_remaining_ms(),
+    // and a screen that capped them off would show a clock shorter
+    // than the one the answer is checked against.
+    final allowed = (game.seconds + game.boosts.bonusSeconds) * 1000;
+
+    final capped = remainingMs > allowed ? allowed : remainingMs;
 
     _deadline = DateTime.now().add(Duration(milliseconds: capped));
     _lastSecondPlayed = -1;
@@ -511,10 +534,7 @@ class _TriviaScreenState extends State<TriviaScreen>
                 ),
                 Text(
                   _status(game),
-                  style: TextStyle(
-                    fontSize: 14.5,
-                    color: Colors.grey.shade500,
-                  ),
+                  style: TextStyle(fontSize: 14.5, color: Colors.grey.shade500),
                 ),
               ],
             ),
@@ -525,7 +545,7 @@ class _TriviaScreenState extends State<TriviaScreen>
             child: game.notYetOpen
                 ? _beforeOpening(game)
                 : game.revealed
-                ? _question(game)
+                ? _question(theme, game)
                 : _readyToPlay(game),
           ),
 
@@ -540,10 +560,7 @@ class _TriviaScreenState extends State<TriviaScreen>
                 Expanded(
                   child: Text(
                     _footer(game),
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.grey.shade500,
-                    ),
+                    style: TextStyle(fontSize: 14, color: Colors.grey.shade500),
                   ),
                 ),
                 Text(
@@ -667,7 +684,7 @@ class _TriviaScreenState extends State<TriviaScreen>
   }
 
   /// The question, the clock and the options.
-  Widget _question(TriviaGame game) {
+  Widget _question(ThemeProvider theme, TriviaGame game) {
     final answered = game.answered;
     final out = !answered && _remaining <= Duration.zero;
 
@@ -713,6 +730,11 @@ class _TriviaScreenState extends State<TriviaScreen>
         else
           _countdown(game),
 
+        // Between the clock and the options, because that is what
+        // both purchases are about: one changes the clock, the other
+        // changes the options.
+        if (!answered && !out) _boostRow(theme, game),
+
         const SizedBox(height: 12),
 
         for (var row = 0; row < 2; row++) ...[
@@ -733,9 +755,147 @@ class _TriviaScreenState extends State<TriviaScreen>
     );
   }
 
+  /// The twenty seconds.
+  ///
+  /// ── NO HINT HERE, DELIBERATELY ──────────────────────────────────
+  ///
+  /// The server can sell a trivia 50/50 and the model still reads one,
+  /// but it is not offered. Trivia is a ten-second question: two
+  /// buttons beside a running clock is one decision too many to put in
+  /// front of somebody with ten seconds, and the extra time is the one
+  /// that makes the question answerable rather than easier. The hint
+  /// stays on Guess the Car, which has all day.
+  ///
+  /// ── WHY IT IS WITHDRAWN BEFORE THE CLOCK REACHES ZERO ───────────
+  ///
+  /// Buying is a round trip. Offered right up to the buzzer it would
+  /// take the player's last two seconds and then be refused by the
+  /// server for arriving late - which is what happened the first time
+  /// this shipped. [BoostTiming] withdraws it once the clock is inside
+  /// the time a purchase is actually taking on this connection.
+  ///
+  /// Empty against a server without the boosts module: [GameBoosts.time]
+  /// is null there and nothing is drawn.
+  Widget _boostRow(ThemeProvider theme, TriviaGame game) {
+    final allowance = game.boosts.time;
+
+    if (allowance == null) return const SizedBox.shrink();
+
+    final left = _remaining;
+    final live = game.isOpen && !game.answered && left > Duration.zero;
+    final inTime = BoostTiming.canLand(left, _boostTrip);
+
+    if (live && !inTime && !_buying) {
+      // Said rather than silently greyed. A button that vanished in
+      // the last second would read as a glitch, and this is the one
+      // moment somebody is looking straight at it.
+      return Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Text(
+          'Too late for more time.',
+          style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Center(
+        child: BoostButton(
+          theme: theme,
+          onDark: true,
+          icon: Icons.more_time_rounded,
+          label: '+20 seconds',
+          allowance: allowance,
+          busy: _buying,
+          onPressed: live && inTime && !_sending ? () => _buyTime(game) : null,
+        ),
+      ),
+    );
+  }
+
+  /// Spend points for twenty more seconds on this question.
+  ///
+  /// ── NO CONFIRMATION, AND WHY NOT ────────────────────────────────
+  ///
+  /// The hint on Guess the Car asks first, because its struck pair
+  /// cannot be un-seen and the game is open all day. Neither is true
+  /// here. There is nothing to undo - the worst a mis-tap does is give
+  /// somebody time they did not want - and a dialog costs the one
+  /// thing the purchase exists to buy. Asking "are you sure?" over a
+  /// clock with four seconds left is taking the money a different way.
+  ///
+  /// The price is on the button instead, which is where it has to be
+  /// when there is no second screen to put it on.
+  ///
+  /// The clock is restarted from the server's remaining_ms rather than
+  /// by adding twenty to what is on screen. The play row is what the
+  /// answer is checked against, and a local clock that ran even
+  /// slightly longer would let somebody answer into a window the
+  /// server then refuses - having just charged them for it.
+  Future<void> _buyTime(TriviaGame game) async {
+    final allowance = game.boosts.time;
+
+    if (_buying || _sending || allowance == null || !allowance.available) {
+      return;
+    }
+
+    final points = context.read<PointsProvider>();
+
+    setState(() => _buying = true);
+
+    // Timed so the button can withdraw itself before the clock gets
+    // inside a round trip on the NEXT question - see [BoostTiming].
+    // Measured around the request itself rather than from the tap, so
+    // a slow frame is not counted as network time.
+    final trip = Stopwatch()..start();
+
+    final bought = await TriviaAPI.buyTime(game.id);
+
+    trip.stop();
+
+    if (!mounted) return;
+
+    final updated = bought.game;
+
+    setState(() {
+      _buying = false;
+      _boostTrip = BoostTiming.settle(trip.elapsed);
+      if (updated != null) _today = updated;
+    });
+
+    if (!bought.result.ok) {
+      _say(bought.result.message ?? 'Could not add time just now.');
+
+      return;
+    }
+
+    if (bought.result.charged) {
+      points.refresh();
+    }
+
+    final left = updated?.remainingMs;
+
+    // Only on a number from the server. Nothing is invented here: a
+    // missing remaining_ms leaves the old deadline standing, which is
+    // short by twenty seconds but true to what the server will
+    // accept. Making one up is how a screen ends up offering time an
+    // answer check then refuses.
+    if (updated != null && !updated.answered && left != null) {
+      // Restarted rather than extended. _startCountdown also resets
+      // the tick sounds, so the last three seconds get their urgent
+      // pair again on the new window.
+      _startCountdown(updated, left);
+    }
+  }
+
   Widget _countdown(TriviaGame game) {
     final left = _remaining;
-    final total = game.seconds * 1000;
+
+    // Including bought seconds, so the bar stays honest: measured
+    // against the base ten it would sit pinned at full for the first
+    // twenty seconds and then appear to lurch.
+    final total = (game.seconds + game.boosts.bonusSeconds) * 1000;
 
     final fraction = total <= 0
         ? 0.0
@@ -837,6 +997,14 @@ class _TriviaScreenState extends State<TriviaScreen>
     final isAnswer = game.isClosed && game.answerIndex == index;
     final wrongPick = game.isClosed && chosen && !isAnswer;
 
+    // Crossed out by a paid hint, and so untappable: paying was
+    // precisely to stop this one being a possibility, and a thumb
+    // landing on it anyway would be a safety net with a hole in it.
+    //
+    // Dropped once the game closes, where the real answer colours
+    // take over - by then the eliminated pair is only noise.
+    final struck = !game.isClosed && game.boosts.struck(index);
+
     final border = isAnswer
         ? const Color(0xFF4CAF7D)
         : wrongPick
@@ -850,6 +1018,7 @@ class _TriviaScreenState extends State<TriviaScreen>
         game.revealed &&
         !game.answered &&
         !_sending &&
+        !struck &&
         _remaining > Duration.zero;
 
     return Material(
@@ -864,7 +1033,7 @@ class _TriviaScreenState extends State<TriviaScreen>
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
             border: Border.all(
-              color: border,
+              color: struck ? const Color(0xFF2C2C30) : border,
               width: chosen || isAnswer ? 2 : 1,
             ),
             borderRadius: BorderRadius.circular(12),
@@ -878,9 +1047,17 @@ class _TriviaScreenState extends State<TriviaScreen>
               height: 1.2,
               // Dimmed once the go is over, so the one they picked is
               // what the eye lands on.
-              color: (game.answered && !chosen && !isAnswer)
+              color: struck
+                  ? Colors.white30
+                  : (game.answered && !chosen && !isAnswer)
                   ? Colors.grey.shade600
                   : Colors.white,
+              // Struck through AND faded. A line through text on a
+              // dark panel is easy to miss with a clock running, and
+              // this is the one state where misreading it costs
+              // points twice over.
+              decoration: struck ? TextDecoration.lineThrough : null,
+              decorationColor: Colors.white30,
             ),
           ),
         ),
@@ -1003,10 +1180,7 @@ class _TriviaScreenState extends State<TriviaScreen>
                   const SizedBox(height: 3),
                   Text(
                     'You answered: ${game.options[game.myChoice!]}',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      color: theme.subtextColor,
-                    ),
+                    style: TextStyle(fontSize: 13.5, color: theme.subtextColor),
                   ),
                 ],
               ],
@@ -1051,11 +1225,7 @@ class _TriviaScreenState extends State<TriviaScreen>
       );
     }
 
-    return Column(
-      children: [
-        for (final row in _board) _boardRow(theme, row),
-      ],
-    );
+    return Column(children: [for (final row in _board) _boardRow(theme, row)]);
   }
 
   Widget _boardRow(ThemeProvider theme, TriviaRank row) {

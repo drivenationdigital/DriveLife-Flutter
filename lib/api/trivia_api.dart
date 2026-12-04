@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:drivelife/config/app_environment.dart';
+import 'package:drivelife/models/game_boosts.dart';
 import 'package:drivelife/services/auth_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -42,6 +43,7 @@ class TriviaGame {
     this.answerIndex,
     this.answer,
     this.optionCounts = const [],
+    this.boosts = GameBoosts.none,
   });
 
   final int id;
@@ -57,6 +59,14 @@ class TriviaGame {
 
   final int points;
   final int playCount;
+
+  /// What can be bought on this question, and what already was -
+  /// including the seconds already paid for, which [remainingMs]
+  /// already has folded in.
+  ///
+  /// GameBoosts.none against a server without game-boosts.php, so
+  /// the screen draws no buttons rather than ones that cannot work.
+  final GameBoosts boosts;
 
   /// Whether this player has started their clock. The reveal is the
   /// commitment: there is no second one.
@@ -191,6 +201,7 @@ class TriviaGame {
     optionCounts: (map['option_counts'] is List)
         ? (map['option_counts'] as List).map(_int).toList()
         : const [],
+    boosts: GameBoosts.fromMap(map['boosts']),
   );
 }
 
@@ -426,6 +437,82 @@ class TriviaAPI {
       debugPrint('[trivia] leaderboard failed: $e');
 
       return const [];
+    }
+  }
+
+  /// Buy the 50/50 on a question that is already running.
+  ///
+  /// NOTHING CALLS THIS. The trivia screen offers only the extra time
+  /// - see the note on its _boostRow - because two buttons beside a
+  /// ten second clock is one decision too many. The route and the
+  /// server rule are live and tested, so offering it again is one line
+  /// in that widget; kept here rather than deleted for that reason.
+  ///
+  /// Only valid between Play and answering: the server refuses before
+  /// the reveal, because the question has not been handed over yet and
+  /// there is nothing on screen to strike.
+  ///
+  /// Safe to call twice. The second call returns the SAME pair and
+  /// charges nothing - [BoostPurchase.charged] false - since two
+  /// different pairs read together would name the answer.
+  static Future<({BoostPurchase result, TriviaGame? game})> buyHint(
+    int gameId,
+  ) async {
+    return _buyBoost('hint', gameId);
+  }
+
+  /// Buy twenty more seconds on the question running right now.
+  ///
+  /// The clock is the server's: it adds the seconds to the play row,
+  /// so the returned game's [TriviaGame.remainingMs] is the number to
+  /// restart the countdown from. Nothing is added locally - a local
+  /// clock that disagreed would show time the answer check will not
+  /// honour.
+  ///
+  /// Refused with `expired` once the question has run out. Twenty
+  /// seconds cannot be bought onto a question that is already lost.
+  static Future<({BoostPurchase result, TriviaGame? game})> buyTime(
+    int gameId,
+  ) async {
+    return _buyBoost('time', gameId);
+  }
+
+  /// Both purchases, which differ only in the path: same request, same
+  /// refusal shapes, same refreshed game back.
+  static Future<({BoostPurchase result, TriviaGame? game})> _buyBoost(
+    String kind,
+    int gameId,
+  ) async {
+    const fallback = (result: BoostPurchase.offline, game: null);
+
+    try {
+      final headers = await _headers();
+      if (headers == null) return fallback;
+
+      final response = await http.post(
+        Uri.parse('$_base/wp-json/app/v2/trivia/$kind'),
+        headers: headers,
+        body: jsonEncode({'game_id': gameId}),
+      );
+
+      final body = jsonDecode(response.body);
+      final result = BoostPurchase.fromMap(body);
+
+      if (!result.ok) {
+        debugPrint('[trivia] $kind refused: ${response.body}');
+        return (result: result, game: null);
+      }
+
+      return (
+        result: result,
+        game: (body as Map)['game'] is Map
+            ? TriviaGame.fromMap(Map<String, dynamic>.from(body['game'] as Map))
+            : null,
+      );
+    } catch (e) {
+      debugPrint('[trivia] $kind failed: $e');
+
+      return fallback;
     }
   }
 }

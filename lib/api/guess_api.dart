@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:drivelife/config/app_environment.dart';
+import 'package:drivelife/models/game_boosts.dart';
 import 'package:drivelife/models/guess_crowd.dart';
 import 'package:drivelife/services/auth_service.dart';
 import 'package:flutter/foundation.dart';
@@ -112,6 +113,13 @@ class GuessGame {
   /// why nothing on the screen may assume it is there.
   final GuessCrowd crowd;
 
+  /// What can be bought on this game, and what already was.
+  ///
+  /// GameBoosts.none against a server without game-boosts.php, which
+  /// offers nothing - so the screen draws no hint button rather than
+  /// one that cannot work.
+  final GameBoosts boosts;
+
   const GuessGame({
     required this.id,
     required this.date,
@@ -130,6 +138,7 @@ class GuessGame {
     this.answer,
     this.revealImage = '',
     this.crowd = GuessCrowd.none,
+    this.boosts = GameBoosts.none,
   });
 
   bool get hasPlayed => myChoice != null;
@@ -205,6 +214,7 @@ class GuessGame {
     answer: map['answer'] == null ? null : '${map['answer']}',
     revealImage: '${map['reveal_image'] ?? ''}',
     crowd: GuessCrowd.fromMap(map['option_counts']),
+    boosts: GameBoosts.fromMap(map['boosts']),
   );
 }
 
@@ -233,11 +243,26 @@ class GuessStreak {
 
   final bool playedToday;
 
+  /// The missed day that can be bought back, as YYYY-MM-DD, or null
+  /// when there is none.
+  ///
+  /// The server picks the day, and sells only yesterday - anything
+  /// older would let a long-dead run be bought back whole. Null is the
+  /// normal case: an unbroken streak has nothing to repair, and so does
+  /// one broken too long ago.
+  final String? repairDate;
+
+  /// What a repair costs and how many are left this week. Null against
+  /// a server without game-boosts.php.
+  final BoostAllowance? repair;
+
   const GuessStreak({
     this.current = 0,
     this.best = 0,
     this.atRisk = false,
     this.playedToday = false,
+    this.repairDate,
+    this.repair,
   });
 
   static const GuessStreak none = GuessStreak();
@@ -246,11 +271,25 @@ class GuessStreak {
   /// a run of one reads as sarcasm.
   bool get worthShowing => current >= 2 || best >= 2;
 
+  /// There is a day to buy back and an allowance left to buy it with.
+  ///
+  /// Both halves matter: the server refuses on either, and an offer
+  /// that gets refused is worse than no offer.
+  bool get canRepair => repairDate != null && (repair?.available ?? false);
+
   factory GuessStreak.fromMap(Map<String, dynamic> map) => GuessStreak(
     current: GuessGame._int(map['current']),
     best: GuessGame._int(map['best']),
     atRisk: map['at_risk'] == true,
     playedToday: map['played_today'] == true,
+    // Both live under 'repair', which is absent entirely on a server
+    // that has not had the boosts module deployed.
+    repairDate: (map['repair'] is Map && map['repair']['date'] != null)
+        ? '${map['repair']['date']}'
+        : null,
+    repair: map['repair'] is Map
+        ? BoostAllowance.fromMap(map['repair']['allowance'])
+        : null,
   );
 }
 
@@ -474,6 +513,103 @@ class GuessAPI {
       );
     } catch (e) {
       debugPrint('[Guess] leaderboard threw: $e');
+      return fallback;
+    }
+  }
+
+  /// Buy the 50/50 on today's game.
+  ///
+  /// Returns the refreshed game - whose `boosts.struckOptions` holds
+  /// the two to grey out - and what the server said if it refused. The
+  /// struck pair comes from the server rather than being picked here
+  /// for the obvious reason: the app is not told the answer, so it
+  /// cannot know which two are wrong.
+  ///
+  /// Safe to call twice. The second call returns the SAME pair and
+  /// charges nothing - [BoostPurchase.charged] false - because two
+  /// different pairs read together would name the answer.
+  static Future<({BoostPurchase result, GuessGame? game})> buyHint({
+    String? date,
+  }) async {
+    const fallback = (result: BoostPurchase.offline, game: null);
+
+    try {
+      final headers = await _headers();
+      if (headers == null) return fallback;
+
+      final response = await http.post(
+        Uri.parse('$_base/wp-json/app/v2/guess/hint'),
+        headers: headers,
+        body: jsonEncode(date == null ? {} : {'date': date}),
+      );
+
+      final body = jsonDecode(response.body);
+      final result = BoostPurchase.fromMap(body);
+
+      if (!result.ok) {
+        debugPrint('[Guess] hint refused: ${response.body}');
+        return (result: result, game: null);
+      }
+
+      return (
+        result: result,
+        game: (body as Map)['game'] is Map
+            ? GuessGame.fromMap(Map<String, dynamic>.from(body['game'] as Map))
+            : null,
+      );
+    } catch (e) {
+      debugPrint('[Guess] hint threw: $e');
+      return fallback;
+    }
+  }
+
+  /// Buy back the day that broke the streak.
+  ///
+  /// The server decides WHICH day, and sells only yesterday: anything
+  /// older would let a long-dead streak be bought back whole. It
+  /// refuses with `nothing_to_repair` when there is no such gap, which
+  /// includes the case of a streak that is not actually broken.
+  ///
+  /// Returns the rebuilt streak - not an incremented one. The streak is
+  /// derived from the games played, so the only honest way to report it
+  /// after a repair is to read it back.
+  static Future<({BoostPurchase result, GuessStreak streak, String? repaired})>
+  repairStreak() async {
+    const fallback = (
+      result: BoostPurchase.offline,
+      streak: GuessStreak.none,
+      repaired: null,
+    );
+
+    try {
+      final headers = await _headers();
+      if (headers == null) return fallback;
+
+      final response = await http.post(
+        Uri.parse('$_base/wp-json/app/v2/guess/streak/repair'),
+        headers: headers,
+        body: jsonEncode(const {}),
+      );
+
+      final body = jsonDecode(response.body);
+      final result = BoostPurchase.fromMap(body);
+
+      if (!result.ok) {
+        debugPrint('[Guess] repair refused: ${response.body}');
+        return (result: result, streak: GuessStreak.none, repaired: null);
+      }
+
+      return (
+        result: result,
+        streak: (body as Map)['streak'] is Map
+            ? GuessStreak.fromMap(
+                Map<String, dynamic>.from(body['streak'] as Map),
+              )
+            : GuessStreak.none,
+        repaired: body['repaired'] == null ? null : '${body['repaired']}',
+      );
+    } catch (e) {
+      debugPrint('[Guess] repair threw: $e');
       return fallback;
     }
   }

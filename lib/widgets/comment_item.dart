@@ -192,6 +192,12 @@ class _CommentItemState extends State<CommentItem> {
     // app their badge did not appear. The server reports false for clubs
     // and venues, which carry the CLUB/VENUE chip below instead.
     final isVerified = c['user_verified'] == true;
+
+    // == true, not a cast: the key is absent entirely until the
+    // comments endpoint carrying it is deployed, and on a news article
+    // it never arrives at all.
+    final isAuthor = c['is_author'] == true;
+
     final likedByOwner = c['liked_by_owner'] == true;
     final ownerProfileImage = c['owner_profile_image'];
 
@@ -357,16 +363,43 @@ class _CommentItemState extends State<CommentItem> {
                         ),
                       ],
 
-                      // if (widget.isOwner) ...[
-                      //  Text(
-                      //     ' • Author',
-                      //     style: const TextStyle(
-                      //       fontWeight: FontWeight.w500,
-                      //       color: Colors.grey,
-                      //       fontSize: 12,
-                      //     ),
-                      //   ),
-                      // ],
+                      // Whoever posted the thing being commented on,
+                      // marked the way Instagram marks them.
+                      //
+                      // NOT widget.isOwner, which the disabled first
+                      // attempt at this used. That flag means the
+                      // VIEWER may delete the comment, so it put
+                      // "Author" on your own comments under everybody
+                      // else's posts - which is why it never shipped.
+                      //
+                      // The real answer comes from the server:
+                      // get_post_comments compares each comment's user
+                      // against the post's owner, because the app is
+                      // handed a post id and never the owner behind it.
+                      // Absent on a news article, which has no local
+                      // row and so no author to point at.
+                      if (isAuthor) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.subtextColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            'AUTHOR',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              color: theme.subtextColor,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
 
