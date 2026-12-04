@@ -228,6 +228,107 @@ void main() {
     });
   });
 
+  group('where it looked', () {
+    // ── WHAT THIS REPLACED ──────────────────────────────────────────
+    //
+    // A "Near me" chip above the search box that set a field nothing
+    // read. The question reached the server identical whether it was
+    // on or off, so the chip promised a scope the search never
+    // applied. Where to look is part of the question now, which means
+    // the app has to be able to SAY where that was.
+    test('reads the place and the radius', () {
+      final intent = SearchIntent.fromMap({
+        'place': 'York',
+        'radius': 25,
+      });
+
+      expect(intent.place, 'York');
+      expect(intent.radius, 25);
+      expect(intent.isLocated, isTrue);
+      expect(intent.where, 'within 25 miles of York');
+    });
+
+    test('a radius that arrived as a string', () {
+      // wpdb returns numbers as strings and json_encode passes them
+      // through as strings. A plain double cast throws on that, and
+      // it would take the whole intent down - so the results screen
+      // would lose its explanation over a formatting detail.
+      expect(SearchIntent.fromMap({'radius': '25'}).radius, 25);
+      expect(SearchIntent.fromMap({'radius': '25.0'}).radius, 25);
+      expect(SearchIntent.fromMap({'radius': 'soon'}).radius, 0);
+      expect(SearchIntent.fromMap({'radius': null}).radius, 0);
+    });
+
+    test('an unlocated search is not located', () {
+      final intent = SearchIntent.fromMap({});
+
+      expect(intent.place, '');
+      expect(intent.radius, 0);
+      expect(intent.isLocated, isFalse);
+      expect(intent.where, '');
+    });
+
+    test('half of a location is not a location', () {
+      // A place with no radius cannot filter, and a radius with no
+      // place has nothing to measure from. Either half alone would
+      // print "within 0 miles of York" or "within 25 miles of ".
+      expect(
+        SearchIntent.fromMap({'place': 'York', 'radius': 0}).isLocated,
+        isFalse,
+      );
+      expect(
+        SearchIntent.fromMap({'place': '', 'radius': 25}).isLocated,
+        isFalse,
+      );
+    });
+
+    test('a place that is only whitespace is no place', () {
+      expect(
+        SearchIntent.fromMap({'place': '   ', 'radius': 25}).isLocated,
+        isFalse,
+      );
+    });
+  });
+
+  group('the group outside the radius', () {
+    test('knows it is the overflow', () {
+      final group = SearchGroup.fromMap({
+        'kind': 'events',
+        'label': 'A bit further than 25 miles',
+        'further': true,
+        'items': [
+          {'id': 1, 'title': 'Harrogate meet', 'subtitle': '31 mi away'},
+        ],
+      });
+
+      expect(group.further, isTrue);
+      expect(group.kind, 'events');
+      expect(group.items.first.subtitle, '31 mi away');
+    });
+
+    test('absent means not the overflow', () {
+      // Defaulting the other way would caveat every group the server
+      // never flagged.
+      expect(SearchGroup.fromMap({'kind': 'events'}).further, isFalse);
+      expect(
+        SearchGroup.fromMap({'kind': 'events', 'further': 'yes'}).further,
+        isFalse,
+      );
+    });
+
+    test('and carries no kind blurb', () {
+      // Its label is about distance. "Meets, shows and track days"
+      // under that heading reads as a second, unrelated group.
+      final group = SearchGroup.fromMap({
+        'kind': 'events',
+        'further': true,
+      });
+
+      expect(group.blurb, '');
+      expect(SearchGroup.fromMap({'kind': 'events'}).blurb, isNotEmpty);
+    });
+  });
+
   group('an outcome', () {
     SearchOutcome built(List<SearchGroup> groups) => SearchOutcome.ok(
       query: 'anything',

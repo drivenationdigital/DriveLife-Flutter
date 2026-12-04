@@ -51,6 +51,7 @@ import 'package:drivelife/screens/watch/watch_screen.dart';
 import 'package:drivelife/services/auth_service.dart';
 import 'package:drivelife/services/firebase_messaging_service.dart';
 import 'package:drivelife/utils/navigation_helper.dart';
+import 'package:drivelife/widgets/coach_mark.dart';
 import 'package:drivelife/widgets/shared_header_actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -68,6 +69,9 @@ class HomeTabs extends StatefulWidget {
 }
 
 class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
+  /// What the Watch coach mark points at. See [_showWhatsNew].
+  final GlobalKey _watchTabKey = GlobalKey();
+
   // int _currentIndex = 0;
   AccountType? _lastAccountType;
 
@@ -296,6 +300,13 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
     // and notifying while the tree is still building is the classic
     // way to get "setState() or markNeedsBuild() called during build".
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadPoints());
+
+    // One frame later than the others, deliberately: the nav bar has
+    // to have been laid out before its Watch item has a position to
+    // point at, and a tip measured during the first frame gets a zero
+    // rect and skips itself - permanently, because it has already
+    // been marked as seen by then.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showWhatsNew());
 
     _buildScreens();
     _reloadUserData();
@@ -1305,6 +1316,9 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
           // case-sensitive once bundled, whatever Windows does
           // locally.
           icon: (sel) => svg('assets/app-icons/07_Video.svg', sel),
+          // Pointed at once, by the coach mark that introduces the
+          // tab. See _showWhatsNew.
+          pointerKey: _watchTabKey,
         ),
         DlNavItem(
           label: 'Garage',
@@ -1350,6 +1364,44 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
         // assets and still used there.
       ],
     );
+  }
+
+  /// Introduces what this release added, once.
+  ///
+  /// ── WHY THE SHELL SHOWS THESE AND NOT THE SCREENS ───────────────
+  ///
+  /// Both things worth pointing at - the Watch tab and the search
+  /// button - live in chrome this shell owns. A tip shown from inside
+  /// the For You feed would be dimming a screen that does not draw
+  /// either target, and would fire again every time somebody came
+  /// back to that tab.
+  ///
+  /// Only on Home, and only when nothing else is in the way. A
+  /// pointer at the bottom bar while a notification sheet is open
+  /// points at something covered up.
+  Future<void> _showWhatsNew() async {
+    if (!mounted || _currentIndex != 0) {
+      return;
+    }
+
+    await DlCoachMarks.show(context, [
+      DlCoachTip(
+        id: 'watch_tab_v1',
+        target: _watchTabKey,
+        title: 'Watch',
+        body:
+            'Find and watch your favourite creators here - full videos and '
+            'clips from across DriveLife.',
+      ),
+      DlCoachTip(
+        id: 'ask_search_v1',
+        target: postsSearchKey,
+        title: 'Search, rewritten',
+        body:
+            'Ask it a question the way you would say it - "car events near '
+            'York" or "photos of GT3s" - and it works out what you meant.',
+      ),
+    ]);
   }
 
   @override

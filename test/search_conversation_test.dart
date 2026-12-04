@@ -609,6 +609,67 @@ void main() {
       );
     });
 
+    testWidgets('the answer landing does not scroll the thread away', (
+      tester,
+    ) async {
+      // ── WHY THIS MATTERS MORE THAN IT LOOKS ───────────────────────
+      //
+      // The moment results appear is the one moment somebody is
+      // definitely reading. Jumping to the bottom then takes the
+      // screen away from them - and with twenty-four results per
+      // kind, "the bottom" is the last tile of the last group, a long
+      // way past the answer they asked for.
+      //
+      // A short viewport so two turns are more than fits: on a full
+      // 800pt screen the thread does not scroll at all and this would
+      // pass without testing anything.
+      tester.view.physicalSize = const Size(380 * 3, 420 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<ThemeProvider>.value(
+          value: ThemeProvider(),
+          child: const MaterialApp(
+            home: AskResultsScreen(question: 'events this weekend'),
+          ),
+        ),
+      );
+
+      await settle(tester);
+
+      await tester.enterText(find.byType(TextField), 'what about in scotland');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+      await tester.pump();
+
+      // The scroll that brings a newly asked question into view is
+      // still wanted - it runs while the turn is loading.
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final list = find.byType(Scrollable).first;
+      final before = tester.state<ScrollableState>(list).position.pixels;
+
+      // Now let the answer arrive, and then give any scroll animation
+      // the time it would need to run. pump() with no duration does
+      // not advance the clock, so without this the offset is read
+      // before an animate-to-bottom has moved at all - and the test
+      // passes whether the scroll is there or not.
+      await settle(tester);
+      await tester.pump(const Duration(milliseconds: 600));
+
+      expect(
+        tester.state<ScrollableState>(list).position.pixels,
+        before,
+        reason: 'the answer landing moved the thread under the reader',
+      );
+
+      // And the question it answers is still on screen, which is the
+      // thing the offset is a proxy for.
+      expect(find.text('what about in scotland'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('a follow-up adds a turn rather than replacing one', (
       tester,
     ) async {

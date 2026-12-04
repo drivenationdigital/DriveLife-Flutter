@@ -52,18 +52,12 @@ class _AskScreenState extends State<AskScreen> {
 
   /// The town the location chip names, once it is known.
   ///
-  /// Null while it is being looked up or if it cannot be. The chip
-  /// still works without it - it scopes the search either way - and
-  /// says "Near me" rather than waiting for a name it may never get.
-  String? _place;
-
-  /// Whether to scope the search to where they are.
+  /// Null while it is being looked up or if it cannot be.
   ///
-  /// On by default, because almost everything on DriveLife is
-  /// somewhere: an event, a venue, a road, a meet. The one thing it is
-  /// wrong for is a registration, and that is a search nobody scopes
-  /// by accident.
-  bool _nearby = true;
+  /// Only used to make the examples concrete - "venues near York"
+  /// rather than "venues near me". Nothing depends on it, so a lookup
+  /// that never answers costs nothing but a less specific example.
+  String? _place;
 
   @override
   void initState() {
@@ -410,11 +404,15 @@ class _AskScreenState extends State<AskScreen> {
 
           const SizedBox(height: 14),
 
+          // The "Near me" chip has gone. It was a toggle that set a
+          // field nothing read - the question went to the server
+          // unchanged whether it was on or off - so it promised a
+          // scope the search never applied. Where to look is part of
+          // the question now ("car events near York"), which is the
+          // one place it can be both honest and specific.
           Row(
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              Expanded(child: _nearChip(theme)),
-              const SizedBox(width: 10),
-
               // ── SUBMIT ───────────────────────────────────────────
               //
               // An arrow rather than a magnifying glass. The glass
@@ -445,57 +443,6 @@ class _AskScreenState extends State<AskScreen> {
     );
   }
 
-  Widget _nearChip(ThemeProvider theme) {
-    final label = _place == null ? 'Near me' : 'Near $_place';
-
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Material(
-        color: _nearby
-            ? _gold.withValues(alpha: 0.12)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(999),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => setState(() => _nearby = !_nearby),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: _nearby ? _gold : theme.dividerColor,
-                width: 1.3,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.location_on_outlined,
-                  size: 16,
-                  color: _nearby ? _gold : theme.subtextColor,
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: _nearby ? theme.textColor : theme.subtextColor,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _suggestions(ThemeProvider theme) {
     // ── ONE PER KIND, AND EACH TEACHES SOMETHING DIFFERENT ─────────
     //
@@ -505,7 +452,14 @@ class _AskScreenState extends State<AskScreen> {
     // kind the search can return AND every shape of question it
     // understands: a date, a place, a model, a registration, a
     // question phrased as a question.
-    const items = <_Suggestion>[
+    // Not const: two of these name the town somebody is in, which is
+    // only known at runtime. "near York" teaches the shape of a
+    // located question far better than "near me" does - "me" reads as
+    // a setting the app already has, which is exactly what the chip
+    // above used to promise and never delivered.
+    final town = _place;
+
+    final items = <_Suggestion>[
       _Suggestion(
         icon: Icons.calendar_today_outlined,
         kind: 'Events',
@@ -521,8 +475,18 @@ class _AskScreenState extends State<AskScreen> {
       _Suggestion(
         icon: Icons.location_on_outlined,
         kind: 'Venues',
-        question: 'Car friendly venues near me',
+        question: 'Car friendly venues near ${town ?? 'me'}',
         detail: 'Cafés, meet spots and showrooms',
+      ),
+      // A place AND a distance, because the radius is part of the
+      // question now rather than a toggle beside it. York stands in
+      // when the town is not known yet - a stand-in still shows the
+      // shape, and "within 25 miles of me" reads as nonsense.
+      _Suggestion(
+        icon: Icons.my_location_outlined,
+        kind: 'Near a place',
+        question: 'Car events within 25 miles of ${town ?? 'York'}',
+        detail: 'Name a town and a distance',
       ),
       _Suggestion(
         icon: Icons.directions_car_outlined,

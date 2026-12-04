@@ -77,12 +77,14 @@ class SearchGroup {
     required this.label,
     required this.items,
     this.relaxed = false,
+    this.further = false,
   });
 
   factory SearchGroup.fromMap(Map<String, dynamic> map) => SearchGroup(
     kind: '${map['kind'] ?? ''}',
     label: '${map['label'] ?? ''}',
     relaxed: map['relaxed'] == true,
+    further: map['further'] == true,
     items: [
       for (final raw in (map['items'] as List<dynamic>? ?? const []))
         if (raw is Map<String, dynamic>) SearchHit.fromMap(raw),
@@ -101,13 +103,28 @@ class SearchGroup {
   /// filter being broken.
   final bool relaxed;
 
+  /// Whether this group is the nearest few OUTSIDE the radius asked
+  /// for.
+  ///
+  /// A located search gets two groups of the same kind: what was
+  /// inside the radius, then this. It carries its own label from the
+  /// server naming the distance it is outside of, and the screen
+  /// draws it quieter - it is an answer to a question nobody asked,
+  /// which is useful but must not look like the one they did.
+  final bool further;
+
   /// One line saying what this group is, for somebody who did not
   /// expect to be shown it.
   ///
   /// The fallback searches every kind, so a question about a car can
   /// come back with a heading for roads. Naming what each kind holds
   /// costs a line and stops that reading as a mistake.
-  String get blurb => switch (kind) {
+  String get blurb => further
+      // The label already says what this is, and the kind's blurb
+      // ("Meets, shows and track days") under a heading about
+      // distance reads as a second, unrelated group.
+      ? ''
+      : switch (kind) {
     'vehicles' => 'Cars in members\' garages',
     'users' => 'People on DriveLife',
     'events' => 'Meets, shows and track days',
@@ -142,6 +159,8 @@ class SearchIntent {
     this.inherited = false,
     this.from,
     this.to,
+    this.place = '',
+    this.radius = 0,
   });
 
   factory SearchIntent.fromMap(Map<String, dynamic> map) => SearchIntent(
@@ -170,7 +189,18 @@ class SearchIntent {
     inherited: map['inherited'] == true,
     from: _date(map['from']),
     to: _date(map['to']),
+    place: '${map['place'] ?? ''}'.trim(),
+    // wpdb hands numbers back as strings and json_encode passes them
+    // through as strings, so a plain double cast would throw on the
+    // shape the server most often sends.
+    radius: _miles(map['radius']),
   );
+
+  static double _miles(Object? raw) => switch (raw) {
+    final num n => n.toDouble(),
+    final String s => double.tryParse(s.trim()) ?? 0,
+    _ => 0,
+  };
 
   static DateTime? _date(Object? raw) => switch (raw) {
     final String s when s.trim().isNotEmpty => DateTime.tryParse(s.trim()),
@@ -201,6 +231,28 @@ class SearchIntent {
   /// 'AND' when every word had to appear, 'OR' when nothing
   /// distinctive survived and any of them counted.
   final String joiner;
+
+  /// The town the question named, or '' when it named none.
+  ///
+  /// Only ever read OUT of the question - never filled in from where
+  /// the phone happens to be. A search that quietly narrowed to
+  /// somewhere nobody mentioned is what the old "Near me" chip
+  /// pretended to do, and the point of moving the scope into the
+  /// question is that it is now visible in it.
+  final String place;
+
+  /// How far around [place], in miles. 0 when not located.
+  final double radius;
+
+  /// Whether the question narrowed the search to somewhere.
+  ///
+  /// Both halves: a place with no radius cannot filter, and a radius
+  /// with no place has nothing to measure from.
+  bool get isLocated => place.isNotEmpty && radius > 0;
+
+  /// "within 25 miles of York", for the line under the question.
+  String get where =>
+      isLocated ? 'within ${radius.round()} miles of $place' : '';
 
   /// Whether this question named no kind of its own and carried on
   /// from the one before it.
@@ -360,7 +412,7 @@ class SearchAPI {
 
   static Future<SearchOutcome> ask(
     String question, {
-    int limit = 8,
+    int limit = 24,
     List<String> context = const [],
   }) async {
     final text = question.trim();

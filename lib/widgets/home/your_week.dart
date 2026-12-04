@@ -505,85 +505,6 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   /// Everything on top is white over a scrim, because the artwork is
   /// fixed but not plain — text straight onto it would be legible in
   /// the dark corners and not in the sky.
-  /// The way in to free-text search.
-  ///
-  /// ── WHY IT LOOKS LIKE A SEARCH BOX AND IS NOT ONE ───────────────
-  ///
-  /// Tapping it opens a screen with a real field, already focused.
-  /// The alternative - a working field here - means a keyboard
-  /// covering the home screen, a results list with nowhere to go, and
-  /// the question of what happens to the rest of the page while
-  /// somebody types. Every app that does this well does it this way.
-  ///
-  /// It is a box rather than a button because that is what tells
-  /// somebody they can type a sentence. A row saying "Search" reads
-  /// as a filter over whatever is below it.
-  Widget _askTile(ThemeProvider theme) {
-    return Material(
-      color: theme.isDarkMode
-          ? Colors.white.withValues(alpha: 0.05)
-          : const Color(0xFFF4F4F4),
-      borderRadius: BorderRadius.circular(16),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => Navigator.pushNamed(context, AppRoutes.ask),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 13, 12, 13),
-          child: Row(
-            children: [
-              Icon(
-                Icons.search_rounded,
-                size: 21,
-                color: theme.subtextColor,
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      'Search for anything',
-                      style: TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
-                        color: theme.textColor,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      'Vehicles, people, events and venues',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                        color: theme.subtextColor,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0B0B0B),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(
-                  Icons.arrow_upward_rounded,
-                  size: 17,
-                  color: Colors.white,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   /// Daily trivia, shaped like the guess card beside it.
   ///
   /// ── WHY THERE IS NO PHOTOGRAPH ──────────────────────────────────
@@ -1429,12 +1350,11 @@ class YourWeekPanelState extends State<YourWeekPanel> {
             _greeting(theme),
             const SizedBox(height: 14),
 
-            // First, and above the update tile. A search box is the
-            // one thing on a home screen people arrive already
-            // looking for, and anything above it is something they
-            // have to read past to get to what they came for.
-            _askTile(theme),
-            const SizedBox(height: 14),
+            // No search box here any more. It is the magnifier in the
+            // For You pill row instead - see _searchButton in
+            // posts_screen.dart. Two ways in to the same screen, one
+            // of them a box the size of a card, made the home screen
+            // read as though there were two different searches.
 
             // ── ABOVE THE LOADING GATE, DELIBERATELY ──────────────
             //

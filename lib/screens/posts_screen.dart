@@ -11,7 +11,7 @@ import 'package:drivelife/widgets/nav/chrome_visibility.dart';
 import 'package:drivelife/api/offers_api_service.dart';
 import 'package:drivelife/providers/account_provider.dart';
 import 'package:drivelife/providers/theme_provider.dart';
-import 'package:drivelife/screens/search_screen.dart';
+import 'package:drivelife/screens/search/ask_screen.dart';
 import 'package:drivelife/providers/upload_post_provider.dart';
 import 'package:drivelife/widgets/feed/offers_banner.dart';
 import 'package:drivelife/widgets/upload_progress_card.dart';
@@ -23,6 +23,17 @@ import 'dart:async';
 import '../api/posts_api.dart';
 import '../services/auth_service.dart';
 import '../components/post_card.dart';
+
+/// What the "search is new" coach mark points at.
+///
+/// A library-level key rather than one owned by this screen's state:
+/// the tip is shown by the shell above it (see _showWhatsNew in
+/// home_tabs.dart), which has no handle on this widget and should not
+/// need one to find out where a button is.
+///
+/// Safe as a single global because exactly one For You feed is ever
+/// mounted - it is a tab in the shell, not something pushed twice.
+final GlobalKey postsSearchKey = GlobalKey();
 
 class PostsScreen extends StatefulWidget {
   /// Told which way the feed is scrolling, so the shell can slide its
@@ -1041,12 +1052,18 @@ class _CustomTabBar extends StatelessWidget {
   /// target.
   Widget _searchButton(BuildContext context) {
     return GestureDetector(
+      key: postsSearchKey,
       // Pushed, not switched to. Search is something you do from where
       // you already are and come back from; the bottom bar made it a
       // place you went instead, and going back meant choosing a tab.
+      //
+      // AskScreen, not SearchScreen. This is the only search anybody
+      // reaches from the home screen now - the box that used to sit
+      // in Your Week is gone, and the old tabbed SearchScreen is
+      // still reachable from the places that link it directly.
       onTap: () => Navigator.push(
         context,
-        MaterialPageRoute<void>(builder: (_) => const SearchScreen()),
+        MaterialPageRoute<void>(builder: (_) => const AskScreen()),
       ),
       behavior: HitTestBehavior.opaque,
       child: Container(

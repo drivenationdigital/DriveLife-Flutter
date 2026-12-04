@@ -85,17 +85,6 @@ void main() {
     expect(find.textContaining('R35'), findsOneWidget);
   });
 
-  testWidgets('with no location it says Near me rather than nothing', (
-    tester,
-  ) async {
-    tall(tester);
-
-    await tester.pumpWidget(harness());
-    await tester.pump();
-
-    expect(find.text('Near me'), findsOneWidget);
-  });
-
   testWidgets('an empty question is refused rather than searched', (
     tester,
   ) async {
@@ -144,5 +133,57 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     expect(tester.takeException(), isNull);
+  });
+
+  // ── THE CHIP THAT DID NOTHING ───────────────────────────────────────
+  //
+  // A "Near me" toggle sat above the box, on by default, and nothing
+  // read it: the question reached the server identical whether it was
+  // on or off. That is worse than having no chip at all, because
+  // somebody who turned it off and got the same results learnt
+  // something false about the app.
+  //
+  // Where to look is part of the question now. These pin that the
+  // control is gone and that there is an example teaching the shape
+  // that replaced it.
+  testWidgets('there is no location toggle to get wrong', (tester) async {
+    tall(tester);
+
+    await tester.pumpWidget(harness());
+    await tester.pump();
+
+    // "Near me" was the chip's whole label, and nothing else on this
+    // screen says it. (The location pin itself is still here - the
+    // Venues example uses it - so its absence is not the test.)
+    expect(find.text('Near me'), findsNothing);
+    expect(find.text('Near York'), findsNothing);
+  });
+
+  testWidgets('and an example shows how to ask for a place', (tester) async {
+    tall(tester);
+
+    await tester.pumpWidget(harness());
+    await tester.pump();
+
+    // A place AND a distance. "near me" would read as a setting the
+    // app already has, which is the thing the chip used to imply.
+    expect(find.textContaining('within 25 miles of'), findsOneWidget);
+    // The kind label is drawn uppercase.
+    expect(find.text('NEAR A PLACE'), findsOneWidget);
+  });
+
+  testWidgets('tapping the place example asks it', (tester) async {
+    tall(tester);
+
+    await tester.pumpWidget(harness());
+    await tester.pump();
+
+    await tester.tap(find.textContaining('within 25 miles of'));
+    await tester.pump();
+
+    final field = tester.widget<EditableText>(find.byType(EditableText).first);
+
+    expect(field.controller.text, contains('within 25 miles of'));
+    expect(field.controller.text, startsWith('Car events'));
   });
 }

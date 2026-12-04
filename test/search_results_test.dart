@@ -43,6 +43,8 @@ void main() {
     DateTime? from,
     DateTime? to,
     String terms = 'GT3',
+    String place = '',
+    double radius = 0,
   }) => SearchIntent(
     kinds: const ['vehicles'],
     terms: terms,
@@ -52,6 +54,8 @@ void main() {
     joiner: joiner,
     from: from,
     to: to,
+    place: place,
+    radius: radius,
   );
 
   SearchGroup someGroup({
@@ -59,10 +63,12 @@ void main() {
     String label = 'Vehicles',
     int count = 2,
     bool relaxed = false,
+    bool further = false,
   }) => SearchGroup(
     kind: kind,
     label: label,
     relaxed: relaxed,
+    further: further,
     items: [
       for (var i = 0; i < count; i++)
         SearchHit.fromMap({'id': i + 1, 'title': 'Thing ${i + 1}'}),
@@ -284,6 +290,131 @@ void main() {
       );
 
       expect(find.textContaining('looked everywhere'), findsOneWidget);
+    });
+  });
+
+  group('where it looked', () {
+    // ── WHY A RADIUS HAS TO BE ON SCREEN ────────────────────────────
+    //
+    // It silently removes results. An answer that left out the meet
+    // 30 miles away looks identical to there being no meet, and this
+    // line is the only thing that tells them apart.
+    //
+    // It is also the model's guess whenever the question gave no
+    // number, so somebody has to be able to see that 25 was chosen
+    // for them before they can disagree with it.
+    SearchOutcome outcome(SearchIntent withIntent) => SearchOutcome.ok(
+      query: 'car events near york',
+      groups: [someGroup()],
+      intent: withIntent,
+    );
+
+    testWidgets('a located search says where and how far', (tester) async {
+      await tester.pumpWidget(
+        harness(
+          SearchExplainer(
+            outcome: outcome(intent(place: 'York', radius: 25)),
+          ),
+        ),
+      );
+
+      expect(find.text('Looked within 25 miles of York.'), findsOneWidget);
+    });
+
+    testWidgets('and an unlocated one says nothing about place', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        harness(SearchExplainer(outcome: outcome(intent()))),
+      );
+
+      expect(find.textContaining('Looked within'), findsNothing);
+      expect(find.textContaining('miles of'), findsNothing);
+    });
+
+    testWidgets('a radius with no place is not claimed', (tester) async {
+      // "within 25 miles of " is the sentence this prevents.
+      await tester.pumpWidget(
+        harness(
+          SearchExplainer(outcome: outcome(intent(radius: 25))),
+        ),
+      );
+
+      expect(find.textContaining('miles of'), findsNothing);
+    });
+  });
+
+  group('the group outside the radius', () {
+    testWidgets('names its distance and says it is outside', (tester) async {
+      await tester.pumpWidget(
+        harness(
+          SearchGroupHeading(
+            group: someGroup(
+              kind: 'events',
+              label: 'A bit further than 25 miles',
+              further: true,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('A BIT FURTHER THAN 25 MILES'), findsOneWidget);
+      // Said once, under the heading that needs it. Without this the
+      // rows read as results inside the radius.
+      expect(
+        find.text('Outside what you asked for, but the nearest there is'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('and does not also claim to be the kind itself', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        harness(
+          SearchGroupHeading(
+            group: someGroup(kind: 'events', further: true),
+          ),
+        ),
+      );
+
+      // The kind's blurb under a heading about distance reads as a
+      // second, unrelated group.
+      expect(find.text('Meets, shows and track days'), findsNothing);
+    });
+
+    testWidgets('an ordinary group still carries its blurb', (tester) async {
+      await tester.pumpWidget(
+        harness(SearchGroupHeading(group: someGroup(kind: 'events'))),
+      );
+
+      expect(find.text('Meets, shows and track days'), findsOneWidget);
+      expect(
+        find.text('Outside what you asked for, but the nearest there is'),
+        findsNothing,
+      );
+    });
+
+    testWidgets('it draws without overflowing on a small phone', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320 * 3, 568 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        harness(
+          SearchGroupHeading(
+            group: someGroup(
+              kind: 'events',
+              label: 'A bit further than 25 miles',
+              further: true,
+            ),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
     });
   });
 

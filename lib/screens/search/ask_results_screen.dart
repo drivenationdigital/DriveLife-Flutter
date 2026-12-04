@@ -253,6 +253,24 @@ class SearchExplainer extends StatelessWidget {
           ),
         ],
 
+        // ── WHERE IT LOOKED, AND HOW FAR ────────────────────────────
+        //
+        // A radius silently removes results, which makes it the one
+        // thing on this screen that MUST be visible: an answer that
+        // left out the meet 30 miles away looks identical to there
+        // being no meet, and only this line tells them apart.
+        //
+        // The radius is also the model's guess when the question gave
+        // no number, so somebody has to be able to see that 25 was
+        // chosen for them before they can disagree with it.
+        if (intent != null && intent.isLocated) ...[
+          const SizedBox(height: 9),
+          SearchNote(
+            icon: Icons.place_rounded,
+            text: 'Looked ${intent.where}.',
+          ),
+        ],
+
         // Only worth saying when something was actually left out.
         // "Nothing ignored" is not news.
         if (intent != null && intent.droppedAnything(outcome.query)) ...[
@@ -310,15 +328,39 @@ class SearchGroupHeading extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(searchKindIcon(group.kind), size: 15, color: _gold),
+            // ── THE OVERFLOW GROUP READS QUIETER ────────────────────
+            //
+            // Same kind, so the same results tile and the same tap -
+            // but these were OUTSIDE what was asked for, and a
+            // heading in gold at full weight would make them look
+            // like the answer rather than the footnote. The arrow
+            // says "and then these"; the subtext colour says they
+            // are not what you asked for.
+            Icon(
+              group.further
+                  ? Icons.explore_outlined
+                  : searchKindIcon(group.kind),
+              size: 15,
+              color: group.further ? theme.subtextColor : _gold,
+            ),
             const SizedBox(width: 7),
-            Text(
-              group.label.toUpperCase(),
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.9,
-                color: theme.textColor,
+            // Flexible, not a bare Text: these labels come from the
+            // server and one of them is now "A bit further than 25
+            // miles", which overflowed a 320pt phone by 96 pixels in
+            // caps with letter spacing. Flexible rather than Expanded
+            // so the count stays beside the label instead of being
+            // pushed to the far edge.
+            Flexible(
+              child: Text(
+                group.label.toUpperCase(),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.9,
+                  color: group.further ? theme.subtextColor : theme.textColor,
+                ),
               ),
             ),
             const SizedBox(width: 7),
@@ -334,6 +376,24 @@ class SearchGroupHeading extends StatelessWidget {
             ),
           ],
         ),
+
+        // Said once, under the heading that needs it: these are
+        // results the radius ruled out, which is the one thing
+        // somebody has to know before reading them as near.
+        if (group.further) ...[
+          const SizedBox(height: 3),
+          Padding(
+            padding: const EdgeInsets.only(left: 22),
+            child: Text(
+              'Outside what you asked for, but the nearest there is',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: theme.subtextColor,
+              ),
+            ),
+          ),
+        ],
 
         if (group.blurb.isNotEmpty) ...[
           const SizedBox(height: 3),
@@ -1122,7 +1182,19 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
       ),
     );
 
-    _toBottom();
+    // ── AND THEN IT STAYS WHERE IT IS ───────────────────────────────
+    //
+    // Deliberately no scroll here. The question and the first results
+    // are already in view from the scroll above, and the answer grows
+    // downward from there - so leaving the offset alone is what puts
+    // somebody at the TOP of what they asked for.
+    //
+    // Scrolling to the bottom instead landed on the last tile of the
+    // last group, which with twenty-four results per kind is a long
+    // way past the answer. Worse, it is the one moment somebody is
+    // definitely reading: a jump the instant the results appear takes
+    // the screen away from them, and the only way back is to scroll
+    // up through everything they were shown.
   }
 
   void _send() {
@@ -1137,13 +1209,33 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
     _ask(text);
   }
 
-  /// Keep the newest turn in view.
+  /// Bring a question that was just asked into view.
+  ///
+  /// Only while a turn is still loading - once the answer is in, the
+  /// screen stays where the reader left it. See the note where the
+  /// outcome lands.
   ///
   /// After a frame, because the thing being scrolled to does not exist
   /// until the list has been laid out with it in.
   void _toBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) {
+        return;
+      }
+
+      // ── ONLY WHILE IT IS STILL LOADING ──────────────────────────
+      //
+      // Checked HERE rather than at the call sites, because what
+      // matters is the stage when the scroll actually runs, not when
+      // it was asked for. Both callers ask while the turn is loading
+      // and both are right to - but the parse and the answer can come
+      // back in either order, and when the parse lands second the
+      // scroll it queued arrives on a finished turn and jumps the
+      // reader to the bottom of the results.
+      //
+      // That is the exact jump this is meant to prevent, and removing
+      // the call after the answer was not enough to stop it.
+      if (!_busy) {
         return;
       }
 

@@ -10,7 +10,16 @@ class DlNavItem {
   /// the account avatar, a badge — instead of a fixed asset.
   final Widget Function(bool selected) icon;
 
-  const DlNavItem({required this.label, required this.icon});
+  /// Attached to this item's cell, so something outside the bar can
+  /// find out where it is on screen - a coach mark pointing at it,
+  /// for instance. Null for every item nothing needs to point at.
+  final GlobalKey? pointerKey;
+
+  const DlNavItem({
+    required this.label,
+    required this.icon,
+    this.pointerKey,
+  });
 }
 
 /// The floating bottom navigation bar.
@@ -154,6 +163,7 @@ class DlBottomNav extends StatelessWidget {
                       for (var i = 0; i < items.length; i++)
                         Expanded(
                           child: _Item(
+                            key: items[i].pointerKey,
                             item: items[i],
                             selected: i == currentIndex,
                             onTap: () {
@@ -183,6 +193,7 @@ class _Item extends StatelessWidget {
     required this.item,
     required this.selected,
     required this.onTap,
+    super.key,
   });
 
   @override
