@@ -402,6 +402,28 @@ class AuthService {
     return profile;
   }
 
+  /// Write an updated profile into whichever cache [getUser] reads.
+  ///
+  /// ── WHY THIS HAS TO EXIST ───────────────────────────────────────
+  ///
+  /// There are two copies of the signed-in user: UserProvider's, which
+  /// the screens watch, and AccountManager's, which [getUser] returns
+  /// and therefore which every API call reads. Updating only the first
+  /// leaves every request still sending the old facts.
+  ///
+  /// That is what made a new member's first homepage national rather
+  /// than local: the position arrived, UserProvider took it, and the
+  /// events request went on reading a profile with no position on it
+  /// until the app was next restarted.
+  Future<void> cacheUser(User user) async {
+    if (_accountManager != null) {
+      _accountManager!.updateActiveUser(user);
+      return;
+    }
+
+    await _storage.write(key: _userKey, value: jsonEncode(user.toJson()));
+  }
+
   /// Save session manually (for custom login flows)
   Future<void> saveSession(String token, Map<String, dynamic> user) async {
     if (_accountManager != null) {

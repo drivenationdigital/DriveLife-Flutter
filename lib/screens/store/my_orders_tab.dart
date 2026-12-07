@@ -3,6 +3,7 @@ import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/providers/user_provider.dart';
 import 'package:drivelife/routes.dart';
 import 'package:flutter/material.dart';
+import 'package:drivelife/widgets/nav/dl_bottom_nav.dart';
 import 'package:provider/provider.dart';
 import 'package:shimmer/shimmer.dart';
 
@@ -261,7 +262,19 @@ class _MyOrdersTabState extends State<MyOrdersTab> {
         // Orders list
         Expanded(
           child: ListView.builder(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            // The bottom clears the floating bottom bar, which the
+            // shell draws over this tab rather than above it, so the
+            // last order used to end up underneath it.
+            //
+            // Only when there is no pager below this list. When there
+            // is, the pager is the thing that has to clear the bar,
+            // and this much space above it would read as the list
+            // having ended early.
+            padding: EdgeInsets.only(
+              left: 16,
+              right: 16,
+              bottom: _totalPages > 1 ? 16 : DlBottomNav.clearance(context),
+            ),
             itemCount: _orders.length,
             itemBuilder: (context, index) {
               return _buildOrderCard(_orders[index]);
@@ -270,7 +283,10 @@ class _MyOrdersTabState extends State<MyOrdersTab> {
         ),
 
         // Pagination
-        if (_totalPages > 1) _buildPagination(),
+        if (_totalPages > 1) ...[
+          _buildPagination(),
+          SizedBox(height: DlBottomNav.clearance(context)),
+        ],
       ],
     );
   }

@@ -136,7 +136,30 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     // id, but a State keeps its data across a rebuild, so without this
     // the cards went on showing the other account's car until somebody
     // pulled to refresh. Which is exactly what they had to do.
-    if (oldWidget.userId != widget.userId) _load();
+    if (oldWidget.userId != widget.userId) {
+      _load();
+      return;
+    }
+
+    // Where they are also arrives AFTER the first build, on a brand
+    // new account.
+    //
+    // A profile that has never recorded a position comes back with
+    // last_location absent, so [from] is null, so the first _load()
+    // skips the distance sort entirely and the five events are
+    // whichever the country had next. That is the "these are not near
+    // me" a new member sees on their first homepage.
+    //
+    // UserProvider._setupLocation asks for the permission, gets a fix
+    // and rebuilds us with a real position a moment later - but a
+    // State keeps its data across a rebuild, so without this the panel
+    // held the unsorted list until somebody pulled to refresh.
+    //
+    // A reload rather than a re-sort of what is already here: the
+    // venues in this panel are ranked on a distance the SERVER worked
+    // out, from the position it had stored when the request went,
+    // which was no position at all.
+    if (LastLocation.moved(oldWidget.from, widget.from)) _load();
   }
 
   /// Reload everything. Called by the screen's pull-to-refresh.

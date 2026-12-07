@@ -309,6 +309,35 @@ class LastLocation {
       'country': country,
     };
   }
+
+  /// Whether the position has really changed between two readings.
+  ///
+  /// ── WHY NOT == ──────────────────────────────────────────────────
+  ///
+  /// [updatedAt] is rewritten every time the app reports in, so two
+  /// readings taken from the same spot a minute apart are not equal.
+  /// Anything that reloads on a changed location would then reload on
+  /// a rebuild that moved nobody.
+  ///
+  /// Null to a position is the case that matters most: a profile that
+  /// has never recorded one comes back with last_location absent, and
+  /// the real position lands a second or two later once the permission
+  /// has been asked for and a fix taken. Everything ranked by distance
+  /// has to notice that moment, because before it there was nothing to
+  /// rank by.
+  ///
+  /// A tenth of a degree is about seven miles - near enough the point
+  /// at which "the nearest few" could honestly be a different few.
+  /// [country] is compared outright, because it decides which site
+  /// things are fetched from at all.
+  static bool moved(LastLocation? was, LastLocation? now) {
+    if (was == null || now == null) return (was == null) != (now == null);
+
+    if (was.country != now.country) return true;
+
+    return (was.latitude - now.latitude).abs() > 0.1 ||
+        (was.longitude - now.longitude).abs() > 0.1;
+  }
 }
 
 class ProfileLinks {

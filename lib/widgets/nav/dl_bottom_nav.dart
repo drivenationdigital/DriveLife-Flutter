@@ -62,6 +62,20 @@ class DlBottomNav extends StatelessWidget {
   /// becoming rounded corners on a rectangle.
   static const double height = 64;
 
+  /// How much room a scroll view needs at its end to keep its last row
+  /// clear of this bar.
+  ///
+  /// Here rather than typed into each screen, which is the problem the
+  /// note on [height] describes: every scroll view was keeping clear of
+  /// the bar with a number somebody guessed, so raising [height] would
+  /// have quietly covered them. Read this and that stops being true.
+  ///
+  /// [height] is the bar, 24 is breathing room so the last row is not
+  /// touching it, and the view padding is the home indicator the bar
+  /// floats above.
+  static double clearance(BuildContext context) =>
+      height + 24 + MediaQuery.paddingOf(context).bottom;
+
   /// Inset of the travelling highlight from the bar's own edges.
   static const double _inset = 5;
 

@@ -22,7 +22,7 @@ class Venue {
   factory Venue.fromJson(Map<String, dynamic> json) {
     try {
       return Venue(
-        id: json['ID']?.toString() ?? '',
+        id: _parseId(json),
         title: _parseString(json['title']),
         coverImage: _parseString(json['cover_image']),
         logo: _parseString(json['logo']),
@@ -39,6 +39,26 @@ class Venue {
       print('❌ Error parsing venue: $e');
       rethrow;
     }
+  }
+
+  /// The venue's post id, however the endpoint that sent it spelled the key.
+  ///
+  /// Two endpoints send a venue row and they disagree. `get-trending-venues`,
+  /// which fills the Discover tab, writes `ID`; `discover-search`, which is
+  /// what the search field on the same page calls, writes `id`. Reading only
+  /// `ID` left every searched venue holding an empty id, so tapping one
+  /// pushed the detail screen with nothing to fetch and it sat on its error
+  /// state - a venue that opened fine from the list would not open from a
+  /// search for its own name.
+  ///
+  /// A missing or zero id comes back as '' rather than '0', so a caller can
+  /// tell "no id" from a real one. Navigating on a '0' would ask the server
+  /// for a post that cannot exist.
+  static String _parseId(Map<String, dynamic> json) {
+    final raw = json['ID'] ?? json['id'];
+    final id = raw?.toString().trim() ?? '';
+
+    return (id.isEmpty || id == '0') ? '' : id;
   }
 
   static String _parseString(dynamic value) {

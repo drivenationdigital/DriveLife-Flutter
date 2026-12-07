@@ -191,12 +191,22 @@ void main() {
       )!;
 
       // Flip a character in the payload.
+      //
+      // The replacement is chosen by reading the character being
+      // replaced. It used to read body.endsWith('A') while writing at
+      // length - 2, so on any run where that position already held the
+      // replacement the "tampered" body came out identical to the real
+      // one, decrypt rightly succeeded, and this failed with nothing
+      // wrong. The nonce is random per message, so it failed at random
+      // - which is the kind of flake that gets a real regression
+      // waved through as "that one is just flaky".
       final parts = sealed.split('.');
       final body = parts[2];
+      final at = body.length - 2;
       final altered =
-          body.substring(0, body.length - 2) +
-          (body.endsWith('A') ? 'B' : 'A') +
-          body.substring(body.length - 1);
+          body.substring(0, at) +
+          (body[at] == 'A' ? 'B' : 'A') +
+          body.substring(at + 1);
 
       final result = MessageCrypto.decrypt(
         '${parts[0]}.${parts[1]}.$altered',

@@ -8,6 +8,7 @@ import 'package:drivelife/api/posts_api.dart';
 import 'package:drivelife/components/news_article_screen.dart';
 import 'package:drivelife/providers/user_provider.dart';
 import 'package:drivelife/routes.dart';
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/screens/create-post/edit_post_screen.dart';
 import 'package:drivelife/screens/hashtag_posts_screen.dart';
 import 'package:drivelife/widgets/feed/likes_modal.dart';
@@ -2001,149 +2002,24 @@ class _MediaCarousel extends StatelessWidget {
           SizedBox(
             width: double.infinity,
             height: maxHeight,
-            child: PageView.builder(
-              physics: allowSwipe
-                  ? const PageScrollPhysics()
-                  : const NeverScrollableScrollPhysics(),
-              itemCount: media.length,
-              onPageChanged: onPageChanged,
-              itemBuilder: (context, i) {
-                final item = media[i];
-                final isVideo = item['media_type'] == 'video';
-                final mediaUrl = item['media_url'];
-                final blurredUrl = item['blurred_url'];
-
-                // if blurred url is not cloudflare image, then its not blurred, so blur it
-
-                if (mediaUrl == null || mediaUrl.isEmpty) {
-                  return _buildErrorPlaceholder();
-                }
-
-                final screenW = MediaQuery.of(context).size.width;
-                final imgW = _parseDouble(item['media_width']);
-                final imgH = _parseDouble(item['media_height']);
-                final aspect = (imgW > 0 && imgH > 0) ? imgW / imgH : 1.0;
-                final naturalH = screenW / aspect;
-                final itemHeight = naturalH > maxHeight ? maxHeight : naturalH;
-
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Container(color: Colors.grey.shade200),
-
-                    // ── Blurred background ───────────────────────────────────────
-                    if (blurredUrl != null &&
-                        blurredUrl.isNotEmpty &&
-                        _isCfBlurredUrl(blurredUrl))
-                      // Real CF blur variant — use as-is
-                      Positioned.fill(
-                        child: CachedNetworkImage(
-                          imageUrl: blurredUrl,
-                          fit: BoxFit.cover,
-                          // Decoded tiny on purpose. This is a backdrop that
-                          // is blurred before anybody sees it, so resolution
-                          // buys nothing — and a feed holding several
-                          // full-size decodes for images nobody can make out
-                          // is the fastest way to run a phone out of memory.
-                          memCacheWidth: _blurDecodeWidth,
-                          fadeInDuration: Duration.zero,
-                          fadeOutDuration: Duration.zero,
-                          errorWidget: (_, __, ___) => const SizedBox.shrink(),
-                        ),
-                      )
-                    else
-                      // Not a CF blur (event image, AWS, etc.) — blur the main image manually
-                      Positioned.fill(
-                        child: ImageFiltered(
-                          imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                          child: CachedNetworkImage(
-                            imageUrl: mediaUrl,
-                            fit: BoxFit.cover,
-                            // Same image as the one on top, decoded again for
-                            // the backdrop — so without a cap every post in
-                            // the feed costs its full decode twice. Blurring
-                            // it afterwards makes the detail unrecoverable
-                            // anyway, and a small source makes the blur
-                            // itself cheaper to draw.
-                            memCacheWidth: _blurDecodeWidth,
-                            fadeInDuration: Duration.zero,
-                            errorWidget: (_, __, ___) =>
-                                const SizedBox.shrink(),
-                          ),
-                        ),
-                      ),
-
-                    // // ── Dim overlay on top of either blur type ───────────────────
-                    // Positioned.fill(
-                    //   child: Container(color: Colors.black.withOpacity(0.15)),
-                    // ),
-                    Center(
-                      child: SizedBox(
-                        width: screenW,
-                        height: itemHeight,
-                        child: PinchZoomReleaseUnzoomWidget(
-                          fingersRequiredToPinch: 2,
-                          twoFingersOn: () => onSwipeChanged(false),
-                          twoFingersOff: () => Future.delayed(
-                            PinchZoomReleaseUnzoomWidget.defaultResetDuration,
-                            () => onSwipeChanged(true),
-                          ),
-                          child: isVideo
-                              ? FeedVideoPlayer(
-                                  postId: item['id'].toString(),
-                                  url: mediaUrl,
-                                  // isActive: currentPage == i,
-                                  fit: BoxFit.cover,
-                                )
-                              : CachedNetworkImage(
-                                  imageUrl: mediaUrl,
-                                  fit: BoxFit.contain,
-                                  fadeInDuration: const Duration(
-                                    milliseconds: 300,
-                                  ),
-                                  progressIndicatorBuilder:
-                                      (context, url, progress) {
-                                        return Center(
-                                          child: CircularProgressIndicator(
-                                            value: progress.progress,
-                                            color: Colors.white.withOpacity(
-                                              0.9,
-                                            ),
-                                            backgroundColor: Colors.white
-                                                .withOpacity(0.2),
-                                            strokeWidth: 3,
-                                          ),
-                                        );
-                                      },
-                                  errorWidget: (context, url, error) =>
-                                      _buildErrorPlaceholder(),
-                                  // ONLY width — never both. ResizeImage
-                                  // defaults to ResizeImagePolicy.exact, which
-                                  // clamps each axis independently: a 1365x2048
-                                  // photo with both set to 1400 decodes as
-                                  // 1365x1400, i.e. squashed. One dimension
-                                  // makes Flutter scale proportionally.
-                                  memCacheWidth: 1400,
-                                  // The disk resize is aspect-safe (single
-                                  // uniform factor), so it can bound both.
-                                  maxHeightDiskCache: 2048,
-                                  maxWidthDiskCache: 2048,
-                                ),
-                        ),
-                      ),
-                    ),
-
-                    if (item['tags'] != null &&
-                        (item['tags'] as List).isNotEmpty)
-                      _MediaTags(
-                        tags: item['tags'] as List,
-                        onTap: () =>
-                            _showTagsBottomSheet(context, item['tags'] as List),
-                      ),
-                  ],
-                );
-              },
-            ),
+            // Most posts carry one photo, and for those a PageView is a
+            // viewport, a scroll position, physics and a gesture
+            // recogniser built per card to page between one thing. The
+            // single-item case draws the item on its own.
+            //
+            // Nothing is lost by it: onPageChanged cannot fire with one
+            // page, and the dots and the swipe lock already only mean
+            // something from two up.
+            child: media.length == 1
+                ? _item(context, 0)
+                : PageView.builder(
+                    physics: allowSwipe
+                        ? const PageScrollPhysics()
+                        : const NeverScrollableScrollPhysics(),
+                    itemCount: media.length,
+                    onPageChanged: onPageChanged,
+                    itemBuilder: _item,
+                  ),
           ),
 
           if (showHeart)
@@ -2183,6 +2059,155 @@ class _MediaCarousel extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+
+  /// One photo or video in the post, as the pager's page.
+  ///
+  /// Pulled out of the PageView's itemBuilder so the single-media case
+  /// can call it without a PageView around it. Same closure, same
+  /// `media[i]` - this moved, it did not change.
+  Widget _item(BuildContext context, int i) {
+    final item = media[i];
+    final isVideo = item['media_type'] == 'video';
+    final mediaUrl = item['media_url'];
+    final blurredUrl = item['blurred_url'];
+
+    // if blurred url is not cloudflare image, then its not blurred, so blur it
+
+    if (mediaUrl == null || mediaUrl.isEmpty) {
+      return _buildErrorPlaceholder();
+    }
+
+    final screenW = MediaQuery.of(context).size.width;
+    final imgW = _parseDouble(item['media_width']);
+    final imgH = _parseDouble(item['media_height']);
+    final aspect = (imgW > 0 && imgH > 0) ? imgW / imgH : 1.0;
+    final naturalH = screenW / aspect;
+    final itemHeight = naturalH > maxHeight ? maxHeight : naturalH;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Container(color: Colors.grey.shade200),
+
+        // ── Blurred background ───────────────────────────────────────
+        if (blurredUrl != null &&
+            blurredUrl.isNotEmpty &&
+            _isCfBlurredUrl(blurredUrl))
+          // Real CF blur variant — use as-is
+          Positioned.fill(
+            child: CachedNetworkImage(
+              imageUrl: blurredUrl,
+              fit: BoxFit.cover,
+              // Decoded tiny on purpose. This is a backdrop that
+              // is blurred before anybody sees it, so resolution
+              // buys nothing — and a feed holding several
+              // full-size decodes for images nobody can make out
+              // is the fastest way to run a phone out of memory.
+              memCacheWidth: _blurDecodeWidth,
+              fadeInDuration: Duration.zero,
+              fadeOutDuration: Duration.zero,
+              errorWidget: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          )
+        else
+          // Not a CF blur (event image, AWS, etc.) — blur the main image manually
+          Positioned.fill(
+            child: ImageFiltered(
+              imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              child: CachedNetworkImage(
+                imageUrl: mediaUrl,
+                fit: BoxFit.cover,
+                // Same image as the one on top, decoded again for
+                // the backdrop — so without a cap every post in
+                // the feed costs its full decode twice. Blurring
+                // it afterwards makes the detail unrecoverable
+                // anyway, and a small source makes the blur
+                // itself cheaper to draw.
+                memCacheWidth: _blurDecodeWidth,
+                fadeInDuration: Duration.zero,
+                errorWidget: (_, __, ___) => const SizedBox.shrink(),
+              ),
+            ),
+          ),
+
+        // // ── Dim overlay on top of either blur type ───────────────────
+        // Positioned.fill(
+        //   child: Container(color: Colors.black.withOpacity(0.15)),
+        // ),
+        Center(
+          child: SizedBox(
+            width: screenW,
+            height: itemHeight,
+            child: PinchZoomReleaseUnzoomWidget(
+              fingersRequiredToPinch: 2,
+              twoFingersOn: () => onSwipeChanged(false),
+              twoFingersOff: () => Future.delayed(
+                PinchZoomReleaseUnzoomWidget.defaultResetDuration,
+                () => onSwipeChanged(true),
+              ),
+              child: isVideo
+                  ? FeedVideoPlayer(
+                      postId: item['id'].toString(),
+                      url: mediaUrl,
+                      // isActive: currentPage == i,
+                      fit: BoxFit.cover,
+                    )
+                  : CachedNetworkImage(
+                      imageUrl: mediaUrl,
+                      fit: BoxFit.contain,
+                      // 300ms before. CachedNetworkImage runs
+                      // this on EVERY load, including a hit
+                      // straight off the memory cache - so
+                      // scrolling back up the feed re-faded
+                      // photos that were already decoded and
+                      // sitting in RAM, which reads as the feed
+                      // reloading itself. Short enough now to
+                      // cover the swap without being read as
+                      // waiting.
+                      fadeInDuration: const Duration(milliseconds: 120),
+                      // The blurred backdrop IS the progress
+                      // indicator, and it arrives first because
+                      // it is a fraction of the bytes.
+                      //
+                      // A spinner here was drawn over it, and an
+                      // indeterminate CircularProgressIndicator
+                      // runs a ticker: every image still in
+                      // flight drove a repaint every frame, so
+                      // the feed was busiest at exactly the
+                      // moment it had the least to spare.
+                      placeholder: (context, url) => const SizedBox.shrink(),
+                      errorWidget: (context, url, error) =>
+                          _buildErrorPlaceholder(),
+                      // ONLY width — never both. ResizeImage
+                      // defaults to ResizeImagePolicy.exact, which
+                      // clamps each axis independently: a 1365x2048
+                      // photo with both set to 1400 decodes as
+                      // 1365x1400, i.e. squashed. One dimension
+                      // makes Flutter scale proportionally.
+                      //
+                      // Was a flat 1400 on every handset. See
+                      // decodeWidthFor: on a 2x phone that was
+                      // nearly three times the pixels the screen
+                      // can draw, held at four bytes each for
+                      // every photo the feed has in hand.
+                      memCacheWidth: decodeWidthFor(context),
+                      // The disk resize is aspect-safe (single
+                      // uniform factor), so it can bound both.
+                      maxHeightDiskCache: 2048,
+                      maxWidthDiskCache: 2048,
+                    ),
+            ),
+          ),
+        ),
+
+        if (item['tags'] != null && (item['tags'] as List).isNotEmpty)
+          _MediaTags(
+            tags: item['tags'] as List,
+            onTap: () => _showTagsBottomSheet(context, item['tags'] as List),
+          ),
+      ],
     );
   }
 

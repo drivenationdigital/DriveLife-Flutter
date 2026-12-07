@@ -9,6 +9,7 @@ import 'package:drivelife/screens/store/product_view_screen.dart';
 import 'package:drivelife/services/location_service.dart';
 import 'package:drivelife/widgets/shared_header_actions.dart';
 import 'package:flutter/material.dart';
+import 'package:drivelife/widgets/nav/dl_bottom_nav.dart';
 import 'package:drivelife/widgets/nav/dl_haptics.dart';
 import 'package:provider/provider.dart';
 import 'package:drivelife/models/banner_model.dart';
@@ -1185,6 +1186,13 @@ class _ShopScreenState extends State<ShopScreen>
                   ],
                 ),
               ),
+
+              // Room for the floating bottom bar, which the shell draws
+              // OVER this tab rather than above it. Without it the
+              // Proceed to Checkout button sits underneath the bar and
+              // cannot be tapped at all - you could read the total and
+              // not pay it, which is the whole screen gone.
+              SizedBox(height: DlBottomNav.clearance(context)),
             ],
           ),
         );
@@ -1355,7 +1363,9 @@ class _ShopScreenState extends State<ShopScreen>
                 !_isLoadingProducts)
               _buildPagination(),
 
-            const SizedBox(height: 16),
+            // Was a flat 16, which left the last row of products - and
+            // the pager, when there is one - under the bar.
+            SizedBox(height: DlBottomNav.clearance(context)),
           ],
         ),
       ),

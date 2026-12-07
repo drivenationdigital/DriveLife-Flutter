@@ -297,6 +297,18 @@ class UserProvider extends ChangeNotifier {
             country: country,
           );
           _user = _user!.copyWith(lastLocation: newLocation);
+
+          // Into the cache the API layer reads, not just this one.
+          //
+          // AuthService.getUser() answers from AccountManager, and
+          // every events, venues and search request builds its lat,
+          // lng and country from that answer. Updating only _user left
+          // those requests sending a profile with no position on it -
+          // so a member who signed up outside Leeds got Leeds, which
+          // is the server's fallback, and a member outside the UK got
+          // GB events, until the app was next restarted.
+          await _auth.cacheUser(_user!);
+
           notifyListeners();
           print('✅ User data updated locally with new location');
         }
