@@ -531,7 +531,7 @@ class _AskScreenState extends State<AskScreen> {
       _Suggestion(
         icon: Icons.pin_outlined,
         kind: 'A plate',
-        question: 'LM19 KDO',
+        question: 'DR12 LFE',
         detail: 'Finds the car, and photos of it',
       ),
     ];

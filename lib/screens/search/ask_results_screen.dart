@@ -1345,7 +1345,15 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
     }
 
     if (outcome.empty) {
-      return SearchReveal(step: 0, child: SearchNothing(outcome: outcome));
+      return SearchReveal(
+        step: 0,
+        child: SearchNothing(
+          outcome: outcome,
+          // The word in front of the question the person actually
+          // asked, not of whatever the box happens to hold now.
+          onTry: (word) => _ask('$word ${turn.question}'),
+        ),
+      );
     }
 
     var step = 0;
@@ -1542,9 +1550,34 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
 /// the one the person thought mattered, and seeing "gt3" after typing
 /// "photos of GT3s" explains the result immediately.
 class SearchNothing extends StatelessWidget {
-  const SearchNothing({required this.outcome, super.key});
+  const SearchNothing({required this.outcome, this.onTry, super.key});
 
   final SearchOutcome outcome;
+
+  /// Ask again, scoped to one kind. Null hides the pills entirely.
+  ///
+  /// Takes the server's own routing word rather than the kind id -
+  /// "people", not "users" - because that is what re-asking actually
+  /// does: it puts the word in front of the question and lets the
+  /// same deterministic table that reads every other question read
+  /// this one. No new parameter, no second code path, and nothing to
+  /// deploy.
+  final void Function(String kindWord)? onTry;
+
+  /// What to offer, and the word that routes to it.
+  ///
+  /// Only kinds that were NOT already searched. A question that
+  /// looked everywhere and found nothing cannot be helped by looking
+  /// in one of the places it already looked, and offering it anyway
+  /// is the kind of suggestion that teaches people to ignore
+  /// suggestions.
+  static const Map<String, (String, String)> _kinds = {
+    'users': ('People', 'people'),
+    'vehicles': ('Cars', 'cars'),
+    'events': ('Events', 'events'),
+    'venues': ('Venues', 'venues'),
+    'roads': ('Roads', 'roads'),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -1616,7 +1649,105 @@ class SearchNothing extends StatelessWidget {
                 '${searchDateRange(intent.from!, intent.to!)}',
           ),
         ],
+
+        ..._elsewhere(theme),
       ],
+    );
+  }
+
+  /// "Were you after a person?" - quietly.
+  ///
+  /// The routing is a guess when the question names no kind, and a
+  /// wrong guess is indistinguishable from nothing existing: one word
+  /// routed to Events finds nothing, the same word routed to People
+  /// finds them. This is the only affordance that tells those two
+  /// apart, so it exists - but it is an aside, not an answer, and it
+  /// is drawn as one.
+  List<Widget> _elsewhere(ThemeProvider theme) {
+    final handler = onTry;
+
+    if (handler == null) {
+      return const [];
+    }
+
+    final searched = outcome.intent?.kinds.toSet() ?? const <String>{};
+    final rest = _kinds.entries
+        .where((entry) => !searched.contains(entry.key))
+        .toList();
+
+    // Everything was already looked at, so there is nowhere to point.
+    if (rest.isEmpty) {
+      return const [];
+    }
+
+    return [
+      const SizedBox(height: 16),
+      Text(
+        'Were you looking for',
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          color: theme.subtextColor.withValues(alpha: 0.8),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 7,
+        runSpacing: 7,
+        children: [
+          for (final entry in rest)
+            _Pill(
+              label: entry.value.$1,
+              onTap: () => handler(entry.value.$2),
+              theme: theme,
+            ),
+        ],
+      ),
+    ];
+  }
+}
+
+/// One quiet suggestion.
+///
+/// Outlined rather than filled, and in the subtext colour: it sits
+/// under an answer that found nothing, where anything with weight
+/// would read as a result.
+class _Pill extends StatelessWidget {
+  const _Pill({
+    required this.label,
+    required this.onTap,
+    required this.theme,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final ThemeProvider theme;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: theme.subtextColor.withValues(alpha: 0.28),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: theme.textColor.withValues(alpha: 0.85),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

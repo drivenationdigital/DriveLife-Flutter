@@ -8,7 +8,6 @@ import 'package:drivelife/api/cloudflare_images.dart';
 import 'package:drivelife/api/moderation_api.dart';
 import 'package:drivelife/config/feature_flags.dart';
 import 'package:drivelife/services/chat_readiness.dart';
-import 'package:drivelife/services/chat_sounds.dart';
 import 'package:drivelife/services/message_crypto.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:drivelife/providers/account_provider.dart';
@@ -453,42 +452,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
     if (!mounted) return;
 
-    // The files, before the subscription is live. Loading one costs
-    // tens of milliseconds the first time, and if that lands on the
-    // first reply the chime arrives after the bubble - which reads as
-    // a second message rather than as this one.
-    //
-    // Not awaited: a thread must open whether or not there is a
-    // speaker, and play() is a no-op until this finishes.
-    unawaited(ChatSounds.instance.prepare());
-
     setState(() {
       _notifier =
           ChatNotifier(conversationId: convId, myUserId: widget.myUserId)
-            ..onMessageSent = _onMessageSent
-            ..onMessageReceived = _onMessageReceived
             ..addListener(_onStateChange)
             ..initialize();
     });
-  }
-
-  void _onMessageSent() => ChatSounds.instance.play(ChatSound.sent);
-
-  /// A reply landed while this thread was open.
-  ///
-  /// Only while it is on screen. A thread kept alive behind a pushed
-  /// profile or a photo viewer still has a live subscription, and a
-  /// chime from a conversation somebody has navigated away from is a
-  /// notification - which is the push system's job and comes with its
-  /// own sound and its own settings.
-  void _onMessageReceived() {
-    if (!mounted) return;
-
-    final route = ModalRoute.of(context);
-
-    if (route != null && !route.isCurrent) return;
-
-    ChatSounds.instance.play(ChatSound.received);
   }
 
   void _onStateChange() {
