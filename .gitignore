@@ -51,6 +51,7 @@ app.*.map.json
 .env
 
 php-api/
+lib-BK/
 drivelife-accounts-api/
 get-tickets/
 ticketing/

@@ -1,6 +1,7 @@
 import 'package:drivelife/api/profile_api.dart';
 import 'package:drivelife/models/user_model.dart';
 import 'package:drivelife/services/analytics_service.dart';
+import 'package:drivelife/services/device_heartbeat.dart';
 import 'package:drivelife/services/firebase_messaging_service.dart';
 import 'package:drivelife/services/location_service.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +21,17 @@ class UserProvider extends ChangeNotifier {
 
   bool _notificationSetupDone = false;
   bool get notificationSetupDone => _notificationSetupDone;
+
+  /// Whether the token-rotation listener is already attached.
+  ///
+  /// loadUser() runs on every cold start and again whenever a screen
+  /// asks for a refresh, and a stream listener added each time would
+  /// mean one POST per launch per rotation.
+  bool _watchingToken = false;
+
+  /// Who a rotated token should be registered against: the account
+  /// signed in now, not the one signed in when the listener attached.
+  int? _tokenOwner;
 
   // Convert to Map for backward compatibility
   Map<String, dynamic>? get userMap => _user?.toJson();
@@ -201,6 +213,30 @@ class UserProvider extends ChangeNotifier {
   /// Setup notifications - request permission and associate token
   Future<void> _setupNotifications(int userId) async {
     try {
+      // ── THE CHECK-IN COMES FIRST ────────────────────────────────
+      //
+      // Before the permission request and before getToken(), because
+      // everything below this can fail and the whole point of the call
+      // is the timestamp it writes. ce_app_devices.last_active is the
+      // only thing keeping anybody in the broadcast audience, and it
+      // used to be written at the END of this method -- behind a
+      // permission prompt and behind an APNs poll that blocks for ten
+      // seconds on iOS and sometimes never succeeds at all.
+      //
+      // When it didn't succeed, nothing was written, nothing was
+      // logged, and sixty days later the person quietly left every
+      // broadcast. See DeviceHeartbeat.
+      //
+      // The remembered token is one the server has already accepted,
+      // so re-sending it is exactly the no-op update the row needs.
+      final known = await DeviceHeartbeat.remembered();
+
+      if (known != null) {
+        await DeviceHeartbeat.checkIn(userId: userId, token: known);
+      }
+
+      _watchForTokenRotation(userId);
+
       // Initialize Firebase Messaging (if not already)
       // await FirebaseMessagingService.initialize();
       final status = await Permission.notification.request();
@@ -221,12 +257,9 @@ class UserProvider extends ChangeNotifier {
       // Get FCM token
       final token = await FirebaseMessagingService.getToken();
 
-      if (token != null) {
+      if (token != null && token != known) {
         print('📱 Associating device token with user $userId');
-        await ProfileAPI.associateDeviceWithUser(
-          deviceToken: token,
-          userId: userId,
-        );
+        await DeviceHeartbeat.checkIn(userId: userId, token: token);
         // The token itself is NOT logged.
         //
         // `print` is not stripped from release builds - it runs on
@@ -242,6 +275,35 @@ class UserProvider extends ChangeNotifier {
     } catch (e) {
       print('❌ Error setting up notifications: $e');
     }
+  }
+
+  /// Registers a token the moment Firebase replaces it.
+  ///
+  /// FirebaseMessagingService.onTokenRefresh existed and was called
+  /// from nowhere, so a rotation was only ever picked up by the next
+  /// cold start that got all the way through the method above. A
+  /// rotation that happened while the app was running sat unregistered
+  /// until then, pushing to a token the server no longer had.
+  void _watchForTokenRotation(int userId) {
+    // Read at rotation time, not captured here: this attaches once per
+    // run, and on a device that switches accounts the id captured by
+    // the first attach would register every later rotation against
+    // whoever happened to be signed in at startup.
+    _tokenOwner = userId;
+
+    if (_watchingToken) return;
+
+    _watchingToken = true;
+
+    FirebaseMessagingService.onTokenRefresh((token) {
+      final owner = _tokenOwner;
+
+      if (owner == null) return;
+
+      debugPrint('[Heartbeat] Firebase rotated the token');
+
+      DeviceHeartbeat.checkIn(userId: owner, token: token);
+    });
   }
 
   /// Setup location - request permission and update location
@@ -422,6 +484,11 @@ class UserProvider extends ChangeNotifier {
         userId: userId,
         deviceToken: deviceToken,
       );
+
+      // Nothing to keep warm now. Left behind, the next launch would
+      // check in against an account this device has just left.
+      _tokenOwner = null;
+      await DeviceHeartbeat.forget();
     } catch (e) {
       debugPrint('[Logout] could not release the device: $e');
     }

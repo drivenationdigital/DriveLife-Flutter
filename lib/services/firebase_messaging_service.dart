@@ -1,5 +1,6 @@
 import 'package:drivelife/screens/media/gallery_tag_requests_screen.dart';
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:drivelife/config/feature_flags.dart';
 import 'package:drivelife/providers/account_provider.dart';
@@ -9,11 +10,140 @@ import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:drivelife/services/notification_reply.dart';
 import 'package:drivelife/services/notification_target.dart';
 import 'package:drivelife/api/notifications_api.dart';
 import 'package:drivelife/screens/garage/view_reminders.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
+
+/// A reply typed into a notification, arriving from wherever the
+/// platform chose to deliver it.
+///
+/// ── WHY THIS IS A TOP-LEVEL FUNCTION WITH A PRAGMA ────────────────
+///
+/// An action that does not open the app is handed to a brand new
+/// FlutterEngine: on Android the plugin's ActionBroadcastReceiver starts
+/// one every time, whatever the app is doing, and on iOS the same thing
+/// happens unless the action is declared as a foreground one. So this
+/// runs in an isolate with no providers, no navigator, no Supabase and
+/// no Firebase -- and the engine finds it by a raw callback handle,
+/// which the Dart compiler would happily strip without the pragma.
+///
+/// Also called directly by FirebaseMessagingService._onNotificationResponse
+/// for the one case where the plugin routes an action to the main
+/// isolate instead, so there is a single description of what a reply
+/// does.
+@pragma('vm:entry-point')
+Future<void> onNotificationReply(NotificationResponse response) async {
+  if (response.actionId != NotificationReply.actionId) return;
+
+  // Nothing is registered in a fresh isolate, and the plugin's own
+  // dispatcher only calls WidgetsFlutterBinding.ensureInitialized().
+  // Without this, SharedPreferences and FlutterSecureStorage -- the
+  // session and the chat key -- are MissingPluginException.
+  DartPluginRegistrant.ensureInitialized();
+
+  final target = NotificationTarget.fromPayload(response.payload);
+  final convId = target.conversationId ?? '';
+  final text = response.input ?? '';
+
+  if (convId.isEmpty) {
+    debugPrint('[Reply] no conversation in the payload; nothing to answer');
+
+    return;
+  }
+
+  final outcome = await NotificationReply.send(
+    conversationId: convId,
+    accountId: target.accountId,
+    text: text,
+  );
+
+  debugPrint('[Reply] $convId -> ${outcome.name}');
+
+  if (outcome == ReplyOutcome.sent || outcome == ReplyOutcome.empty) return;
+
+  await _showReplyFailed(target: target, text: text, outcome: outcome);
+}
+
+/// Says that a reply did not send, and keeps the words.
+///
+/// The action cancels the notification the moment send is pressed --
+/// that is the platform's doing, before any Dart runs -- so without
+/// this a reply that could not be delivered would leave no trace at
+/// all. The user would believe they had answered.
+///
+/// Tapping it opens the conversation, where they can paste it back in.
+/// The text is in the body for exactly that reason.
+@pragma('vm:entry-point')
+Future<void> _showReplyFailed({
+  required NotificationTarget target,
+  required String text,
+  required ReplyOutcome outcome,
+}) async {
+  final String title;
+
+  switch (outcome) {
+    case ReplyOutcome.wrongAccount:
+      title =
+          'Open the app to reply as '
+          '@${target.accountName ?? 'that account'}';
+    case ReplyOutcome.noSession:
+      title = 'Sign in again to reply';
+    default:
+      title = 'Your reply didn\'t send';
+  }
+
+  try {
+    final notifications = FlutterLocalNotificationsPlugin();
+
+    await notifications.initialize(
+      const InitializationSettings(
+        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        iOS: DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+        ),
+      ),
+    );
+
+    await notifications.show(
+      // Its own id, derived from the conversation, so a second failed
+      // reply replaces the first rather than stacking -- and so it never
+      // collides with the conversation's own notification, which uses
+      // the bare hash.
+      'reply_failed_${target.conversationId}'.hashCode,
+      title,
+      text,
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          'high_importance_channel',
+          'High Importance Notifications',
+          channelDescription: 'Messages and updates',
+          importance: Importance.high,
+          priority: Priority.high,
+          icon: '@mipmap/ic_launcher',
+          styleInformation: BigTextStyleInformation(text),
+          subText: _backgroundAccountLabel(target),
+          // Silent. The user is standing there having just pressed send;
+          // a second chime for the same action is noise.
+          playSound: false,
+          enableVibration: false,
+        ),
+        iOS: const DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: false,
+          presentSound: false,
+        ),
+      ),
+      payload: target.encode(),
+    );
+  } catch (e) {
+    debugPrint('[Reply] could not even report the failure: $e');
+  }
+}
 
 @pragma('vm:entry-point')
 /// `@username` for a notification built in the BACKGROUND isolate.
@@ -206,12 +336,22 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
             ? 'chat_${target.accountId ?? 'self'}_$convId'
             : null,
         setAsGroupSummary: false,
+        // Reply without leaving the shade. Chat only: there is nothing
+        // to type back to a like or a follow.
+        actions: isChatMessage ? NotificationReply.androidActions() : null,
       ),
       iOS: DarwinNotificationDetails(
         presentAlert: true,
         presentBadge: true,
         presentSound: true,
         subtitle: _backgroundAccountLabel(target),
+        // Carries the reply field. Registered in
+        // FirebaseMessagingService.initialize, which runs in the main
+        // isolate -- categories belong to the app, not to this engine,
+        // so naming one here is enough.
+        categoryIdentifier: isChatMessage
+            ? NotificationReply.iosCategory
+            : null,
       ),
     ),
     // Carries the account, so the tap switches to it. This is the path a
@@ -271,6 +411,10 @@ class FirebaseMessagingService {
             DarwinNotificationAction.plain('view_profile', 'View Profile'),
           ],
         ),
+        // The reply field on a chat notification. On iOS the actions
+        // belong to a category registered here, and the notification
+        // names it; Android attaches them to the notification itself.
+        NotificationReply.iosCategoryDefinition(),
       ],
     );
 
@@ -282,6 +426,11 @@ class FirebaseMessagingService {
     await _localNotifications.initialize(
       initSettings,
       onDidReceiveNotificationResponse: _onNotificationResponse,
+      // Where a typed reply lands. Registered here and nowhere else:
+      // the platform stores the raw callback handle against the app, so
+      // this one call is what makes replying work for a notification
+      // drawn by the background push handler as well.
+      onDidReceiveBackgroundNotificationResponse: onNotificationReply,
     );
 
     // Create notification channel (Android)
@@ -386,6 +535,21 @@ class FirebaseMessagingService {
 
   // Handle notification tap (both tap and action buttons)
   static void _onNotificationResponse(NotificationResponse response) {
+    // An action, not the notification body. Nothing here should open a
+    // screen or count a click -- nobody chose to go anywhere.
+    //
+    // Both platforms send a reply to the background isolate, so this is
+    // belt and braces rather than a live path. It costs one comparison
+    // and it means a plugin that changes its mind about routing does not
+    // turn every reply into a navigation.
+    if (response.actionId != null) {
+      if (response.actionId == NotificationReply.actionId) {
+        onNotificationReply(response);
+      }
+
+      return;
+    }
+
     print('Local notification tapped: ${response.payload}');
     final target = NotificationTarget.fromPayload(response.payload);
     _logPushOpened(target, 'local_tap');
@@ -797,6 +961,9 @@ class FirebaseMessagingService {
               ? 'chat_${target.accountId ?? 'self'}_$convId'
               : null,
           setAsGroupSummary: false,
+          // Reply without leaving the shade. Chat only: there is
+          // nothing to type back to a like or a follow.
+          actions: isChatMessage ? NotificationReply.androidActions() : null,
         ),
         iOS: DarwinNotificationDetails(
           presentAlert: true,
@@ -808,6 +975,11 @@ class FirebaseMessagingService {
           threadIdentifier: isChatMessage
               ? 'chat_${target.accountId ?? 'self'}_$convId'
               : 'dl_${data['notify_kind'] ?? 'update'}',
+          // Carries the reply field, from the category registered in
+          // initialize().
+          categoryIdentifier: isChatMessage
+              ? NotificationReply.iosCategory
+              : null,
         ),
       ),
       // Carries the account as well as the url, so the tap can switch to

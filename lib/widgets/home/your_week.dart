@@ -6,6 +6,7 @@ import 'package:drivelife/screens/clubs/open_club_creator.dart';
 import 'package:drivelife/api/guess_api.dart';
 import 'package:drivelife/api/recap_config_api.dart';
 import 'package:drivelife/widgets/home/app_update_tile.dart';
+import 'package:drivelife/widgets/home/watch_strip.dart';
 import 'package:drivelife/api/trivia_api.dart';
 import 'package:drivelife/api/posts_api.dart';
 import 'dart:math' as math;
@@ -117,6 +118,15 @@ class YourWeekPanelState extends State<YourWeekPanel> {
 
   bool _loading = true;
 
+  /// How many times this panel has loaded. Handed to WatchStrip as its
+  /// refresh token, so a pull-to-refresh reloads the videos with
+  /// everything else without this having to hold a key on its State.
+  int _loads = 0;
+
+  /// Whether WatchStrip has anything to show. It reports this itself,
+  /// because the spacing before it lives out here - see the call site.
+  bool _watchReady = false;
+
   @override
   void initState() {
     super.initState();
@@ -202,7 +212,12 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   static const bool _showRunAClub = false;
 
   Future<void> _load() async {
-    if (mounted) setState(() => _loading = true);
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _loads++;
+      });
+    }
 
     // Together rather than one after another. The garage and the events
     // have nothing to do with each other, and run in series this panel
@@ -1036,11 +1051,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   Widget _venuePlaceholder() {
     return Container(
       color: const Color(0xFFEFEFEF),
-      child: Icon(
-        Icons.place_outlined,
-        size: 26,
-        color: Colors.grey.shade400,
-      ),
+      child: Icon(Icons.place_outlined, size: 26, color: Colors.grey.shade400),
     );
   }
 
@@ -1401,6 +1412,28 @@ class YourWeekPanelState extends State<YourWeekPanel> {
               // and the daily game is still there a scroll later.
               const SizedBox(height: 28),
               _eventsSection(theme),
+
+              // Creators and their latest videos, under what is on
+              // soon. It owns its own two requests and draws nothing
+              // at all until they land, so nothing above it waits -
+              // see the note on WatchStrip.
+              //
+              // The gap is inside the strip's own empty case rather
+              // than here: 28 points of nothing is what a section
+              // that hid itself used to leave behind.
+              if (_watchReady) const SizedBox(height: 28),
+              WatchStrip(
+                theme: theme,
+                onSeeAll: () => context.read<BottomNavProvider>().setIndex(
+                  BottomNavProvider.watch,
+                ),
+                refreshToken: _loads,
+                onReady: (ready) {
+                  if (!mounted || ready == _watchReady) return;
+
+                  setState(() => _watchReady = ready);
+                },
+              ),
 
               // The heading makes the daily game read as something to
               // join in with rather than another card in the same list
@@ -2444,7 +2477,9 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     // Without a time the badge says the state alone, which is what it
     // is really for: whether there is anything to do.
     if (!game.isOpen) {
-      return game.opensLabel.isEmpty ? 'Not open yet' : 'Opens ${game.opensLabel}';
+      return game.opensLabel.isEmpty
+          ? 'Not open yet'
+          : 'Opens ${game.opensLabel}';
     }
 
     return game.closesLabel.isEmpty ? 'Open' : 'Closes ${game.closesLabel}';

@@ -101,3 +101,51 @@ RunPosition runPositionAt<T>(
     startsDay: startsDay,
   );
 }
+
+/// Whether a refreshed server list has brought in a message from
+/// somebody else.
+///
+/// ── WHY THIS IS A DIFF AND NOT AN EVENT ─────────────────────────────
+///
+/// ChatRepository.messageStream re-fetches the WHOLE conversation on
+/// every insert rather than handing over the row that changed, so there
+/// is no "a message arrived" to listen for. Every refresh looks
+/// identical from the outside, including the ones caused by a reaction,
+/// a read receipt, a delete, and by your own message landing.
+///
+/// So the only honest question is: is there an id in the new list that
+/// was not in the old one, and did somebody else write it. That is what
+/// decides whether the thread makes a noise.
+///
+/// Three things it deliberately says no to:
+///
+///   * Your own message coming back from the server. You already heard
+///     the send; hearing it again a moment later reads as the message
+///     being sent twice.
+///   * A refresh that brought nothing new - a reaction, a read receipt,
+///     a delete. These fire the same stream.
+///   * The first load, which the caller handles by starting [before]
+///     from whatever was already on screen rather than from empty. A
+///     thread that chimed once for every unread message on opening
+///     would be unusable.
+///
+/// [myUserId] is compared exactly. A sender id that arrives in a
+/// different case is a different person as far as everything else in
+/// this screen is concerned, and guessing otherwise here would silence
+/// a real message.
+bool hasNewIncoming<T>({
+  required Iterable<T> before,
+  required Iterable<T> after,
+  required String myUserId,
+  required String Function(T) idOf,
+  required String Function(T) senderOf,
+}) {
+  final seen = {for (final message in before) idOf(message)};
+
+  for (final message in after) {
+    if (senderOf(message) == myUserId) continue;
+    if (!seen.contains(idOf(message))) return true;
+  }
+
+  return false;
+}

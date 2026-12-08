@@ -41,12 +41,26 @@ class NotificationTarget {
   /// the log line only; the server reads the kind off the row itself.
   final String? notifyKind;
 
+  /// The Supabase conversation a chat notification came from.
+  ///
+  /// Null for everything that is not a message. Carried because a reply
+  /// typed into the notification has to know which thread to write to,
+  /// and the handler that receives it gets nothing but this payload --
+  /// no app, no screen, and on Android not even the same isolate.
+  ///
+  /// Not derived from [url]: the deep link's shape is the navigator's
+  /// business and has changed before, and a reply that went to the wrong
+  /// thread because a route was renamed is not a bug anybody would find
+  /// quickly.
+  final String? conversationId;
+
   const NotificationTarget({
     this.url,
     this.accountId,
     this.accountName,
     this.notifyId,
     this.notifyKind,
+    this.conversationId,
   });
 
   bool get isEmpty => (url ?? '').isEmpty;
@@ -66,6 +80,7 @@ class NotificationTarget {
       accountName: read('account_name'),
       notifyId: read('notify_id'),
       notifyKind: read('notify_kind'),
+      conversationId: read('conversation_id'),
     );
   }
 
@@ -104,6 +119,7 @@ class NotificationTarget {
     // the system — would lose the id and never report its tap.
     if (notifyId != null) 'notify_id': notifyId,
     if (notifyKind != null) 'notify_kind': notifyKind,
+    if (conversationId != null) 'conversation_id': conversationId,
   });
 
   @override

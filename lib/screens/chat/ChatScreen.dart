@@ -8,6 +8,7 @@ import 'package:drivelife/api/cloudflare_images.dart';
 import 'package:drivelife/api/moderation_api.dart';
 import 'package:drivelife/config/feature_flags.dart';
 import 'package:drivelife/services/chat_readiness.dart';
+import 'package:drivelife/services/chat_sounds.dart';
 import 'package:drivelife/services/message_crypto.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:drivelife/providers/account_provider.dart';
@@ -86,9 +87,7 @@ class _MemberPreview extends StatelessWidget {
                   backgroundImage: m.imageUrl != null
                       ? NetworkImage(m.imageUrl!)
                       : null,
-                  child: m.imageUrl == null
-                      ? Text(_initial(m.bestName))
-                      : null,
+                  child: m.imageUrl == null ? Text(_initial(m.bestName)) : null,
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -454,12 +453,42 @@ class _ChatScreenState extends State<ChatScreen> {
 
     if (!mounted) return;
 
+    // The files, before the subscription is live. Loading one costs
+    // tens of milliseconds the first time, and if that lands on the
+    // first reply the chime arrives after the bubble - which reads as
+    // a second message rather than as this one.
+    //
+    // Not awaited: a thread must open whether or not there is a
+    // speaker, and play() is a no-op until this finishes.
+    unawaited(ChatSounds.instance.prepare());
+
     setState(() {
       _notifier =
           ChatNotifier(conversationId: convId, myUserId: widget.myUserId)
+            ..onMessageSent = _onMessageSent
+            ..onMessageReceived = _onMessageReceived
             ..addListener(_onStateChange)
             ..initialize();
     });
+  }
+
+  void _onMessageSent() => ChatSounds.instance.play(ChatSound.sent);
+
+  /// A reply landed while this thread was open.
+  ///
+  /// Only while it is on screen. A thread kept alive behind a pushed
+  /// profile or a photo viewer still has a live subscription, and a
+  /// chime from a conversation somebody has navigated away from is a
+  /// notification - which is the push system's job and comes with its
+  /// own sound and its own settings.
+  void _onMessageReceived() {
+    if (!mounted) return;
+
+    final route = ModalRoute.of(context);
+
+    if (route != null && !route.isCurrent) return;
+
+    ChatSounds.instance.play(ChatSound.received);
   }
 
   void _onStateChange() {
@@ -661,7 +690,9 @@ class _ChatScreenState extends State<ChatScreen> {
       if (_extensionOf(image) == 'gif' && ext != 'gif') {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('That GIF was too large to animate — sent as a still image.'),
+            content: Text(
+              'That GIF was too large to animate — sent as a still image.',
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -1222,8 +1253,7 @@ class _ChatScreenState extends State<ChatScreen> {
     /// the tombstone outline and the veil are their bubble, and a photo
     /// must not take it away from them.
     final bareBubble =
-        sharedLayout != null ||
-        (msg.hasImage && !msg.isDeleted && !concealed);
+        sharedLayout != null || (msg.hasImage && !msg.isDeleted && !concealed);
 
     const round = Radius.circular(20);
     const tail = Radius.circular(5);
@@ -1439,7 +1469,12 @@ class _ChatScreenState extends State<ChatScreen> {
                                       // edge and under the thread's own
                                       // margin.
                                       padding: bareBubble
-                                          ? const EdgeInsets.fromLTRB(2, 0, 2, 2)
+                                          ? const EdgeInsets.fromLTRB(
+                                              2,
+                                              0,
+                                              2,
+                                              2,
+                                            )
                                           : EdgeInsets.zero,
                                       child: Text(
                                         msg.isDeleted

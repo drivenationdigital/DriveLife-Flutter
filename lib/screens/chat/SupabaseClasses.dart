@@ -3,6 +3,7 @@ import 'package:drivelife/config/feature_flags.dart';
 import 'package:drivelife/screens/chat/ChatList.dart';
 import 'package:drivelife/screens/chat/ChatProfileCache.dart';
 import 'package:drivelife/screens/chat/message_actions.dart';
+import 'package:drivelife/screens/chat/message_grouping.dart';
 import 'package:drivelife/screens/chat/models.dart';
 import 'package:drivelife/services/chat_readiness.dart';
 import 'package:drivelife/services/message_crypto.dart';
@@ -766,6 +767,17 @@ class ChatNotifier extends ChangeNotifier {
   /// insert caused.
   final List<ChatMessage> _outbox = [];
 
+  /// Told when a message from somebody else lands while the thread is
+  /// open, and when one of ours is sent.
+  ///
+  /// Callbacks rather than audio in here. This class is the data
+  /// layer - it has a Supabase repository and no opinion about
+  /// speakers - and the screen that owns the sounds is the one that
+  /// knows whether it is on screen to make them. It also leaves this
+  /// testable without a platform: a test sets these and counts.
+  void Function()? onMessageSent;
+  void Function()? onMessageReceived;
+
   bool _loading = true; // true only on first ever load
   bool _refreshing = false; // true when silently fetching new
   bool _sending = false;
@@ -967,9 +979,26 @@ class ChatNotifier extends ChangeNotifier {
   /// wholesale — which is precisely why pending and failed messages live
   /// in _outbox instead, and why this method does not touch it.
   void applyServerMessages(List<ChatMessage> messages) {
+    // Worked out BEFORE _messages is replaced, because the comparison
+    // is the only way to tell what this refresh brought. The stream
+    // re-fetches the whole conversation on every change - a reaction,
+    // a read receipt, a delete and an actual message all arrive here
+    // looking exactly the same.
+    final arrived = hasNewIncoming<ChatMessage>(
+      before: _messages,
+      after: messages,
+      myUserId: myUserId,
+      idOf: (m) => m.id,
+      senderOf: (m) => m.senderId,
+    );
+
     MessageCache.instance.set(conversationId, messages);
     _messages = messages;
     _notify();
+
+    // After the notify, so the bubble is on screen as the sound
+    // starts rather than a frame behind it.
+    if (arrived) onMessageReceived?.call();
   }
 
   /// Show the message immediately, then try to send it.
@@ -1008,6 +1037,12 @@ class ChatNotifier extends ChangeNotifier {
     _outbox.add(local);
     _sending = true;
     _notify();
+
+    // On the optimistic add, not on the server confirming. A send is a
+    // round trip, and a noise a second after the thumb left the button
+    // reads as belonging to something else. The bubble appears here
+    // for the same reason, and the sound belongs to the bubble.
+    onMessageSent?.call();
 
     await _deliver(local);
   }
@@ -1095,6 +1130,7 @@ class ChatNotifier extends ChangeNotifier {
 
     notifyListeners();
   }
+
   @override
   void dispose() {
     _disposed = true;
