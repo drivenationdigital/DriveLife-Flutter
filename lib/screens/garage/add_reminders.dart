@@ -1,73 +1,256 @@
 import 'package:drivelife/api/garage_reminders_service.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/providers/user_provider.dart';
+import 'package:drivelife/theme/dl_type.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+/// One of the eight things a reminder can be for.
+///
+/// The label is also what gets stored, because reminder_type is free
+/// text on the server and the notification repeats it back to the owner
+/// word for word. So "Road tax" in this list is "Road tax" in the push.
+class _ReminderKind {
+  final String label;
+  final IconData icon;
+
+  const _ReminderKind(this.label, this.icon);
+}
+
+/// Add or edit one reminder.
+///
+/// WHY THE TYPES ARE TILES AND NOT A DROPDOWN
+///
+/// This screen used a dropdown of five options, and the five did not
+/// include road tax, tyres or breakdown cover - the owner had to pick
+/// "Other" and type the word. A grid shows every option at once, costs
+/// one tap instead of three, and makes the gap deliberate: whatever is
+/// not in the eight is Custom, rather than missing.
 class AddReminderScreen extends StatefulWidget {
   final String garageId;
   final Map<String, dynamic>? reminder; // For edit mode
 
-  const AddReminderScreen({super.key, required this.garageId, this.reminder});
+  /// Which tile to start on.
+  ///
+  /// Set when the owner taps an empty slot in The Essentials, so that
+  /// "add a road tax date" opens with road tax already chosen rather
+  /// than asking the question they just answered.
+  final String? initialType;
+
+  const AddReminderScreen({
+    super.key,
+    required this.garageId,
+    this.reminder,
+    this.initialType,
+  });
 
   @override
   State<AddReminderScreen> createState() => _AddReminderScreenState();
 }
 
 class _AddReminderScreenState extends State<AddReminderScreen> {
-  final _formKey = GlobalKey<FormState>();
+  // ── Palette ────────────────────────────────────────────────────────────────
 
-  String? _reminderType;
-  final _customTypeCtrl = TextEditingController();
-  final _notesCtrl = TextEditingController();
-  DateTime? _reminderDate;
+  static const Color _gold = Color(ThemeProvider.PRIMARY_COLOR_CODE);
+  static const Color _ink = Color(0xFF101010);
+  static const Color _tile = Color(0xFFF2F2F2);
+  static const Color _line = Color(0xFFE2E2E2);
+  static const Color _muted = Color(0xFF767676);
 
-  bool _saving = false;
+  // ── Options ────────────────────────────────────────────────────────────────
 
-  static const List<String> _reminderTypes = [
-    'MOT',
-    'Service',
-    'Insurance Renewal',
-    'Other',
-    'Warranty',
+  static const String _customLabel = 'Custom';
+
+  /// Neutral icons on purpose.
+  ///
+  /// Road tax carried a pound sign in the design. The label is already
+  /// British enough; putting a currency on it would make the screen
+  /// read as a UK screen to somebody taxing a car in euros.
+  static const List<_ReminderKind> _kinds = [
+    _ReminderKind('MOT', Icons.fact_check_outlined),
+    _ReminderKind('Road tax', Icons.receipt_long_outlined),
+    _ReminderKind('Insurance', Icons.shield_outlined),
+    _ReminderKind('Service', Icons.build_outlined),
+    _ReminderKind('Tyres', Icons.tire_repair),
+    _ReminderKind('Warranty', Icons.workspace_premium_outlined),
+    _ReminderKind('Breakdown', Icons.warning_amber_rounded),
+    _ReminderKind(_customLabel, Icons.add),
   ];
 
-  bool get _isEditMode => widget.reminder != null;
-  bool get _isOtherType => _reminderType == 'Other';
+  /// Whole days before the date. 0 is the day itself.
+  ///
+  /// These four numbers are the contract with the server: garage.php
+  /// drops anything that is not one of them, and notify-jobs.php turns
+  /// each one into a night it wakes up. A fifth option means adding it
+  /// in all three places.
+  static const Map<int, String> _leadLabels = {
+    30: '1 month before',
+    14: '2 weeks before',
+    7: '1 week before',
+    0: 'On the day',
+  };
+
+  /// What a brand new reminder starts with.
+  ///
+  /// A fortnight is long enough to book an MOT and short enough to
+  /// still matter when it lands; the day itself is the backstop. A
+  /// reminder made before the app offered this choice has no stored
+  /// answer, and the server keeps sending those at 7, 2 and 1 days.
+  static const Set<int> _defaultLeads = {14, 0};
+
+  // ── State ──────────────────────────────────────────────────────────────────
+
+  final _customCtrl = TextEditingController();
+  final _notesCtrl = TextEditingController();
+
+  String? _kind;
+  DateTime? _date;
+  final Set<int> _leads = {..._defaultLeads};
+  bool _repeat = true;
+  bool _saving = false;
+
+  bool get _isEdit => widget.reminder != null;
+  bool get _isCustom => _kind == _customLabel;
 
   @override
   void initState() {
     super.initState();
-    _loadReminderData();
+    _loadReminder();
+    _notesCtrl.addListener(_onNotesChanged);
   }
 
   @override
   void dispose() {
-    _customTypeCtrl.dispose();
+    _notesCtrl.removeListener(_onNotesChanged);
+    _customCtrl.dispose();
     _notesCtrl.dispose();
     super.dispose();
   }
 
-  void _loadReminderData() {
-    if (!_isEditMode) return;
+  /// Only the counter depends on the notes, so only the counter is
+  /// worth a rebuild. Without this the whole form rebuilds per keypress.
+  void _onNotesChanged() => setState(() {});
+
+  // ── Loading an existing reminder ───────────────────────────────────────────
+
+  void _loadReminder() {
+    if (!_isEdit) {
+      final wanted = widget.initialType;
+
+      if (wanted != null && _kinds.any((k) => k.label == wanted)) {
+        _kind = wanted;
+      }
+
+      return;
+    }
 
     final r = widget.reminder!;
+    final stored = (r['reminder_type'] ?? '').toString().trim();
 
-    setState(() {
-      _reminderType = r['reminder_type']?.toString();
-      _notesCtrl.text = r['notes']?.toString() ?? '';
+    // Reminders made by the old dropdown stored "Insurance Renewal" and
+    // "Other". Neither is a tile, and without this they would come back
+    // as Custom with the word in a text box - which saves fine but
+    // looks like the app forgot what you picked.
+    final matched = _kinds.firstWhere(
+      (k) => k.label.toLowerCase() == stored.toLowerCase(),
+      orElse: () => const _ReminderKind('', Icons.abc),
+    );
 
-      if (_reminderType != null && !_reminderTypes.contains(_reminderType)) {
-        _customTypeCtrl.text = _reminderType!;
-        _reminderType = 'Other';
-      }
+    if (matched.label.isNotEmpty) {
+      _kind = matched.label;
+    } else if (stored.toLowerCase().startsWith('insurance')) {
+      _kind = 'Insurance';
+    } else if (stored.isNotEmpty) {
+      _kind = _customLabel;
+      _customCtrl.text = stored;
+    }
 
-      final dateStr = r['reminder_date']?.toString();
-      if (dateStr != null) {
-        _reminderDate = DateTime.tryParse(dateStr);
-      }
-    });
+    _notesCtrl.text = (r['notes'] ?? '').toString();
+    _date = DateTime.tryParse((r['reminder_date'] ?? '').toString());
+
+    // lead_days absent means an older server or an older reminder, and
+    // in both cases the honest thing to show is the schedule it is
+    // actually on: 7 and 2 and 1 days. 7 is the only one of those this
+    // screen can draw, so that is what it ticks.
+    final raw = r['lead_days'];
+
+    if (raw != null) {
+      _leads
+        ..clear()
+        ..addAll(
+          raw
+              .toString()
+              .split(',')
+              .map((p) => int.tryParse(p.trim()))
+              .whereType<int>()
+              .where(_leadLabels.containsKey),
+        );
+    } else {
+      _leads
+        ..clear()
+        ..add(7);
+    }
+
+    final repeat = r['repeat_yearly'];
+    _repeat = repeat != null && repeat.toString() != '0';
   }
+
+  // ── Dates ──────────────────────────────────────────────────────────────────
+
+  /// Months, counted the way a person counts them.
+  ///
+  /// DateTime(2026, 2, 31) silently becomes 3 March, so "in 1 month"
+  /// from 31 January would land in March. Clamping to the last day of
+  /// the target month gives 28 February, which is what anybody saying
+  /// "a month from the 31st" means.
+  DateTime _addMonths(DateTime from, int months) {
+    final month = from.month + months;
+    final year = from.year + (month - 1) ~/ 12;
+    final normalised = (month - 1) % 12 + 1;
+    final lastDay = DateTime(year, normalised + 1, 0).day;
+
+    return DateTime(year, normalised, from.day.clamp(1, lastDay));
+  }
+
+  bool _isQuickDate(int months) {
+    if (_date == null) return false;
+
+    final target = _addMonths(_today(), months);
+
+    return _date!.year == target.year &&
+        _date!.month == target.month &&
+        _date!.day == target.day;
+  }
+
+  DateTime _today() {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day);
+  }
+
+  Future<void> _pickDate() async {
+    final today = _today();
+
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _date != null && _date!.isAfter(today) ? _date! : today,
+      firstDate: today,
+      lastDate: DateTime(today.year + 20),
+      builder: (context, child) => Theme(
+        data: Theme.of(context).copyWith(
+          colorScheme: const ColorScheme.light(
+            primary: _gold,
+            onPrimary: Colors.white,
+            onSurface: _ink,
+          ),
+        ),
+        child: child!,
+      ),
+    );
+
+    if (picked != null) setState(() => _date = picked);
+  }
+
+  // ── Saving ─────────────────────────────────────────────────────────────────
 
   void _toast(String msg) {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -80,107 +263,81 @@ class _AddReminderScreenState extends State<AddReminderScreen> {
     );
   }
 
-  Future<void> _pickDate() async {
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _reminderDate ?? now,
-      firstDate: now,
-      lastDate: DateTime(now.year + 10),
-      builder: (context, child) {
-        final theme = Provider.of<ThemeProvider>(context, listen: false);
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(primary: theme.primaryColor),
-          ),
-          child: child!,
-        );
-      },
-    );
-
-    if (picked != null) {
-      setState(() => _reminderDate = picked);
-    }
-  }
-
   Future<void> _onSave() async {
-    if (!_formKey.currentState!.validate()) return;
     if (_saving) return;
 
-    if (_reminderType == null) {
-      _toast('Please select a reminder type');
+    if (_kind == null) {
+      _toast('Pick what the reminder is for');
       return;
     }
 
-    if (_isOtherType && _customTypeCtrl.text.trim().isEmpty) {
-      _toast('Please enter a reminder type');
+    if (_isCustom && _customCtrl.text.trim().isEmpty) {
+      _toast('Give the reminder a name');
       return;
     }
 
-    if (_reminderDate == null) {
-      _toast('Please select a reminder date');
+    if (_date == null) {
+      _toast('Pick when it is due');
       return;
     }
 
-    final currentUser = Provider.of<UserProvider>(context, listen: false).user;
-    if (currentUser == null) {
+    final user = Provider.of<UserProvider>(context, listen: false).user;
+
+    if (user == null) {
       _toast('User not logged in');
       return;
     }
 
+    // Soonest last, matching how the server stores it, so a round trip
+    // through save-and-reopen does not reorder what the owner chose.
+    final leads = _leads.toList()..sort((a, b) => b.compareTo(a));
+
     final payload = <String, dynamic>{
       'garage_id': widget.garageId,
-      'reminder_type': _isOtherType
-          ? _customTypeCtrl.text.trim()
-          : _reminderType,
-      'reminder_date': _reminderDate!.toIso8601String(),
+      'reminder_type': _isCustom ? _customCtrl.text.trim() : _kind,
+      'reminder_date': _date!.toIso8601String(),
       'notes': _notesCtrl.text.trim(),
+      // Sent even when empty. "" is the owner saying they want this
+      // reminder on the list but not in their notifications, which is
+      // a different answer from never having chosen.
+      'lead_days': leads.join(','),
+      'repeat_yearly': _repeat ? 1 : 0,
     };
 
     setState(() => _saving = true);
 
     try {
-      // TODO: API call here
-      if (_isEditMode) {
+      if (_isEdit) {
         await ReminderApiService.updateReminder(
           payload,
           widget.reminder!['id'].toString(),
-          currentUser.id.toString(),
+          user.id.toString(),
         );
       } else {
-        await ReminderApiService.addReminder(
-          payload,
-          currentUser.id.toString(),
-        );
+        await ReminderApiService.addReminder(payload, user.id.toString());
       }
 
-      await Future.delayed(const Duration(seconds: 1)); // placeholder
-
       if (!mounted) return;
 
-      _toast(
-        _isEditMode
-            ? 'Reminder updated successfully'
-            : 'Reminder added successfully',
-      );
-
-      Navigator.pop(context, _isEditMode ? 'updated' : 'added');
+      _toast(_isEdit ? 'Reminder updated' : 'Reminder saved');
+      Navigator.pop(context, _isEdit ? 'updated' : 'added');
     } catch (e) {
       if (!mounted) return;
-      _toast(
-        _isEditMode ? 'Failed to update reminder' : 'Failed to add reminder',
-      );
+      _toast(_isEdit ? 'Could not update the reminder' : 'Could not save it');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
-  Future<void> _deleteReminder() async {
+  Future<void> _delete() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete Reminder'),
-        content: const Text('Are you sure you want to delete this reminder?'),
+        title: const Text('Delete reminder'),
+        content: const Text(
+          'This removes the reminder and its notifications. '
+          'It cannot be undone.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -195,9 +352,11 @@ class _AddReminderScreenState extends State<AddReminderScreen> {
     );
 
     if (confirmed != true) return;
+    if (!mounted) return;
 
-    final currentUser = Provider.of<UserProvider>(context, listen: false).user;
-    if (currentUser == null) {
+    final user = Provider.of<UserProvider>(context, listen: false).user;
+
+    if (user == null) {
       _toast('User not logged in');
       return;
     }
@@ -205,96 +364,232 @@ class _AddReminderScreenState extends State<AddReminderScreen> {
     setState(() => _saving = true);
 
     try {
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => const Center(
-          child: CircularProgressIndicator(color: Color(0xFFAE9159)),
-        ),
-      );
-
       await ReminderApiService.deleteReminder(
         widget.reminder!['id'].toString(),
-        currentUser.id.toString(),
+        user.id.toString(),
       );
-      await Future.delayed(const Duration(seconds: 1)); // placeholder
 
       if (!mounted) return;
-      Navigator.of(context).pop(); // hide loader
 
-      _toast('Reminder deleted successfully');
+      _toast('Reminder deleted');
       Navigator.pop(context, 'deleted');
     } catch (e) {
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
-      _toast('Failed to delete reminder');
+      _toast('Could not delete the reminder');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
-  // ── Helpers (mirrored from AddModificationScreen) ──────────────────────────
+  // ── Pieces ─────────────────────────────────────────────────────────────────
 
-  Widget _sectionTitle(String title) {
+  Widget _section(String title, {Widget? trailing}) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 10),
-      child: Text(
-        title,
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      padding: const EdgeInsets.fromLTRB(20, 26, 20, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(child: DlHeading(title, fontSize: 21, color: _ink)),
+          if (trailing != null) trailing,
+        ],
       ),
     );
   }
 
-  Widget _card({required Widget child}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Container(
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFE9E9E9)),
-        ),
-        child: child,
-      ),
-    );
-  }
+  Widget _kindTile(_ReminderKind kind) {
+    final selected = _kind == kind.label;
 
-  InputDecoration _dec(String label, {String? hint}) {
-    return InputDecoration(
-      labelText: label,
-      hintText: hint,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      border: InputBorder.none,
-    );
-  }
-
-  Widget _divider() =>
-      const Divider(height: 1, thickness: 1, color: Color(0xFFEFEFEF));
-
-  // ── Date field ─────────────────────────────────────────────────────────────
-
-  Widget _buildDateField() {
-    final hasDate = _reminderDate != null;
-    final displayText = hasDate
-        ? '${_reminderDate!.day.toString().padLeft(2, '0')}/'
-              '${_reminderDate!.month.toString().padLeft(2, '0')}/'
-              '${_reminderDate!.year}'
-        : null;
-
-    return InkWell(
-      onTap: _pickDate,
-      child: InputDecorator(
-        decoration: _dec('Reminder Date *', hint: 'DD/MM/YYYY').copyWith(
-          suffixIcon: const Icon(Icons.calendar_today_outlined, size: 20),
-        ),
-        child: Text(
-          displayText ?? 'DD/MM/YYYY',
-          style: TextStyle(
-            fontSize: 16,
-            color: hasDate ? Colors.black87 : Colors.grey[500],
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: kind.label,
+      child: GestureDetector(
+        onTap: () => setState(() {
+          _kind = kind.label;
+          if (!_isCustom) _customCtrl.clear();
+        }),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          decoration: BoxDecoration(
+            color: selected ? _ink : _tile,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                kind.icon,
+                size: 24,
+                color: selected ? _gold : _ink,
+              ),
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                child: FittedBox(
+                  // scaleDown and not ellipsis. "Breakdown" is 9
+                  // characters in a 69pt cell on a small phone, and
+                  // "Breakdow..." tells you less than the same word a
+                  // point smaller.
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    kind.label,
+                    maxLines: 1,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: selected ? Colors.white : _ink,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _quickDate(String label, int months) {
+    final selected = _isQuickDate(months);
+
+    return GestureDetector(
+      onTap: () => setState(() => _date = _addMonths(_today(), months)),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        decoration: BoxDecoration(
+          color: selected ? _ink : Colors.white,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: selected ? _ink : _line, width: 1.4),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 14.5,
+            fontWeight: FontWeight.w700,
+            color: selected ? Colors.white : _ink,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _leadChip(int days) {
+    final selected = _leads.contains(days);
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        onTap: () => setState(() {
+          if (!_leads.remove(days)) _leads.add(days);
+        }),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: selected ? _ink : Colors.white,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: selected ? _ink : _line, width: 1.4),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                selected ? Icons.check : Icons.add,
+                size: 17,
+                color: selected ? _gold : _muted,
+              ),
+              const SizedBox(width: 7),
+              Text(
+                _leadLabels[days]!,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? Colors.white : _ink,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _dateField() {
+    final has = _date != null;
+
+    final text = has
+        ? '${_date!.day.toString().padLeft(2, '0')}/'
+              '${_date!.month.toString().padLeft(2, '0')}/'
+              '${_date!.year}'
+        : 'dd/mm/yyyy';
+
+    return GestureDetector(
+      onTap: _pickDate,
+      child: Container(
+        height: 58,
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        decoration: BoxDecoration(
+          color: _tile,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                text,
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: has ? _ink : _muted,
+                ),
+              ),
+            ),
+            const Icon(Icons.calendar_today_outlined, size: 20, color: _ink),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _repeatCard() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 14, 10, 14),
+      decoration: BoxDecoration(
+        color: _tile,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Repeat every year',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: _ink,
+                  ),
+                ),
+                SizedBox(height: 3),
+                Text(
+                  'The next one is set when you mark this done',
+                  style: TextStyle(fontSize: 13.5, color: _muted, height: 1.3),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            value: _repeat,
+            activeThumbColor: Colors.white,
+            activeTrackColor: _ink,
+            onChanged: (v) => setState(() => _repeat = v),
+          ),
+        ],
       ),
     );
   }
@@ -304,170 +599,233 @@ class _AddReminderScreenState extends State<AddReminderScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F6F6),
+      backgroundColor: Colors.white,
       appBar: AppBar(
         backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
         elevation: 0,
+        scrolledUnderElevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios, color: Colors.black),
+          icon: const Icon(Icons.arrow_back_ios_new, color: _ink, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
         centerTitle: true,
         title: Text(
-          _isEditMode ? 'Edit Reminder' : 'Add Reminder',
+          _isEdit ? 'Edit reminder' : 'Add reminder',
           style: const TextStyle(
-            color: Colors.black,
+            color: _ink,
             fontSize: 18,
-            fontWeight: FontWeight.w600,
+            fontWeight: FontWeight.w700,
           ),
         ),
-        actions: [
-          TextButton(
+      ),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 28),
+        children: [
+          // ── What is it for ──────────────────────────────────────────
+          _section("What's it for?"),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            // A stated height, not a ratio: four across a 320pt phone
+            // is a 69pt cell, and a square one of those is shorter than
+            // the icon and label that go in it.
+            child: GridView(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 4,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                mainAxisExtent: 78,
+              ),
+              children: _kinds.map(_kindTile).toList(),
+            ),
+          ),
+
+          // The name box only exists when Custom is the answer, and it
+          // animates so the grid below does not jump.
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            child: _isCustom
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                    child: TextField(
+                      controller: _customCtrl,
+                      textCapitalization: TextCapitalization.sentences,
+                      maxLength: 40,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      decoration: InputDecoration(
+                        counterText: '',
+                        hintText: 'What is it? e.g. Cambelt, Ferry booking',
+                        hintStyle: const TextStyle(color: _muted, fontSize: 15),
+                        filled: true,
+                        fillColor: _tile,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 16,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+
+          // ── When is it due ──────────────────────────────────────────
+          _section('When is it due?'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                _quickDate('In 1 month', 1),
+                _quickDate('In 6 months', 6),
+                _quickDate('In 1 year', 12),
+              ],
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
+            child: Text(
+              'Or pick a date',
+              style: TextStyle(fontSize: 14, color: _muted),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: _dateField(),
+          ),
+
+          // ── Remind me ───────────────────────────────────────────────
+          _section('Remind me'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+            child: Text(
+              _leads.isEmpty
+                  // Said plainly, because an empty set here is a real
+                  // choice and not a mistake - but it is also the one
+                  // state where this screen quietly does nothing.
+                  ? 'No notifications. The reminder still shows here.'
+                  : 'Pick as many as you like.',
+              style: const TextStyle(fontSize: 14, color: _muted),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: _leadLabels.keys.map(_leadChip).toList(),
+            ),
+          ),
+
+          // ── Repeat ──────────────────────────────────────────────────
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+            child: _repeatCard(),
+          ),
+
+          // ── Notes ───────────────────────────────────────────────────
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Notes',
+                    style: TextStyle(fontSize: 14, color: _muted),
+                  ),
+                ),
+                Text(
+                  '${_notesCtrl.text.characters.length}/500',
+                  style: const TextStyle(fontSize: 13, color: _muted),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: TextField(
+              controller: _notesCtrl,
+              maxLines: 4,
+              maxLength: 500,
+              textCapitalization: TextCapitalization.sentences,
+              style: const TextStyle(fontSize: 15.5),
+              decoration: InputDecoration(
+                counterText: '',
+                hintText: 'Garage, policy number, anything useful',
+                hintStyle: const TextStyle(color: _muted, fontSize: 15),
+                filled: true,
+                fillColor: _tile,
+                contentPadding: const EdgeInsets.all(18),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ),
+
+          if (_isEdit)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 0),
+              child: TextButton.icon(
+                onPressed: _saving ? null : _delete,
+                icon: const Icon(Icons.delete_outline, size: 19),
+                label: const Text(
+                  'Delete reminder',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFFC62828),
+                  minimumSize: const Size(double.infinity, 48),
+                ),
+              ),
+            ),
+        ],
+      ),
+
+      // Sticky, because the form is taller than a phone and the button
+      // was previously a word in the app bar that people did not find.
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+        child: SizedBox(
+          height: 56,
+          child: ElevatedButton(
             onPressed: _saving ? null : _onSave,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _gold,
+              disabledBackgroundColor: _gold.withValues(alpha: 0.5),
+              foregroundColor: _ink,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
             child: _saving
                 ? const SizedBox(
-                    width: 20,
-                    height: 20,
+                    width: 22,
+                    height: 22,
                     child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Color(0xFFAE9159),
+                      strokeWidth: 2.2,
+                      color: _ink,
                     ),
                   )
                 : Text(
-                    _isEditMode ? 'Update' : 'Save',
+                    _isEdit ? 'Save changes' : 'Save reminder',
                     style: const TextStyle(
-                      color: Colors.black,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Form(
-          key: _formKey,
-          child: ListView(
-            padding: const EdgeInsets.only(bottom: 24),
-            children: [
-              _sectionTitle('Reminder Details'),
-              _card(
-                child: Column(
-                  children: [
-                    // Reminder type dropdown
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 6,
-                      ),
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _reminderType,
-                        dropdownColor: Colors.white,
-                        decoration: _dec(
-                          'Reminder Type *',
-                          hint: 'Please Select',
-                        ),
-                        items: _reminderTypes
-                            .map(
-                              (t) => DropdownMenuItem(value: t, child: Text(t)),
-                            )
-                            .toList(),
-                        validator: (v) => (v == null || v.isEmpty)
-                            ? 'Please select a reminder type'
-                            : null,
-                        onChanged: (v) => setState(() {
-                          _reminderType = v;
-                          if (v != 'Other') _customTypeCtrl.clear();
-                        }),
-                      ),
-                    ),
-
-                    // "Other" free-text — animates in/out
-                    AnimatedSize(
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.easeInOut,
-                      child: _isOtherType
-                          ? Column(
-                              children: [
-                                _divider(),
-                                TextFormField(
-                                  controller: _customTypeCtrl,
-                                  decoration: _dec(
-                                    'Specify Type *',
-                                    hint: 'e.g. Tax, Breakdown Cover',
-                                  ),
-                                  validator: (v) =>
-                                      (_isOtherType &&
-                                          (v == null || v.trim().isEmpty))
-                                      ? 'Please specify the reminder type'
-                                      : null,
-                                ),
-                              ],
-                            )
-                          : const SizedBox.shrink(),
-                    ),
-
-                    _divider(),
-
-                    // Date picker row
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      child: _buildDateField(),
-                    ),
-
-                    _divider(),
-
-                    // Notes
-                    TextFormField(
-                      controller: _notesCtrl,
-                      decoration: _dec(
-                        'Notes',
-                        hint: 'Any additional notes about this reminder',
-                      ),
-                      maxLines: 3,
-                      maxLength: 500,
-                    ),
-                  ],
-                ),
-              ),
-
-              // Delete button — edit mode only
-              if (_isEditMode) ...[
-                const SizedBox(height: 32),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: OutlinedButton(
-                      onPressed: _saving ? null : _deleteReminder,
-                      style: OutlinedButton.styleFrom(
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        side: const BorderSide(color: Colors.red),
-                        foregroundColor: Colors.red,
-                      ),
-                      child: _saving
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.red,
-                              ),
-                            )
-                          : const Text(
-                              'Delete Reminder',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
           ),
         ),
       ),

@@ -368,6 +368,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
 
       final upcoming =
           reminders
+              .where(ReminderApiService.isOutstanding)
               .map((r) => (reminder: r, due: _dueDate(r)))
               .where((r) => r.due != null && r.due!.isAfter(now))
               .toList()

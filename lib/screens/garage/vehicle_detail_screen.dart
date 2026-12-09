@@ -7,6 +7,7 @@ import 'package:drivelife/routes.dart';
 import 'package:drivelife/providers/user_provider.dart';
 import 'package:drivelife/screens/garage/add_vehicle_screen.dart';
 import 'package:drivelife/screens/garage/mods/add_mods_screen.dart';
+import 'package:drivelife/screens/garage/mods/upgrades_screen.dart';
 import 'package:drivelife/screens/create-post/create_post_screen.dart';
 import 'package:drivelife/providers/upload_post_provider.dart';
 import 'package:drivelife/api/cloudflare_images.dart';
@@ -541,11 +542,20 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
   Future<void> _openUpgrades() async {
     final result = await NavigationHelper.navigateTo(
       context,
-      GarageModsPage(
+      UpgradesScreen(
         garageId: widget.garageId,
         mods: _mods,
         onModsChanged: _loadVehicle,
         isOwner: isVehiclePublisher(),
+        // The build sheet names the car and quotes its power. Both
+        // live on the vehicle record this screen already has, so they
+        // are handed over rather than fetched again.
+        vehicleName: [
+          _vehicle?['make'],
+          _vehicle?['model'],
+          _vehicle?['variant'],
+        ].whereType<String>().where((p) => p.trim().isNotEmpty).join(' '),
+        vehicleBhp: _vehicle?['vehicle_bhp']?.toString(),
       ),
     );
 
@@ -1117,6 +1127,10 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
       final today = DateTime.now();
 
       final count = reminders.where((r) {
+        // A reminder that has been marked done is not due, however
+        // close its date is.
+        if (!ReminderApiService.isOutstanding(r)) return false;
+
         final date = DateTime.tryParse(r['reminder_date'] ?? '');
         if (date == null) return false;
         final daysUntil = date.difference(today).inDays;
@@ -2250,76 +2264,6 @@ class _GarageModsListState extends State<GarageModsList>
             ],
           ],
         ),
-      ),
-    );
-  }
-}
-
-class GarageModsPage extends StatefulWidget {
-  final String garageId;
-  final List<dynamic> mods;
-  final Future<void> Function() onModsChanged;
-  final bool isOwner;
-
-  const GarageModsPage({
-    super.key,
-    required this.garageId,
-    required this.mods,
-    required this.onModsChanged,
-    required this.isOwner,
-  });
-
-  @override
-  State<GarageModsPage> createState() => _GarageModsPageState();
-}
-
-class _GarageModsPageState extends State<GarageModsPage> {
-  void _openAddScreen() async {
-    final result = await NavigationHelper.navigateTo(
-      context,
-      AddModificationScreen(garageId: widget.garageId),
-    );
-
-    if (result != null) {
-      await widget.onModsChanged();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // White, following GarageModsList — whose cards went light again
-    // when the vehicle page did.
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios, color: Color(0xFF111111)),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: const Text(
-          'Upgrades',
-          style: TextStyle(
-            color: Color(0xFF111111),
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.add, color: Color(0xFF111111)),
-            onPressed: _openAddScreen,
-          ),
-        ],
-      ),
-      body: GarageModsList(
-        garageId: widget.garageId,
-        mods: widget.mods,
-        onModsChanged: widget.onModsChanged,
-        isOwner: widget.isOwner,
-        showEditActions: true, // Hide edit actions in this full-page view
       ),
     );
   }

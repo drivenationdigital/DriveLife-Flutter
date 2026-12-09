@@ -132,6 +132,17 @@ class ProfileAPI {
           'device_id': deviceToken,
           'device_type': deviceType,
           'device_name': deviceName,
+
+          // Minutes from UTC, so the daily games can open on this
+          // phone's clock rather than the server's. Read fresh on
+          // every call on purpose: it changes when the clocks go
+          // back and when the person flies somewhere, neither of
+          // which the app is told about.
+          //
+          // inMinutes, not inHours: India is +5:30 and Nepal is
+          // +5:45, and hours would round both to the wrong day
+          // boundary.
+          'tz_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
         }),
       );
 

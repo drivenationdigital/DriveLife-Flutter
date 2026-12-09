@@ -113,6 +113,48 @@ class GuessGame {
   /// why nothing on the screen may assume it is there.
   final GuessCrowd crowd;
 
+  /// How long this player gets once the car is on screen, in whole
+  /// seconds. 30 by default; the server sends it so the number is
+  /// never hardcoded in two places that can disagree.
+  final int seconds;
+
+  /// Whether this player's clock has been started.
+  ///
+  /// The server stamps it the first time the car is handed over, and
+  /// the stamp is what the thirty seconds is measured from -- not
+  /// anything this app decides. Null on a server that predates the
+  /// timer, which is NOT the same as a timer at zero: it means there
+  /// is no clock at all and the old untimed behaviour applies.
+  final DateTime? revealedAt;
+
+  /// How long is left, in milliseconds, as the SERVER sees it.
+  ///
+  /// Null means there is no limit -- an older server, or a card whose
+  /// clock has not been started. The countdown starts from this
+  /// rather than from the full thirty seconds, which is what keeps
+  /// the bar and the server's own deadline in step across a
+  /// backgrounded app or a slow frame.
+  final int? timeLeftMs;
+
+  /// Finished without answering. The screen draws "you ran out"
+  /// rather than four options the server would now refuse.
+  final bool timedOut;
+
+  /// Nothing left to do on this game today, answered or timed out.
+  ///
+  /// Distinct from [isClosed]: being done does NOT earn the answer,
+  /// which waits for 8pm so that nobody can be certain of it in time
+  /// to pass it on. This is what the "come back tomorrow" card is
+  /// drawn from.
+  final bool myDone;
+
+  /// How long until the answer drops, in milliseconds, for somebody
+  /// who has finished and is waiting on it. 0 once it has.
+  ///
+  /// A duration rather than an instant, so a phone with a wrong clock
+  /// still counts down to the right moment.
+  final int? revealInMs;
+
   /// What can be bought on this game, and what already was.
   ///
   /// GameBoosts.none against a server without game-boosts.php, which
@@ -139,7 +181,22 @@ class GuessGame {
     this.revealImage = '',
     this.crowd = GuessCrowd.none,
     this.boosts = GameBoosts.none,
+    this.seconds = 30,
+    this.revealedAt,
+    this.timeLeftMs,
+    this.timedOut = false,
+    this.myDone = false,
+    this.revealInMs,
   });
+
+  /// Whether this player is on a clock at all.
+  ///
+  /// False against a server without the timer, where the game is
+  /// untimed and the countdown must not be drawn.
+  bool get onTheClock => revealedAt != null && timeLeftMs != null;
+
+  /// Finished, but the answer is not out yet. The waiting state.
+  bool get awaitingReveal => myDone && !isClosed;
 
   bool get hasPlayed => myChoice != null;
 
@@ -215,6 +272,16 @@ class GuessGame {
     revealImage: '${map['reveal_image'] ?? ''}',
     crowd: GuessCrowd.fromMap(map['option_counts']),
     boosts: GameBoosts.fromMap(map['boosts']),
+    seconds: _int(map['seconds'], 30),
+    revealedAt: _time(map['revealed_at']),
+    // Left null when absent, never defaulted to zero: no clock and a
+    // finished clock are opposite states.
+    timeLeftMs:
+        map['time_left_ms'] == null ? null : _int(map['time_left_ms']),
+    timedOut: map['timed_out'] == true,
+    myDone: map['my_done'] == true,
+    revealInMs:
+        map['reveal_in_ms'] == null ? null : _int(map['reveal_in_ms']),
   );
 }
 
@@ -383,6 +450,44 @@ class GuessAPI {
       return GuessGame.fromMap(Map<String, dynamic>.from(body['game'] as Map));
     } catch (e) {
       debugPrint('[Guess] today threw: $e');
+      return null;
+    }
+  }
+
+  /// Start the clock and hand over the car.
+  ///
+  /// Called once, when the car actually goes on screen. The server
+  /// stamps the moment and measures the thirty seconds from its own
+  /// clock, so calling this and then not showing anything burns the
+  /// player's go.
+  ///
+  /// Idempotent at the server: reopening the card, backgrounding the
+  /// app or retrying a dropped response all return the SAME deadline
+  /// rather than buying another thirty seconds.
+  ///
+  /// Returns null against a server without the timer, which every
+  /// caller treats as "no clock, play as before".
+  static Future<GuessGame?> reveal(int gameId) async {
+    try {
+      final headers = await _headers();
+      if (headers == null) return null;
+
+      final response = await http.post(
+        Uri.parse('$_base/wp-json/app/v2/guess/reveal'),
+        headers: headers,
+        body: jsonEncode({'game_id': gameId}),
+      );
+
+      if (response.statusCode != 200) return null;
+
+      final body = jsonDecode(response.body);
+
+      if (body is! Map || body['game'] is! Map) return null;
+
+      return GuessGame.fromMap(Map<String, dynamic>.from(body['game'] as Map));
+    } catch (e) {
+      debugPrint('[Guess] reveal threw: $e');
+
       return null;
     }
   }

@@ -1,104 +1,144 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:drivelife/api/garage_api.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/providers/user_provider.dart';
+import 'package:drivelife/screens/garage/mods/upgrade_areas.dart';
+import 'package:drivelife/theme/dl_type.dart';
+import 'package:drivelife/widgets/points/points_reward.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+/// Add or edit one upgrade.
+///
+/// WHAT CHANGED AND WHY
+///
+/// The area was a dropdown of twelve, and three of the twelve were not
+/// areas of a car at all - Maintenance, Restoration, Sponsored Upgrade
+/// sat in the same list as Brakes. Areas are now chips, nine of them
+/// plus Other, and they are the same nine the build sheet counts. An
+/// upgrade already filed under one of the old words keeps it, and
+/// keeps it selectable while being edited: see UpgradeAreas.pickerFor.
+///
+/// Three things are asked for that were not before - power gained,
+/// when it was fitted, and whether it came from the factory. All three
+/// are optional and all three are what the build sheet is made of. An
+/// upgrade with none of them still saves and still shows.
 class AddModificationScreen extends StatefulWidget {
   final String garageId;
   final Map<String, dynamic>? mod; // For edit mode
 
-  const AddModificationScreen({super.key, required this.garageId, this.mod});
+  /// Which area chip to start on, when the screen was opened from an
+  /// empty slot under Still stock.
+  final String? initialArea;
+
+  const AddModificationScreen({
+    super.key,
+    required this.garageId,
+    this.mod,
+    this.initialArea,
+  });
 
   @override
   State<AddModificationScreen> createState() => _AddModificationScreenState();
 }
 
 class _AddModificationScreenState extends State<AddModificationScreen> {
-  final _formKey = GlobalKey<FormState>();
+  // ── Palette ────────────────────────────────────────────────────────────────
+
+  static const Color _gold = Color(ThemeProvider.PRIMARY_COLOR_CODE);
+  static const Color _ink = Color(0xFF101010);
+  static const Color _tile = Color(0xFFF2F2F2);
+  static const Color _line = Color(0xFFE2E2E2);
+  static const Color _muted = Color(0xFF767676);
+  static const Color _cream = Color(0xFFFBF7EF);
+
+  // ── State ──────────────────────────────────────────────────────────────────
 
   File? _imageFile;
   String? _base64Image;
   String? _existingImageUrl;
 
-  String? _modType;
+  String? _area;
   final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _linkCtrl = TextEditingController();
+  final _bhpCtrl = TextEditingController();
+
+  DateTime? _fittedAt;
+  bool _isFactory = false;
 
   bool _saving = false;
-
-  // ADD: Upload progress tracking
   bool _isUploading = false;
   double _uploadProgress = 0.0;
   String _uploadStatus = '';
 
-  static const List<String> _modTypes = [
-    'Engine',
-    'Exhaust',
-    'Suspension',
-    'Brakes',
-    'Interior',
-    'Exterior',
-    'Wheels & Tyres',
-    'Electronics',
-    'Maintenance',
-    'Restoration',
-    'Other',
-    'Sponsored Upgrade',
-  ];
+  bool get _isEdit => widget.mod != null;
 
-  bool get _isEditMode => widget.mod != null;
+  bool get _hasPhoto =>
+      _imageFile != null ||
+      (_existingImageUrl != null && _existingImageUrl!.isNotEmpty);
 
   @override
   void initState() {
     super.initState();
-    _loadModData();
+    _load();
+    _descCtrl.addListener(_onDescChanged);
   }
 
   @override
   void dispose() {
+    _descCtrl.removeListener(_onDescChanged);
     _titleCtrl.dispose();
     _descCtrl.dispose();
     _linkCtrl.dispose();
+    _bhpCtrl.dispose();
     super.dispose();
   }
 
-  String? _normalizeModType(dynamic raw) {
-    if (raw == null) return null;
-    final normalized = raw.toString().trim();
+  /// Only the counter depends on the description, but it has to be
+  /// rebuilt on every keystroke, so this is the whole listener.
+  void _onDescChanged() => setState(() {});
 
-    // Check for exact match first (already correct casing)
-    if (_modTypes.contains(normalized)) return normalized;
+  void _load() {
+    if (!_isEdit) {
+      final wanted = widget.initialArea;
 
-    // Try case-insensitive match for old lowercase data
-    try {
-      return _modTypes.firstWhere(
-        (t) => t.toLowerCase() == normalized.toLowerCase(),
-      );
-    } catch (_) {
-      return 'Other'; // unknown type — let validator catch it
+      if (wanted != null && UpgradeAreas.find(wanted) != null) {
+        _area = UpgradeAreas.canonical(wanted);
+      }
+
+      return;
     }
-  }
-
-  void _loadModData() {
-    if (!_isEditMode) return;
 
     final m = widget.mod!;
 
-    print('Loading mod data: $m');
+    final stored = (m['mod_type'] ?? '').toString().trim();
+    _area = stored.isEmpty ? null : UpgradeAreas.canonical(stored);
 
-    setState(() {
-      _modType = _normalizeModType(m['mod_type']?.toString());
-      _titleCtrl.text = m['title']?.toString() ?? '';
-      _descCtrl.text = m['description']?.toString() ?? '';
-      _linkCtrl.text = m['product_link']?.toString() ?? '';
-      _existingImageUrl = m['image']?.toString();
-    });
+    _titleCtrl.text = (m['title'] ?? '').toString();
+    _descCtrl.text = (m['description'] ?? '').toString();
+    _linkCtrl.text = (m['product_link'] ?? '').toString();
+    _existingImageUrl = (m['image'] ?? '').toString();
+
+    if (_existingImageUrl!.isEmpty) _existingImageUrl = null;
+
+    final bhp = m['bhp_gain'];
+    if (bhp != null && bhp.toString().isNotEmpty) {
+      _bhpCtrl.text = bhp.toString();
+    }
+
+    _fittedAt = DateTime.tryParse((m['fitted_at'] ?? '').toString());
+
+    final factory = m['is_factory'];
+    _isFactory = factory != null && factory.toString() != '0';
   }
+
+  // ── Photo ──────────────────────────────────────────────────────────────────
 
   Future<void> _setImage(File file) async {
     final bytes = await file.readAsBytes();
@@ -112,6 +152,7 @@ class _AddModificationScreenState extends State<AddModificationScreen> {
         : 'image/jpeg';
 
     if (!mounted) return;
+
     setState(() {
       _imageFile = file;
       _base64Image = 'data:$mime;base64,$b64';
@@ -119,39 +160,49 @@ class _AddModificationScreenState extends State<AddModificationScreen> {
   }
 
   Future<void> _pickImage() async {
-    final source = await _showImageSourceDialog();
+    final source = await _askSource();
     if (source == null) return;
 
     final picker = ImagePicker();
     final x = await picker.pickImage(source: source, imageQuality: 85);
-    if (!mounted) return;
-    if (x == null) return;
+
+    if (!mounted || x == null) return;
 
     await _setImage(File(x.path));
   }
 
-  Future<ImageSource?> _showImageSourceDialog() async {
-    return showDialog<ImageSource>(
+  Future<ImageSource?> _askSource() {
+    return showModalBottomSheet<ImageSource>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: Colors.white,
-        title: const Text(
-          'Select Image Source',
-          style: TextStyle(color: Colors.black),
-        ),
-        content: Column(
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => SafeArea(
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const SizedBox(height: 8),
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: _line,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+            const SizedBox(height: 8),
             ListTile(
-              leading: const Icon(Icons.photo_library),
-              title: const Text('Gallery'),
+              leading: const Icon(Icons.photo_library_outlined, color: _ink),
+              title: const Text('Choose from library'),
               onTap: () => Navigator.pop(context, ImageSource.gallery),
             ),
             ListTile(
-              leading: const Icon(Icons.camera_alt),
-              title: const Text('Camera'),
+              leading: const Icon(Icons.camera_alt_outlined, color: _ink),
+              title: const Text('Take a photo'),
               onTap: () => Navigator.pop(context, ImageSource.camera),
             ),
+            const SizedBox(height: 8),
           ],
         ),
       ),
@@ -166,6 +217,34 @@ class _AddModificationScreenState extends State<AddModificationScreen> {
     });
   }
 
+  // ── Fitted date ────────────────────────────────────────────────────────────
+
+  Future<void> _pickFitted() async {
+    final now = DateTime.now();
+
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _fittedAt ?? now,
+      firstDate: DateTime(now.year - 40),
+      // Not the future. An upgrade is something that happened.
+      lastDate: now,
+      builder: (context, child) => Theme(
+        data: Theme.of(context).copyWith(
+          colorScheme: const ColorScheme.light(
+            primary: _gold,
+            onPrimary: Colors.white,
+            onSurface: _ink,
+          ),
+        ),
+        child: child!,
+      ),
+    );
+
+    if (picked != null) setState(() => _fittedAt = picked);
+  }
+
+  // ── Saving ─────────────────────────────────────────────────────────────────
+
   void _toast(String msg) {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -177,114 +256,130 @@ class _AddModificationScreenState extends State<AddModificationScreen> {
     );
   }
 
-  // UPDATE: _onSave with upload progress tracking
   Future<void> _onSave() async {
-    if (!_formKey.currentState!.validate()) return;
     if (_saving) return;
 
-    if (_modType == null || _modType!.isEmpty) {
-      _toast('Please select a upgrade category');
+    if (_area == null || _area!.isEmpty) {
+      _toast('Pick which area it belongs to');
       return;
     }
 
     if (_titleCtrl.text.trim().isEmpty) {
-      _toast('Please enter a upgrade title');
+      _toast('Give the upgrade a name');
       return;
     }
 
-    final currentUser = Provider.of<UserProvider>(context, listen: false).user;
-    if (currentUser == null) {
+    final user = Provider.of<UserProvider>(context, listen: false).user;
+
+    if (user == null) {
       _toast('User not logged in');
       return;
     }
 
     final payload = <String, dynamic>{
       'garage_id': widget.garageId,
-      'mod_type': _modType,
+      'mod_type': _area,
       'mod_title': _titleCtrl.text.trim(),
       'mod_description': _descCtrl.text.trim(),
       'product_link': _linkCtrl.text.trim(),
+      // Always sent, empty included: clearing the bhp box has to be
+      // able to take the chip back off the card.
+      'bhp_gain': _bhpCtrl.text.trim(),
+      'fitted_at': _fittedAt == null
+          ? ''
+          : DateFormat('yyyy-MM-dd').format(_fittedAt!),
+      'is_factory': _isFactory ? 1 : 0,
     };
 
-    // Check if we're uploading a new image (base64) or using existing URL
-    final willUploadNewImage = _base64Image != null && _base64Image!.isNotEmpty;
+    final uploading = _base64Image != null && _base64Image!.isNotEmpty;
 
-    if (willUploadNewImage) {
+    if (uploading) {
       payload['mod_image'] = _base64Image;
     } else if (_existingImageUrl != null && _existingImageUrl!.isNotEmpty) {
       payload['mod_image'] = _existingImageUrl;
+    } else if (_isEdit && (widget.mod!['image'] ?? '').toString().isNotEmpty) {
+      // Said explicitly, because sending nothing means "leave it
+      // alone" and that is how Remove photo used to do nothing at all.
+      payload['remove_image'] = 1;
     }
-
-    print('Payload: $payload');
 
     setState(() {
       _saving = true;
-      // Only show upload progress if we're actually uploading a new image
-      _isUploading = willUploadNewImage;
+      _isUploading = uploading;
       _uploadProgress = 0.0;
-      _uploadStatus = willUploadNewImage ? 'Preparing upload...' : '';
+      _uploadStatus = uploading ? 'Getting the photo ready...' : '';
     });
 
-    try {
-      final dynamic res;
+    void progress(int current, int total, double percentage) {
+      if (!mounted || !uploading) return;
 
-      if (_isEditMode) {
-        res = await GarageAPI.updateVehicleMod(
-          payload,
-          widget.mod!['id'].toString(),
-          currentUser.id.toString(),
-          onUploadProgress: (current, total, percentage) {
-            if (mounted && willUploadNewImage) {
-              setState(() {
-                _uploadProgress = percentage;
-                _uploadStatus = 'Uploading ${current + 1}/$total chunks';
-              });
-            }
-          },
-        );
-      } else {
-        res = await GarageAPI.addVehicleMod(
-          payload,
-          currentUser.id.toString(),
-          onUploadProgress: (current, total, percentage) {
-            if (mounted && willUploadNewImage) {
-              setState(() {
-                _uploadProgress = percentage;
-                _uploadStatus = 'Uploading ${current + 1}/$total chunks';
-              });
-            }
-          },
-        );
-      }
+      setState(() {
+        _uploadProgress = percentage;
+        _uploadStatus = 'Uploading ${current + 1} of $total';
+      });
+    }
+
+    try {
+      final dynamic res = _isEdit
+          ? await GarageAPI.updateVehicleMod(
+              payload,
+              widget.mod!['id'].toString(),
+              user.id.toString(),
+              onUploadProgress: progress,
+            )
+          : await GarageAPI.addVehicleMod(
+              payload,
+              user.id.toString(),
+              onUploadProgress: progress,
+            );
 
       if (!mounted) return;
 
-      final success = (res is Map) ? (res['success'] == true) : false;
-      if (!success) {
+      final ok = res is Map && res['success'] == true;
+
+      if (!ok) {
         throw Exception(
-          _isEditMode ? 'Failed to update upgrade' : 'Failed to add upgrade',
+          res is Map && res['message'] != null
+              ? res['message'].toString()
+              : 'Could not save the upgrade',
         );
       }
 
-      _toast(
-        _isEditMode
-            ? 'Upgrade updated successfully'
-            : 'Upgrade added successfully',
-      );
+      // What the server actually paid, not what the photo card
+      // promised. 0 for a second photo on the same upgrade, and 0 past
+      // the lifetime cap, and show() ignores a 0 - so there is no
+      // condition here to keep in step with the rules.
+      // No `is Map` guard: res has been one since the check above, and
+      // the analyzer knows it.
+      final earned = int.tryParse('${res['points_awarded'] ?? 0}') ?? 0;
 
-      Navigator.pop(context, _isEditMode ? 'updated' : 'added');
+      // The toast OR the reward, never both. They occupy the same
+      // corner of the screen and the reward already says the save
+      // worked by existing.
+      if (earned <= 0) {
+        _toast(_isEdit ? 'Upgrade updated' : 'Upgrade saved');
+      } else {
+        // Awaited, and before the pop. The overlay goes in the root
+        // overlay so it would survive popping, but context would not:
+        // showing after the pop means reading a dead element.
+        await PointsReward.show(
+          context,
+          points: earned,
+          reason: 'For the first photo on an upgrade',
+        );
+
+        if (!mounted) return;
+      }
+
+      Navigator.pop(context, _isEdit ? 'updated' : 'added');
     } catch (e) {
       if (!mounted) return;
 
-      final msg = (e is Map && e['message'] != null)
-          ? e['message'].toString()
-          : (e is Exception
-                ? e.toString().replaceFirst('Exception: ', '')
-                : (_isEditMode
-                      ? 'Failed to update upgrade'
-                      : 'Failed to add upgrade'));
-
-      _toast(msg);
+      _toast(
+        e is Exception
+            ? e.toString().replaceFirst('Exception: ', '')
+            : 'Could not save the upgrade',
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -297,12 +392,15 @@ class _AddModificationScreenState extends State<AddModificationScreen> {
     }
   }
 
-  Future<void> _deleteMod() async {
+  Future<void> _delete() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete Upgrade'),
-        content: const Text('Are you sure you want to delete this upgrade?'),
+        title: const Text('Delete upgrade'),
+        content: const Text(
+          'This removes it from your build sheet, along with its photo. '
+          'It cannot be undone.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -316,10 +414,11 @@ class _AddModificationScreenState extends State<AddModificationScreen> {
       ),
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
 
-    final currentUser = Provider.of<UserProvider>(context, listen: false).user;
-    if (currentUser == null) {
+    final user = Provider.of<UserProvider>(context, listen: false).user;
+
+    if (user == null) {
       _toast('User not logged in');
       return;
     }
@@ -327,394 +426,611 @@ class _AddModificationScreenState extends State<AddModificationScreen> {
     setState(() => _saving = true);
 
     try {
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => const Center(
-          child: CircularProgressIndicator(color: Color(0xFFAE9159)),
-        ),
-      );
-
       final res = await GarageAPI.deleteVehicleMod(
         widget.mod!['id'].toString(),
-        currentUser.id.toString(),
+        user.id.toString(),
       );
 
       if (!mounted) return;
-      Navigator.of(context).pop(); // hide loader
 
-      final success = (res is Map) ? (res?['success'] == true) : false;
-      if (!success) {
-        throw Exception('Failed to delete upgrade');
+      // res?[...] and not a promoted res[...]: deleteVehicleMod is
+      // typed Map<String, dynamic>?, and `is Map` tests the unrelated
+      // Map<dynamic, dynamic>, so it does not promote.
+      if (res?['success'] != true) {
+        throw Exception('Could not delete the upgrade');
       }
 
-      _toast('Upgrade deleted successfully');
+      _toast('Upgrade deleted');
       Navigator.pop(context, 'deleted');
     } catch (e) {
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
 
-      final msg = (e is Map && e['message'] != null)
-          ? e['message'].toString()
-          : (e is Exception
-                ? e.toString().replaceFirst('Exception: ', '')
-                : 'Failed to delete upgrade');
-
-      _toast(msg);
+      _toast(
+        e is Exception
+            ? e.toString().replaceFirst('Exception: ', '')
+            : 'Could not delete the upgrade',
+      );
     } finally {
-      if (mounted) {
-        setState(() => _saving = false);
-      }
+      if (mounted) setState(() => _saving = false);
     }
   }
 
-  Widget _sectionTitle(String title) {
+  // ── Pieces ─────────────────────────────────────────────────────────────────
+
+  Widget _section(String title, {Widget? trailing}) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 10),
-      child: Text(
-        title,
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      padding: const EdgeInsets.fromLTRB(20, 26, 20, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(child: DlHeading(title, fontSize: 21, color: _ink)),
+          if (trailing != null) trailing,
+        ],
       ),
     );
   }
 
-  Widget _card({required Widget child}) {
+  Widget _label(String text, {Widget? trailing}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Container(
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFE9E9E9)),
-        ),
-        child: child,
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(fontSize: 14, color: _muted),
+            ),
+          ),
+          if (trailing != null) trailing,
+        ],
       ),
     );
   }
 
-  InputDecoration _dec(String label, {String? hint}) {
+  InputDecoration _field(String hint) {
     return InputDecoration(
-      labelText: label,
+      counterText: '',
       hintText: hint,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      border: InputBorder.none,
+      hintStyle: const TextStyle(color: _muted, fontSize: 15),
+      filled: true,
+      fillColor: _tile,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide.none,
+      ),
     );
   }
 
-  Widget _divider() =>
-      const Divider(height: 1, thickness: 1, color: Color(0xFFEFEFEF));
-
-  Widget _buildImageSection() {
-    final hasImage =
-        _imageFile != null ||
-        (_existingImageUrl != null && _existingImageUrl!.isNotEmpty);
-
-    return _card(
-      child: InkWell(
-        onTap: _pickImage,
-        child: Container(
-          height: 120,
-          alignment: Alignment.center,
-          child: !hasImage
-              ? Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: const [
-                    Icon(
-                      Icons.cloud_upload_outlined,
-                      size: 32,
-                      color: Colors.grey,
-                    ),
-                    SizedBox(height: 6),
-                    Text('Tap to Upload', style: TextStyle(color: Colors.grey)),
-                  ],
-                )
-              : Stack(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: _imageFile != null
-                          ? Image.file(
-                              _imageFile!,
-                              width: double.infinity,
-                              height: 120,
-                              fit: BoxFit.cover,
-                            )
-                          : Image.network(
-                              _existingImageUrl!,
-                              width: double.infinity,
-                              height: 120,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => const Icon(
-                                Icons.broken_image,
-                                size: 48,
-                                color: Colors.grey,
-                              ),
-                            ),
-                    ),
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: GestureDetector(
-                        onTap: _removeImage,
-                        child: Container(
-                          padding: const EdgeInsets.all(6),
-                          decoration: const BoxDecoration(
-                            color: Colors.red,
-                            shape: BoxShape.circle,
-                          ),
+  Widget _photoCard() {
+    if (_hasPhoto) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Stack(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: SizedBox(
+                width: double.infinity,
+                height: 190,
+                child: _imageFile != null
+                    ? Image.file(_imageFile!, fit: BoxFit.cover)
+                    : Image.network(
+                        _existingImageUrl!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(
+                          color: _tile,
                           child: const Icon(
-                            Icons.close,
-                            color: Colors.white,
-                            size: 16,
+                            Icons.broken_image_outlined,
+                            size: 36,
+                            color: _muted,
                           ),
                         ),
                       ),
-                    ),
-                    if (_imageFile != null)
-                      Positioned(
-                        top: 8,
-                        left: 8,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.green,
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: const Text(
-                            'New',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
+              ),
+            ),
+            Positioned(
+              top: 10,
+              right: 10,
+              child: Row(
+                children: [
+                  _photoAction(Icons.edit_outlined, _pickImage, 'Change photo'),
+                  const SizedBox(width: 8),
+                  _photoAction(Icons.close, _removeImage, 'Remove photo'),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: GestureDetector(
+        onTap: _pickImage,
+        // Opaque: the card is a dashed outline over a tinted fill, and
+        // a tap between its lines of text still means "add a photo".
+        behavior: HitTestBehavior.opaque,
+        child: CustomPaint(
+          painter: const DashedBorder(colour: Color(0xFFCBB68A)),
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 16),
+            decoration: BoxDecoration(
+              color: _cream,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: const BoxDecoration(
+                    color: _ink,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.photo_camera_outlined,
+                    color: _gold,
+                    size: 25,
+                  ),
                 ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Add a photo',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: _ink,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Show it off.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 14.5, color: _muted),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  '+50 pts for your first photo',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF8A6D2F),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
+
+  Widget _photoAction(IconData icon, VoidCallback onTap, String tooltip) {
+    return Material(
+      color: Colors.black.withValues(alpha: 0.55),
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: Tooltip(
+        message: tooltip,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Icon(icon, size: 17, color: Colors.white),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _areaChip(UpgradeArea area) {
+    final selected = _area == area.label;
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        onTap: () => setState(() => _area = area.label),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: selected ? _ink : Colors.white,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: selected ? _ink : _line, width: 1.4),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                area.icon,
+                size: 18,
+                color: selected ? _gold : _ink,
+              ),
+              const SizedBox(width: 8),
+              // Flexible inside a mainAxisSize.min Row: the chip sizes
+              // to its label right up to the point the label is wider
+              // than the screen, and "Performance / ECU" at a large
+              // text size is. Past that it ellipsises instead of
+              // running off the edge.
+              Flexible(
+                child: Text(
+                  area.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: selected ? Colors.white : _ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _factoryCard() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 14, 10, 14),
+      decoration: BoxDecoration(
+        color: _tile,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Factory option',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: _ink,
+                  ),
+                ),
+                SizedBox(height: 3),
+                Text(
+                  'Specced from new, not fitted later',
+                  style: TextStyle(fontSize: 13.5, color: _muted, height: 1.3),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            value: _isFactory,
+            activeThumbColor: Colors.white,
+            activeTrackColor: _ink,
+            onChanged: (v) => setState(() => _isFactory = v),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Build ──────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    final theme = Provider.of<ThemeProvider>(context);
+    final areas = UpgradeAreas.pickerFor(_isEdit ? _area : null);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F6F6),
+      backgroundColor: Colors.white,
       appBar: AppBar(
         backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
         elevation: 0,
+        scrolledUnderElevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios, color: Colors.black),
+          icon: const Icon(Icons.arrow_back_ios_new, color: _ink, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
         centerTitle: true,
         title: Text(
-          _isEditMode ? 'Edit Upgrade' : 'Add Upgrade',
+          _isEdit ? 'Edit upgrade' : 'Add upgrade',
           style: const TextStyle(
-            color: Colors.black,
+            color: _ink,
             fontSize: 18,
-            fontWeight: FontWeight.w600,
+            fontWeight: FontWeight.w700,
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: _saving ? null : _onSave,
-            child: _saving
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Color(0xFFAE9159),
-                    ),
-                  )
-                : Text(
-                    _isEditMode ? 'Update' : 'Save',
-                    style: const TextStyle(
-                      color: Colors.black,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-          ),
-        ],
       ),
-      body: Stack(
+      body: ListView(
+        padding: const EdgeInsets.only(top: 4, bottom: 28),
         children: [
-          SafeArea(
-            child: Form(
-              key: _formKey,
-              child: ListView(
-                padding: const EdgeInsets.only(bottom: 24),
+          _photoCard(),
+
+          if (_isUploading) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _sectionTitle('Upgrade Image'),
-                  _buildImageSection(),
-
-                  _sectionTitle('Upgrade Details'),
-                  _card(
-                    child: Column(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 6,
-                          ),
-                          child: DropdownButtonFormField<String>(
-                            initialValue: _modType,
-                            dropdownColor: Colors.white,
-
-                            decoration: _dec(
-                              'Upgrade Category *',
-                              hint: 'Please Select',
-                            ),
-                            items: _modTypes
-                                .map(
-                                  (t) => DropdownMenuItem(
-                                    value: t,
-                                    child: Text(t),
-                                  ),
-                                )
-                                .toList(),
-                            validator: (v) {
-                              if (v == null || v.isEmpty) {
-                                return 'Please select a type';
-                              }
-                              return null;
-                            },
-                            onChanged: (v) => setState(() => _modType = v),
-                          ),
-                        ),
-                        _divider(),
-                        TextFormField(
-                          controller: _titleCtrl,
-                          decoration: _dec(
-                            'Upgrade Title *',
-                            hint: 'e.g. K&N Air Filter',
-                          ),
-                          validator: (v) => (v == null || v.trim().isEmpty)
-                              ? 'Title is required'
-                              : null,
-                        ),
-                        _divider(),
-                        TextFormField(
-                          controller: _descCtrl,
-                          decoration: _dec(
-                            'Details',
-                            hint: 'Add details about this upgrade',
-                          ),
-                          maxLines: 3,
-                          maxLength: 500,
-                        ),
-                        _divider(),
-                        TextFormField(
-                          controller: _linkCtrl,
-                          decoration: _dec(
-                            'More Info',
-                            hint: 'https://example.com/product',
-                          ),
-                          keyboardType: TextInputType.url,
-                        ),
-                      ],
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: _uploadProgress > 0 ? _uploadProgress : null,
+                      minHeight: 5,
+                      backgroundColor: _tile,
+                      valueColor: const AlwaysStoppedAnimation<Color>(_gold),
                     ),
                   ),
-
-                  // Delete button for edit mode
-                  if (_isEditMode) ...[
-                    const SizedBox(height: 32),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: SizedBox(
-                        width: double.infinity,
-                        height: 50,
-                        child: OutlinedButton(
-                          onPressed: _saving ? null : _deleteMod,
-                          style: OutlinedButton.styleFrom(
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            side: const BorderSide(color: Colors.red),
-                            foregroundColor: Colors.red,
-                          ),
-                          child: _saving
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.red,
-                                  ),
-                                )
-                              : const Text(
-                                  'Delete Upgrade',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  const SizedBox(height: 6),
+                  Text(
+                    _uploadStatus,
+                    style: const TextStyle(fontSize: 12.5, color: _muted),
+                  ),
                 ],
+              ),
+            ),
+          ],
+
+          // ── Area ────────────────────────────────────────────────────
+          _section('Which area?'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: areas.map(_areaChip).toList(),
+            ),
+          ),
+
+          // ── What ────────────────────────────────────────────────────
+          _section('What did you fit?'),
+          _label('Upgrade name'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: TextField(
+              controller: _titleCtrl,
+              textCapitalization: TextCapitalization.words,
+              maxLength: 120,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              decoration: _field('e.g. Steeda H-Pipe'),
+            ),
+          ),
+
+          _label(
+            'Tell people about it',
+            trailing: Text(
+              '${_descCtrl.text.characters.length}/500',
+              style: const TextStyle(fontSize: 13, color: _muted),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: TextField(
+              controller: _descCtrl,
+              maxLines: 4,
+              maxLength: 500,
+              textCapitalization: TextCapitalization.sentences,
+              style: const TextStyle(fontSize: 15.5),
+              decoration: _field(
+                'Why you chose it, how it sounds, what changed',
               ),
             ),
           ),
 
-          // ADD: Upload progress overlay
-          if (_isUploading)
-            Container(
-              color: Colors.black54,
-              child: Center(
-                child: Card(
-                  margin: const EdgeInsets.all(32),
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        CircularProgressIndicator(
-                          value: _uploadProgress,
-                          strokeWidth: 6,
-                          color: theme.primaryColor,
-                          backgroundColor: Colors.grey[300],
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'Uploading ${(_uploadProgress * 100).toInt()}%',
-                          style: const TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        // Text(
-                        //   _uploadStatus,
-                        //   textAlign: TextAlign.center,
-                        //   style: const TextStyle(
-                        //     fontSize: 14,
-                        //     color: Colors.grey,
-                        //   ),
-                        // ),
-                        const SizedBox(height: 16),
-                        LinearProgressIndicator(
-                          value: _uploadProgress,
-                          backgroundColor: Colors.grey[300],
-                          color: theme.primaryColor,
-                        ),
-                      ],
+          // ── The build sheet numbers ─────────────────────────────────
+          _section('For the build sheet'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+            child: Text(
+              _isFactory
+                  // Said here rather than buried by the toggle: a
+                  // factory option is a spec, and a spec has no gain
+                  // over the car it came on.
+                  ? 'All optional. A factory option has no gain to claim '
+                        'over the standard car.'
+                  : 'All optional. Leave anything you are not sure of blank.',
+              style: const TextStyle(fontSize: 14, color: _muted, height: 1.35),
+            ),
+          ),
+
+          _label('Power gained'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 130,
+                  child: TextField(
+                    controller: _bhpCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      signed: true,
                     ),
+                    inputFormatters: [
+                      // Signed, because a decat or a lighter flywheel
+                      // can read lower and still be the upgrade.
+                      FilteringTextInputFormatter.allow(RegExp(r'^-?\d{0,4}')),
+                    ],
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    decoration: _field('0'),
                   ),
+                ),
+                const SizedBox(width: 12),
+                const Text(
+                  'bhp',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: _muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          _label('When was it fitted?'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: GestureDetector(
+              onTap: _pickFitted,
+              child: Container(
+                height: 58,
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                decoration: BoxDecoration(
+                  color: _tile,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _fittedAt == null
+                            ? 'Pick a month'
+                            : DateFormat('MMMM yyyy').format(_fittedAt!),
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: _fittedAt == null ? _muted : _ink,
+                        ),
+                      ),
+                    ),
+                    if (_fittedAt != null)
+                      GestureDetector(
+                        onTap: () => setState(() => _fittedAt = null),
+                        child: const Padding(
+                          padding: EdgeInsets.only(right: 10),
+                          child: Icon(Icons.close, size: 18, color: _muted),
+                        ),
+                      ),
+                    const Icon(
+                      Icons.calendar_today_outlined,
+                      size: 19,
+                      color: _ink,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+            child: _factoryCard(),
+          ),
+
+          _label('Where you got it (optional)'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: TextField(
+              controller: _linkCtrl,
+              keyboardType: TextInputType.url,
+              style: const TextStyle(fontSize: 15.5),
+              decoration: _field('https://'),
+            ),
+          ),
+
+          if (_isEdit)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 0),
+              child: TextButton.icon(
+                onPressed: _saving ? null : _delete,
+                icon: const Icon(Icons.delete_outline, size: 19),
+                label: const Text(
+                  'Delete upgrade',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFFC62828),
+                  minimumSize: const Size(double.infinity, 48),
                 ),
               ),
             ),
         ],
       ),
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+        child: SizedBox(
+          height: 56,
+          child: ElevatedButton(
+            onPressed: _saving ? null : _onSave,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _gold,
+              disabledBackgroundColor: _gold.withValues(alpha: 0.5),
+              foregroundColor: _ink,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            child: _saving
+                ? const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: _ink,
+                    ),
+                  )
+                : FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      _isEdit ? 'Save changes' : 'Save upgrade',
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+          ),
+        ),
+      ),
     );
   }
+}
+
+/// A dashed outline for a card that is an invitation rather than a
+/// thing: an empty photo slot, an area with nothing in it yet.
+class DashedBorder extends CustomPainter {
+  final Color colour;
+  final double radius;
+
+  const DashedBorder({this.colour = const Color(0xFFCFCFCF), this.radius = 18});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4
+      ..color = colour;
+
+    final outline = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius)),
+      );
+
+    const dash = 6.0;
+    const gap = 5.0;
+
+    for (final metric in outline.computeMetrics()) {
+      var distance = 0.0;
+
+      while (distance < metric.length) {
+        final end = distance + dash < metric.length
+            ? distance + dash
+            : metric.length;
+
+        canvas.drawPath(metric.extractPath(distance, end), paint);
+        distance = end + gap;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(DashedBorder old) =>
+      old.colour != colour || old.radius != radius;
 }

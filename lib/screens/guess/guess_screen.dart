@@ -1,4 +1,5 @@
 import 'package:share_plus/share_plus.dart';
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/guess_api.dart';
@@ -116,14 +117,69 @@ class _GuessScreenState extends State<GuessScreen>
   /// game has left once the clock has passed 7pm.
   final Set<int> _revealed = {};
 
+  /// Ticks the thirty-second clock. One timer for the screen.
+  Timer? _tick;
+
+  /// When the clock runs out, by the device's clock.
+  ///
+  /// Derived from the server's time_left_ms at reveal, never from the
+  /// full thirty seconds, so a backgrounded app or a slow frame can
+  /// never hand somebody more time than the server will honour. Null
+  /// means no clock at all, which is NOT the same as a clock at zero.
+  DateTime? _deadline;
+
+  /// Games whose clock this screen has already started.
+  ///
+  /// The reveal is idempotent server-side, so a second call is
+  /// harmless -- but without this it would be a POST per rebuild.
+  final Set<int> _clockStarted = {};
+
+  /// A reveal is in flight.
+  bool _startingClock = false;
+
+  /// How long is left on the clock, never negative.
+  Duration get _timeLeft {
+    final at = _deadline;
+
+    if (at == null) return Duration.zero;
+
+    final left = at.difference(DateTime.now());
+
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  /// The clock has run out.
+  ///
+  /// Guarded on a deadline existing, so a game with no clock -- an
+  /// older server, or a past day being read back -- is never treated
+  /// as expired. Without that guard every untimed game would look
+  /// like a timed-out one and refuse every tap.
+  bool get _outOfTime => _deadline != null && _timeLeft <= Duration.zero;
+
   @override
   void initState() {
     super.initState();
+
+    // The clock may only start while the car is actually on screen.
+    // This screen can open straight onto the leaderboard -- a tap
+    // from a result notification does exactly that -- and starting
+    // the thirty seconds behind a tab the player is not looking at
+    // would spend their go without showing them anything.
+    _tabs.addListener(_tabChanged);
+
     _load();
+  }
+
+  void _tabChanged() {
+    if (_tabs.indexIsChanging || _tabs.index != 0) return;
+
+    _maybeStartClock(_today);
   }
 
   @override
   void dispose() {
+    _tick?.cancel();
+    _tabs.removeListener(_tabChanged);
     _tabs.dispose();
     super.dispose();
   }
@@ -171,6 +227,90 @@ class _GuessScreenState extends State<GuessScreen>
       _streak = board.streak;
       _loading = false;
     });
+
+    // After the setState, not inside it: this posts to the server and
+    // sets the game again with the deadline it hands back.
+    await _maybeStartClock(_today);
+  }
+
+  /// Start the server's clock, the first time the car is on screen.
+  ///
+  /// Only for a game that is open and not yet finished. A closed game,
+  /// a finished one and a past day are all being read rather than
+  /// played, and starting a clock on one would burn a go nobody took.
+  ///
+  /// Against a server without /guess/reveal this returns null, the
+  /// game stays untimed, and no countdown is drawn. That is what keeps
+  /// the app shippable before the endpoint is live.
+  Future<void> _maybeStartClock(GuessGame? game) async {
+    if (game == null || _startingClock) return;
+    if (!game.isOpen || game.hasPlayed || game.myDone) return;
+    if (_clockStarted.contains(game.id)) return;
+
+    // Not while they are on the leaderboard. _tabChanged() calls this
+    // again the moment they come back to the car.
+    if (_tabs.index != 0) return;
+
+    // Claimed BEFORE the await. Two loads landing together would
+    // otherwise both get past the check and post twice.
+    _clockStarted.add(game.id);
+    _startingClock = true;
+
+    final started = await GuessAPI.reveal(game.id);
+
+    if (!mounted) return;
+
+    setState(() {
+      _startingClock = false;
+
+      if (started != null) _today = started;
+    });
+
+    if (started == null || !started.onTheClock) return;
+
+    _startCountdown(started);
+  }
+
+  /// Run the bar down from whatever the SERVER says is left.
+  ///
+  /// Capped at the game's own allowance, so a stale or generous
+  /// time_left_ms cannot draw a clock longer than the one an answer
+  /// is actually checked against.
+  void _startCountdown(GuessGame game) {
+    _tick?.cancel();
+
+    final allowed = game.seconds * 1000;
+    final left = game.timeLeftMs ?? allowed;
+
+    _deadline = DateTime.now().add(
+      Duration(milliseconds: left > allowed ? allowed : left),
+    );
+
+    _tick = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      if (!mounted) return;
+
+      setState(() {});
+
+      if (_timeLeft > Duration.zero) return;
+
+      _tick?.cancel();
+      _tick = null;
+
+      // Ask the server what happened rather than deciding here. It is
+      // the one that rules on a timeout, and its answer carries
+      // timed_out, which is what the card needs in order to say "you
+      // ran out" instead of just going quiet.
+      _refreshToday();
+    });
+  }
+
+  /// Re-read today's game, leaving the rest of the screen alone.
+  Future<void> _refreshToday() async {
+    final fresh = await GuessAPI.today(date: _viewingDate);
+
+    if (!mounted || fresh == null) return;
+
+    setState(() => _today = fresh);
   }
 
   Future<void> _loadBoard() async {
@@ -188,6 +328,20 @@ class _GuessScreenState extends State<GuessScreen>
   Future<void> _guess(int choice) async {
     final game = _today;
     if (game == null || _sending || game.hasPlayed || !game.isOpen) return;
+
+    // The server would refuse this with a 409 anyway. Stopping it here
+    // means the refusal is a sentence rather than a tap that appears
+    // to work and then undoes itself.
+    if (_outOfTime) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Out of time on this one. A new car tomorrow.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+
+      return;
+    }
 
     setState(() => _sending = true);
 
@@ -924,6 +1078,11 @@ class _GuessScreenState extends State<GuessScreen>
               child: Center(child: _crowdNote(theme, game)),
             ),
 
+            // Above the hint, which is above the options. The clock
+            // is the thing that makes the hint worth buying, so it
+            // has to be read first.
+            _clockBar(theme, game),
+
             // Above the options, not below them: it changes what the
             // options look like, and an offer to change something
             // placed after it reads as an afterthought.
@@ -1101,11 +1260,86 @@ class _GuessScreenState extends State<GuessScreen>
     );
   }
 
+  /// The thirty-second clock.
+  ///
+  /// Drawn only while this player is genuinely on one. A game with no
+  /// clock -- an older server, a finished go, a past day being read
+  /// back -- shows nothing at all, rather than a bar sitting full or
+  /// empty. Either of those would be a statement about time that
+  /// nothing is keeping.
+  Widget _clockBar(ThemeProvider theme, GuessGame game) {
+    if (game.hasPlayed || game.isClosed) return const SizedBox.shrink();
+    if (_deadline == null || !game.onTheClock) {
+      return const SizedBox.shrink();
+    }
+
+    final left = _timeLeft;
+    final total = game.seconds * 1000;
+
+    final fraction = total <= 0
+        ? 0.0
+        : (left.inMilliseconds / total).clamp(0.0, 1.0);
+
+    // Rounded UP, so the last fraction of a second reads "1s" rather
+    // than "0s". A clock showing zero while an answer would still be
+    // accepted is the one thing this number must never do.
+    final secondsLeft = (left.inMilliseconds / 1000).ceil();
+
+    final urgent = secondsLeft <= 5;
+    final accent = urgent ? const Color(0xFFE53935) : theme.primaryColor;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.timer_outlined,
+                size: 15,
+                color: urgent ? accent : Colors.grey.shade500,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                left <= Duration.zero ? 'Out of time' : '${secondsLeft}s left',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: urgent ? accent : Colors.grey.shade400,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: fraction,
+              minHeight: 4,
+              backgroundColor: const Color(0xFF2A2A2E),
+              valueColor: AlwaysStoppedAnimation<Color>(accent),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _prompt(ThemeProvider theme, GuessGame game) {
     final shown = _revealed.contains(game.id);
 
+    // Ran out without answering. Checked before the switch below,
+    // which would otherwise print "Pick one below" to somebody who
+    // can no longer pick anything.
+    final ranOut = !game.isClosed && game.timedOut;
+
     // "You got it right" IS the result, so it waits for the reveal too.
-    final text = switch ((game.isClosed, game.hasPlayed)) {
+    final text = ranOut
+        ? (game.closesLabel.isEmpty
+              ? 'Out of time - the answer comes later'
+              : 'Out of time - answer at ${game.closesLabel}')
+        : switch ((game.isClosed, game.hasPlayed)) {
       (true, true) =>
         shown
             ? (game.myCorrect == true ? 'You got it right' : 'Not this time')
@@ -1116,7 +1350,7 @@ class _GuessScreenState extends State<GuessScreen>
             ? 'Locked in - back later'
             : 'Locked in - back at ${game.closesLabel}',
       (false, false) => 'Pick one below',
-    };
+          };
 
     final colour = shown && game.hasPlayed
         ? (game.myCorrect == true
@@ -1282,7 +1516,12 @@ class _GuessScreenState extends State<GuessScreen>
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: game.isOpen && !game.hasPlayed && !_sending && !struck
+        onTap:
+            game.isOpen &&
+                !game.hasPlayed &&
+                !_sending &&
+                !struck &&
+                !_outOfTime
             ? () => _guess(index)
             : null,
         child: Container(
