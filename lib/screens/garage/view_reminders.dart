@@ -4,16 +4,28 @@ import 'package:drivelife/api/garage_reminders_service.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/screens/garage/add_reminders.dart';
 import 'package:drivelife/theme/dl_type.dart';
+import 'package:drivelife/utils/reminder_terms.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-/// One of the four slots in The Essentials.
+/// Which of the four a tile is, independent of what it is called.
+///
+/// The two statutory ones are named differently inside and outside
+/// Britain and have been stored under half a dozen spellings over the
+/// years, so nothing here can match on the word. See [ReminderTerms].
+enum _Slot { service, insurance, inspection, tax }
+
 class _Essential {
-  final String type;
+  final _Slot slot;
+
+  /// What it is called where this person is - and, for a new one, the
+  /// word that gets stored and read back out in the push.
+  final String label;
+
   final IconData icon;
 
-  const _Essential(this.type, this.icon);
+  const _Essential(this.slot, this.label, this.icon);
 }
 
 /// Every reminder on one vehicle.
@@ -44,10 +56,20 @@ class RemindersScreen extends StatefulWidget {
   @visibleForTesting
   final ReminderFeed? initialFeed;
 
+  /// Which set of words to use for the two statutory renewals.
+  ///
+  /// Normally worked out from where the owner is. Passed in by tests,
+  /// which have no UserProvider above them - and the international
+  /// words are half as long again as the British ones, so whether four
+  /// tiles still fit is a question only a test can answer.
+  @visibleForTesting
+  final ReminderTerms? terms;
+
   const RemindersScreen({
     super.key,
     required this.garageId,
     this.initialFeed,
+    this.terms,
   });
 
   @override
@@ -78,11 +100,23 @@ class _RemindersScreenState extends State<RemindersScreen> {
   /// MOT or to shop an insurance renewal.
   static const int _soon = 30;
 
-  static const List<_Essential> _essentials = [
-    _Essential('MOT', Icons.fact_check_outlined),
-    _Essential('Insurance', Icons.shield_outlined),
-    _Essential('Service', Icons.build_outlined),
-    _Essential('Road tax', Icons.receipt_long_outlined),
+  /// What this screen calls the two statutory renewals. Fixed for the
+  /// life of the screen: it is a property of where somebody is, and
+  /// that does not change while they are reading one car's dates.
+  late final ReminderTerms _terms = widget.terms ?? ReminderTerms.of(context);
+
+  /// The four every car has, in the order an owner meets them.
+  ///
+  /// Service and insurance first because they are the two that exist
+  /// everywhere and the two most people actually diarise; the
+  /// inspection and the tax after, because they are the pair whose
+  /// name changes with the country and the pair somebody is most
+  /// likely to be looking up a date for rather than tracking.
+  List<_Essential> get _essentials => [
+    const _Essential(_Slot.service, 'Service', Icons.build_outlined),
+    const _Essential(_Slot.insurance, 'Insurance', Icons.shield_outlined),
+    _Essential(_Slot.inspection, _terms.inspection, Icons.fact_check_outlined),
+    _Essential(_Slot.tax, _terms.tax, Icons.receipt_long_outlined),
   ];
 
   // ── State ──────────────────────────────────────────────────────────────────
@@ -167,17 +201,22 @@ class _RemindersScreenState extends State<RemindersScreen> {
   ///
   /// Matched loosely because reminder_type is free text and always has
   /// been: "Insurance Renewal" came from the old dropdown, "insurance"
-  /// from somebody typing it.
-  Map<String, dynamic>? _forEssential(String type) {
-    final wanted = type.toLowerCase();
-
+  /// from somebody typing it, "MOT" or "Inspection" depending on where
+  /// the owner was standing when they added it.
+  Map<String, dynamic>? _forEssential(_Slot slot) {
     for (final r in _open) {
-      final stored = (r['reminder_type'] ?? '').toString().toLowerCase();
+      final stored = (r['reminder_type'] ?? '').toString().trim();
+      final lower = stored.toLowerCase();
 
-      if (stored == wanted) return r;
-      if (wanted == 'insurance' && stored.startsWith('insurance')) return r;
-      if (wanted == 'road tax' && (stored == 'tax' || stored == 'car tax')) {
-        return r;
+      switch (slot) {
+        case _Slot.service:
+          if (lower == 'service') return r;
+        case _Slot.insurance:
+          if (lower.startsWith('insurance')) return r;
+        case _Slot.inspection:
+          if (ReminderTerms.isInspection(stored)) return r;
+        case _Slot.tax:
+          if (ReminderTerms.isTax(stored)) return r;
       }
     }
 
@@ -189,7 +228,7 @@ class _RemindersScreenState extends State<RemindersScreen> {
     final claimed = <String>{};
 
     for (final e in _essentials) {
-      final match = _forEssential(e.type);
+      final match = _forEssential(e.slot);
       if (match != null) claimed.add(match['id'].toString());
     }
 
@@ -408,7 +447,11 @@ class _RemindersScreenState extends State<RemindersScreen> {
   Widget _heroCard(Map<String, dynamic> reminder) {
     final date = _dateOf(reminder);
     final days = date == null ? 0 : _daysUntil(date);
-    final type = (reminder['reminder_type'] ?? 'Reminder').toString();
+    // Through the local word: a reminder stored as "MOT" years ago
+    // still reads as the inspection to somebody now living abroad.
+    final type = _terms.label(
+      (reminder['reminder_type'] ?? 'Reminder').toString(),
+    );
 
     final vehicle = _vehicle;
 
@@ -623,7 +666,7 @@ class _RemindersScreenState extends State<RemindersScreen> {
   }
 
   Widget _essentialTile(_Essential slot) {
-    final reminder = _forEssential(slot.type);
+    final reminder = _forEssential(slot.slot);
 
     if (reminder == null) return _emptyEssential(slot);
 
@@ -656,8 +699,16 @@ class _RemindersScreenState extends State<RemindersScreen> {
                 const SizedBox(width: 9),
                 Expanded(
                   child: Text(
-                    slot.type,
-                    maxLines: 1,
+                    slot.label,
+                    // Two lines, because the words are not all as
+                    // short as "MOT". Half a 390pt phone leaves about
+                    // 115 points for this, and "Registration renewal"
+                    // on one line is "Registration ren..." - the one
+                    // thing on the tile that has to be readable.
+                    // The pair is an IntrinsicHeight row, so a second
+                    // line makes both tiles taller rather than
+                    // overflowing one.
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 14.5,
@@ -743,7 +794,7 @@ class _RemindersScreenState extends State<RemindersScreen> {
 
   Widget _emptyEssential(_Essential slot) {
     return GestureDetector(
-      onTap: () => _openAdd(type: slot.type),
+      onTap: () => _openAdd(type: slot.label),
       // Opaque because this tile is an outline and nothing else: with
       // no painted background, every tap that misses a word would go
       // straight through to the list behind it.
@@ -769,8 +820,8 @@ class _RemindersScreenState extends State<RemindersScreen> {
                   const SizedBox(width: 9),
                   Expanded(
                     child: Text(
-                      slot.type,
-                      maxLines: 1,
+                      slot.label,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 14.5,
@@ -793,13 +844,9 @@ class _RemindersScreenState extends State<RemindersScreen> {
                   color: _ink,
                 ),
               ),
-              const SizedBox(height: 2),
-              const Text(
-                'Never miss a renewal',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12.5, color: _muted),
-              ),
+              // "Never miss a renewal" sat here on all four empty
+              // tiles. Four copies of a line that says nothing the
+              // word above it has not already said.
               const SizedBox(height: 10),
               // scaleDown on a row of two fixed things, because half a
               // narrow phone minus the padding is 126 points and this

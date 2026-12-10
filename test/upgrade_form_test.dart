@@ -6,12 +6,17 @@ import 'package:flutter_test/flutter_test.dart';
 ///
 /// ── WHAT THIS GUARDS ────────────────────────────────────────────────
 ///
-/// The ten area chips are a Wrap, which cannot overflow sideways - but
-/// an individual chip can, and the rest of the form is fixed rows that
-/// can. Run at the widths and text sizes phones come in, with the same
-/// caveat as the other layout tests: flutter test has no real fonts
-/// and measures a glyph as a square em, so it is stricter than a
-/// phone.
+/// The form is fixed rows that can overflow sideways. Run at the widths
+/// and text sizes phones come in, with the same caveat as the other
+/// layout tests: flutter test has no real fonts and measures a glyph as
+/// a square em, so it is stricter than a phone.
+///
+/// The area picker is a dropdown rather than the eleven chips it once
+/// was, and the icons survived that change - they are what makes
+/// "Performance / ECU" and "Audio & tech" tellable apart at a glance.
+/// Both the open menu and the closed field are checked here, because
+/// the closed field is built by a different callback and getting that
+/// wrong shows the right area with no icon, or overflows.
 ///
 /// Also here: the one piece of behaviour on this screen that is not
 /// obvious from reading it. An upgrade filed under a word this app no
@@ -67,30 +72,89 @@ void main() {
     });
   }
 
+  final areaField = find.byType(DropdownButtonFormField<String>);
+
+  Future<void> openAreas(WidgetTester tester) async {
+    await tester.tap(areaField);
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('offers every area, and the points for a photo', (tester) async {
     await draw(tester);
 
-    expect(find.text('Engine'), findsOneWidget);
-    expect(find.text('Performance / ECU'), findsOneWidget);
-    expect(find.text('Audio & tech'), findsOneWidget);
-    expect(find.text('Other'), findsOneWidget);
-
     expect(find.text('+50 pts for your first photo'), findsOneWidget);
+
+    await openAreas(tester);
+
+    // findsWidgets and not findsOneWidget: the closed field keeps a
+    // row per area in an IndexedStack and shows one of them, so each
+    // label is in the tree twice once the menu is open.
+    for (final label in const [
+      'Engine',
+      'Exhaust',
+      'Performance / ECU',
+      'Audio & tech',
+      'Other',
+    ]) {
+      expect(find.text(label), findsWidgets, reason: label);
+    }
+
+    // The icons are the reason the chips were worth keeping.
+    expect(find.byIcon(Icons.tire_repair), findsWidgets);
+    expect(find.byIcon(Icons.bolt), findsWidgets);
   });
 
-  testWidgets('opening on an area preselects it', (tester) async {
+  testWidgets('nothing is chosen for a new upgrade', (tester) async {
+    await draw(tester);
+
+    // The hint is only drawn while the field is empty, so this is the
+    // one assertion that cannot pass with something preselected.
+    expect(find.text('Pick an area'), findsOneWidget);
+  });
+
+  testWidgets('opening on an area preselects it, icon and all', (
+    tester,
+  ) async {
     await draw(tester, initialArea: 'Brakes');
 
-    final chip = tester.widget<AnimatedContainer>(
-      find
-          .ancestor(
-            of: find.text('Brakes'),
-            matching: find.byType(AnimatedContainer),
-          )
-          .first,
+    expect(find.text('Pick an area'), findsNothing);
+
+    // Which of the rows the closed field is showing. Brakes is the
+    // fourth area, and the index is the only place the choice is
+    // visible without opening the menu.
+    final stack = tester.widget<IndexedStack>(
+      find.descendant(of: areaField, matching: find.byType(IndexedStack)),
     );
 
-    expect((chip.decoration as BoxDecoration).color, const Color(0xFF101010));
+    expect(stack.index, 3);
+
+    expect(
+      find.descendant(of: areaField, matching: find.text('Brakes')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: areaField,
+        matching: find.byIcon(Icons.album_outlined),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('picking an area off the menu sticks', (tester) async {
+    await draw(tester);
+    await openAreas(tester);
+
+    await tester.tap(find.text('Suspension').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pick an area'), findsNothing);
+
+    final stack = tester.widget<IndexedStack>(
+      find.descendant(of: areaField, matching: find.byType(IndexedStack)),
+    );
+
+    expect(stack.index, 2);
   });
 
   testWidgets('editing an old category keeps it on the list', (tester) async {
@@ -106,8 +170,9 @@ void main() {
       },
     );
 
-    // The eleventh chip. Without it, saving this upgrade after fixing
-    // a typo would file it as something its owner never chose.
+    // The eleventh row on the dropdown. Without it, saving this
+    // upgrade after fixing a typo would file it as something its owner
+    // never chose.
     expect(find.text('Restoration'), findsOneWidget);
     expect(find.text('Edit upgrade'), findsOneWidget);
 

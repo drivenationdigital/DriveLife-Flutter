@@ -125,8 +125,36 @@ void main() {
 
     expect(find.text('5'), findsOneWidget); // upgrades fitted
     expect(find.text('480'), findsOneWidget); // power
-    expect(find.text('5 of 9 areas modified'), findsOneWidget);
+
+    // Five of the nine areas are touched, said as the four that are
+    // not. The "5 of 9 areas modified" line this used to assert is
+    // gone on purpose: the nine are this app's own division of a car,
+    // so a score out of them read as a mark being given.
     expect(find.text('4 still stock'), findsOneWidget);
+  });
+
+  testWidgets('no score out of nine anywhere on the screen', (tester) async {
+    await draw(tester);
+
+    expect(find.textContaining(RegExp(r'of \d+ areas')), findsNothing);
+    expect(find.textContaining('areas modified'), findsNothing);
+  });
+
+  testWidgets('an area heading is not followed by a count', (tester) async {
+    await draw(
+      tester,
+      with_: <dynamic>[
+        mod('Engine', 'Induction kit'),
+        mod('Engine', 'Cam cover'),
+        mod('Brakes', 'Discs'),
+      ],
+    );
+
+    // The number that used to sit on the right of each heading was
+    // counting the cards directly underneath it.
+    expect(find.text('ENGINE'), findsOneWidget);
+    expect(find.text('2'), findsNothing);
+    expect(find.text('1'), findsNothing);
   });
 
   testWidgets('adds up only the upgrades that claim something', (
@@ -161,7 +189,7 @@ void main() {
 
     // Two upgrades, one area. Letting Other light a segment would turn
     // the bar into a count of upgrades wearing a different hat.
-    expect(find.text('1 of 9 areas modified'), findsOneWidget);
+    expect(find.text('8 still stock'), findsOneWidget);
   });
 
   testWidgets('a factory option is said to be one, not given a gain', (
@@ -209,7 +237,7 @@ void main() {
 
     // Two areas, both of which this app has since renamed rather than
     // dropped - so they count.
-    expect(find.text('2 of 9 areas modified'), findsOneWidget);
+    expect(find.text('7 still stock'), findsOneWidget);
   });
 
   testWidgets('a word we no longer offer keeps its own heading', (
@@ -226,7 +254,7 @@ void main() {
     // Filed under its own name, not folded into Other - and not
     // counted among the nine, because it is not one of them.
     expect(find.text('RESTORATION'), findsOneWidget);
-    expect(find.text('1 of 9 areas modified'), findsOneWidget);
+    expect(find.text('8 still stock'), findsOneWidget);
   });
 
   group('area mapping', () {

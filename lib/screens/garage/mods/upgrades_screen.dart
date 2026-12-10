@@ -296,6 +296,7 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
   Widget _buildSheet() {
     final touched = _touched.length;
     final total = UpgradeAreas.counted.length;
+    final left = total - touched;
     final gained = _gained;
     final bhp = (widget.vehicleBhp ?? '').trim();
 
@@ -363,38 +364,19 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
             ),
           ),
           const SizedBox(height: 18),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '$touched of $total areas modified',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              // Flexible and not a bare Text. At a 1.6 text scale "4
-              // still stock" is wider on its own than the card it sits
-              // in, and a Row gives a non-flexible child every point it
-              // asks for whatever is left.
-              Flexible(
-                child: Text(
-                  '${total - touched} still stock',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    color: Color(0xFF9E9E9E),
-                  ),
-                ),
-              ),
-            ],
+          // The "5 of 9 areas modified" headline that used to sit here
+          // is gone. The nine areas are this app's own division of a
+          // car, not a standard, so a score out of them read as a mark
+          // somebody was being given - and the bar below says the same
+          // thing without putting a number on anybody's build.
+          Text(
+            left == 0 ? 'Nothing left stock' : '$left still stock',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13.5,
+              color: Color(0xFF9E9E9E),
+            ),
           ),
           const SizedBox(height: 10),
           Row(
@@ -486,15 +468,33 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
     );
   }
 
+  /// Which arrangement the list is in.
+  ///
+  /// One track with two positions rather than two separate pills. A
+  /// 48pt capsule filled black is the shape this app uses for something
+  /// to press, so the old pair read as two actions - and they were
+  /// doing it directly above a gold Add upgrade button, which is an
+  /// actual action.
+  ///
+  /// By area is the position it opens in and stays that way. It is the
+  /// only one of the two that answers "what has been done to this car"
+  /// without making somebody read dates, and Timeline is the one you
+  /// go looking for.
   Widget _groupingToggle() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
-      child: Row(
-        children: [
-          Expanded(child: _groupingButton('By area', _Grouping.area)),
-          const SizedBox(width: 10),
-          Expanded(child: _groupingButton('Timeline', _Grouping.timeline)),
-        ],
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: _tile,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          children: [
+            Expanded(child: _groupingButton('By area', _Grouping.area)),
+            Expanded(child: _groupingButton('Timeline', _Grouping.timeline)),
+          ],
+        ),
       ),
     );
   }
@@ -509,21 +509,23 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
         onTap: () => setState(() => _grouping = value),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
-          height: 48,
+          height: 40,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected ? _ink : Colors.white,
+            color: selected ? Colors.white : Colors.transparent,
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: selected ? _ink : _line, width: 1.4),
+            border: Border.all(
+              color: selected ? _line : Colors.transparent,
+            ),
           ),
           child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
               label,
               style: TextStyle(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w700,
-                color: selected ? Colors.white : _ink,
+                fontSize: 14.5,
+                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                color: selected ? _ink : _muted,
               ),
             ),
           ),
@@ -924,27 +926,16 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: DlHeading(
-                    entry.key,
-                    fontSize: 16,
-                    color: _ink,
-                    letterSpacing: 0.8,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                Text(
-                  '${entry.value.length}',
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: _muted,
-                  ),
-                ),
-              ],
+            // The heading alone. The count that used to sit on the
+            // right of it was counting the cards directly underneath
+            // it, which anybody can see.
+            child: DlHeading(
+              entry.key,
+              fontSize: 16,
+              color: _ink,
+              letterSpacing: 0.8,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
           ...entry.value.map((m) => _card(m, showArea: false)),

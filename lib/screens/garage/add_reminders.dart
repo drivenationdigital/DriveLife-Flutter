@@ -2,6 +2,7 @@ import 'package:drivelife/api/garage_reminders_service.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/providers/user_provider.dart';
 import 'package:drivelife/theme/dl_type.dart';
+import 'package:drivelife/utils/reminder_terms.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -9,7 +10,10 @@ import 'package:provider/provider.dart';
 ///
 /// The label is also what gets stored, because reminder_type is free
 /// text on the server and the notification repeats it back to the owner
-/// word for word. So "Road tax" in this list is "Road tax" in the push.
+/// word for word. So "Road tax" in this list is "Road tax" in the push -
+/// and "Inspection", for somebody outside Britain, is Inspection in the
+/// push rather than a British acronym they do not use. See
+/// [ReminderTerms].
 class _ReminderKind {
   final String label;
   final IconData icon;
@@ -37,11 +41,17 @@ class AddReminderScreen extends StatefulWidget {
   /// than asking the question they just answered.
   final String? initialType;
 
+  /// Which set of words to use for the two statutory renewals. Tests
+  /// only; see RemindersScreen.terms.
+  @visibleForTesting
+  final ReminderTerms? terms;
+
   const AddReminderScreen({
     super.key,
     required this.garageId,
     this.reminder,
     this.initialType,
+    this.terms,
   });
 
   @override
@@ -61,21 +71,52 @@ class _AddReminderScreenState extends State<AddReminderScreen> {
 
   static const String _customLabel = 'Custom';
 
+  /// What the two statutory renewals are called where this person is.
+  late final ReminderTerms _terms = widget.terms ?? ReminderTerms.of(context);
+
   /// Neutral icons on purpose.
   ///
-  /// Road tax carried a pound sign in the design. The label is already
-  /// British enough; putting a currency on it would make the screen
-  /// read as a UK screen to somebody taxing a car in euros.
-  static const List<_ReminderKind> _kinds = [
-    _ReminderKind('MOT', Icons.fact_check_outlined),
-    _ReminderKind('Road tax', Icons.receipt_long_outlined),
-    _ReminderKind('Insurance', Icons.shield_outlined),
-    _ReminderKind('Service', Icons.build_outlined),
-    _ReminderKind('Tyres', Icons.tire_repair),
-    _ReminderKind('Warranty', Icons.workspace_premium_outlined),
-    _ReminderKind('Breakdown', Icons.warning_amber_rounded),
-    _ReminderKind(_customLabel, Icons.add),
+  /// Road tax carried a pound sign in the design. Putting a currency on
+  /// it would make the screen read as a UK screen to somebody taxing a
+  /// car in euros - and the label itself no longer says MOT to them
+  /// either.
+  ///
+  /// The first four are in the same order as The Essentials grid on
+  /// the screen before this one. Two screens one tap apart listing the
+  /// same four things in different orders is the kind of thing that
+  /// makes an app feel assembled rather than designed.
+  List<_ReminderKind> get _kinds => [
+    const _ReminderKind('Service', Icons.build_outlined),
+    const _ReminderKind('Insurance', Icons.shield_outlined),
+    _ReminderKind(_terms.inspection, Icons.fact_check_outlined),
+    _ReminderKind(_terms.tax, Icons.receipt_long_outlined),
+    const _ReminderKind('Tyres', Icons.tire_repair),
+    const _ReminderKind('Warranty', Icons.workspace_premium_outlined),
+    const _ReminderKind('Breakdown', Icons.warning_amber_rounded),
+    const _ReminderKind(_customLabel, Icons.add),
   ];
+
+  /// The tile a stored reminder_type belongs on, or null for none.
+  ///
+  /// Not equality. The same slot has been stored as "MOT", "Inspection"
+  /// and plain "tax" depending on when and where it was made, and a
+  /// reminder that comes back as Custom with its own word in a text box
+  /// looks like the app forgot what you picked.
+  String? _kindFor(String stored) {
+    final trimmed = stored.trim();
+
+    if (trimmed.isEmpty) return null;
+
+    if (ReminderTerms.isInspection(trimmed)) return _terms.inspection;
+    if (ReminderTerms.isTax(trimmed)) return _terms.tax;
+    if (trimmed.toLowerCase().startsWith('insurance')) return 'Insurance';
+
+    for (final kind in _kinds) {
+      if (kind.label.toLowerCase() == trimmed.toLowerCase()) return kind.label;
+    }
+
+    return null;
+  }
 
   /// Whole days before the date. 0 is the day itself.
   ///
@@ -137,9 +178,10 @@ class _AddReminderScreenState extends State<AddReminderScreen> {
     if (!_isEdit) {
       final wanted = widget.initialType;
 
-      if (wanted != null && _kinds.any((k) => k.label == wanted)) {
-        _kind = wanted;
-      }
+      // Through the same matcher as a stored one: an empty slot on the
+      // screen before hands over the word IT is showing, and a caller
+      // elsewhere may still hand over "MOT".
+      if (wanted != null) _kind = _kindFor(wanted);
 
       return;
     }
@@ -148,18 +190,11 @@ class _AddReminderScreenState extends State<AddReminderScreen> {
     final stored = (r['reminder_type'] ?? '').toString().trim();
 
     // Reminders made by the old dropdown stored "Insurance Renewal" and
-    // "Other". Neither is a tile, and without this they would come back
-    // as Custom with the word in a text box - which saves fine but
-    // looks like the app forgot what you picked.
-    final matched = _kinds.firstWhere(
-      (k) => k.label.toLowerCase() == stored.toLowerCase(),
-      orElse: () => const _ReminderKind('', Icons.abc),
-    );
+    // "Other", and one made in Britain and opened abroad says "MOT".
+    final matched = _kindFor(stored);
 
-    if (matched.label.isNotEmpty) {
-      _kind = matched.label;
-    } else if (stored.toLowerCase().startsWith('insurance')) {
-      _kind = 'Insurance';
+    if (matched != null) {
+      _kind = matched;
     } else if (stored.isNotEmpty) {
       _kind = _customLabel;
       _customCtrl.text = stored;
@@ -423,22 +458,36 @@ class _AddReminderScreenState extends State<AddReminderScreen> {
                 color: selected ? _gold : _ink,
               ),
               const SizedBox(height: 10),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 5),
-                child: FittedBox(
+              // Flexible, so the FittedBox below has a height to fit
+              // INTO. A Column hands its children unbounded main-axis
+              // room, and a FittedBox with unbounded room never scales
+              // anything down - it just reports its natural size and
+              // the cell overflows by a fraction of a point at a large
+              // text size.
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  child: FittedBox(
                   // scaleDown and not ellipsis. "Breakdown" is 9
                   // characters in a 69pt cell on a small phone, and
                   // "Breakdow..." tells you less than the same word a
                   // point smaller.
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    kind.label,
-                    maxLines: 1,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: selected ? Colors.white : _ink,
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      // Broken at the space rather than left to the
+                      // layout, because a FittedBox hands its child
+                      // unbounded width - so a two-word label never
+                      // wraps, it just shrinks. "Registration renewal"
+                      // on one line in a 70pt cell comes out about six
+                      // points tall; on two it is nearly full size.
+                      kind.label.replaceAll(' ', '\n'),
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: selected ? Colors.white : _ink,
+                      ),
                     ),
                   ),
                 ),

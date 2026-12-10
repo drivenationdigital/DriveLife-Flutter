@@ -1,4 +1,5 @@
 import 'package:drivelife/screens/garage/add_reminders.dart';
+import 'package:drivelife/utils/reminder_terms.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -21,10 +22,22 @@ import 'package:flutter_test/flutter_test.dart';
 /// 360 is most Androids; 430 is a current large iPhone. A chip row that
 /// fits 430 and not 360 is the common mistake, so 360 matters most.
 void main() {
+  /// A type tile, found by its label.
+  ///
+  /// The tiles break a two-word label at the space - a FittedBox hands
+  /// its child unbounded width, so "Registration renewal" on one line
+  /// would shrink to about six points rather than wrap - which means
+  /// the rendered string is not the label. The tile's Semantics label
+  /// is, so a screen reader is unaffected.
+  Finder tile(String label) => find.text(label.replaceAll(' ', '\n'));
+
   Future<void> drawAt(
     WidgetTester tester,
     Size size, {
     double textScale = 1.0,
+    ReminderTerms terms = ReminderTerms.britain,
+    Map<String, dynamic>? editing,
+    String? initialType,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -35,7 +48,12 @@ void main() {
       MaterialApp(
         home: MediaQuery(
           data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
-          child: const AddReminderScreen(garageId: '1'),
+          child: AddReminderScreen(
+            garageId: '1',
+            terms: terms,
+            reminder: editing,
+            initialType: initialType,
+          ),
         ),
       ),
     );
@@ -61,9 +79,9 @@ void main() {
       // Every type is reachable, not just the ones that happened to
       // fit. A tile that renders at zero width would pass the overflow
       // check and still be untappable.
-      expect(find.text('MOT'), findsOneWidget);
-      expect(find.text('Breakdown'), findsOneWidget);
-      expect(find.text('Custom'), findsOneWidget);
+      expect(tile('MOT'), findsOneWidget);
+      expect(tile('Breakdown'), findsOneWidget);
+      expect(tile('Custom'), findsOneWidget);
     });
   }
 
@@ -120,43 +138,117 @@ void main() {
 
     expect(find.text(hint), findsNothing);
 
-    await tester.tap(find.text('Custom'));
+    await tester.tap(tile('Custom'));
     await tester.pumpAndSettle();
 
     expect(find.text(hint), findsOneWidget);
 
     // And goes away again, rather than sitting there holding a value
     // that is no longer what gets saved.
-    await tester.tap(find.text('MOT'));
+    await tester.tap(tile('MOT'));
     await tester.pumpAndSettle();
 
     expect(find.text(hint), findsNothing);
   });
 
-  testWidgets('opening on a type preselects it', (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: AddReminderScreen(garageId: '1', initialType: 'Road tax'),
-      ),
-    );
-
-    await tester.pumpAndSettle();
-
-    // Tapped from an empty Road tax slot in The Essentials, so the
-    // question has already been answered once.
-    final tile = tester.widget<AnimatedContainer>(
+  /// Is the tile carrying [label] the chosen one?
+  bool chosen(WidgetTester tester, String label) {
+    final box = tester.widget<AnimatedContainer>(
       find
-          .ancestor(
-            of: find.text('Road tax'),
-            matching: find.byType(AnimatedContainer),
-          )
+          .ancestor(of: tile(label), matching: find.byType(AnimatedContainer))
           .first,
     );
 
-    expect((tile.decoration as BoxDecoration).color, const Color(0xFF101010));
+    return (box.decoration as BoxDecoration).color == const Color(0xFF101010);
+  }
+
+  testWidgets('opening on a type preselects it', (tester) async {
+    // Tapped from an empty Road tax slot in The Essentials, so the
+    // question has already been answered once.
+    await drawAt(tester, const Size(390, 844), initialType: 'Road tax');
+
+    expect(chosen(tester, 'Road tax'), isTrue);
+  });
+
+  // ── The words that change with the country ────────────────────────
+
+  testWidgets('outside Britain two of the tiles are named differently', (
+    tester,
+  ) async {
+    await drawAt(
+      tester,
+      const Size(390, 844),
+      terms: ReminderTerms.elsewhere,
+    );
+
+    expect(tile('MOT'), findsNothing);
+    expect(tile('Road tax'), findsNothing);
+    expect(tile('Inspection'), findsOneWidget);
+    expect(tile('Registration renewal'), findsOneWidget);
+  });
+
+  for (final size in const [Size(320, 568), Size(360, 640)]) {
+    for (final scale in const [1.0, 1.6]) {
+      testWidgets(
+        'the international words fit at ${size.width.toInt()}pt, scale $scale',
+        (tester) async {
+          await drawAt(
+            tester,
+            size,
+            textScale: scale,
+            terms: ReminderTerms.elsewhere,
+          );
+
+          expect(tester.takeException(), isNull);
+
+          // Built AND laid out: a tile squeezed to nothing passes an
+          // overflow check and cannot be tapped.
+          expect(
+            tester.getSize(tile('Registration renewal')).width,
+            greaterThan(0),
+          );
+        },
+      );
+    }
+  }
+
+  testWidgets('a reminder stored as MOT opens on the inspection tile', (
+    tester,
+  ) async {
+    await drawAt(
+      tester,
+      const Size(390, 844),
+      terms: ReminderTerms.elsewhere,
+      editing: const {
+        'id': 1,
+        'reminder_type': 'MOT',
+        'reminder_date': '2027-03-04',
+        'notes': '',
+        'lead_days': '14,0',
+      },
+    );
+
+    // Not Custom with "MOT" typed into a box, which is what matching
+    // on the visible word would do the moment its owner left Britain.
+    expect(chosen(tester, 'Inspection'), isTrue);
+    expect(find.text('What is it? e.g. Cambelt, Ferry booking'), findsNothing);
+  });
+
+  testWidgets('an old free-text tax reminder still lands on its tile', (
+    tester,
+  ) async {
+    await drawAt(
+      tester,
+      const Size(390, 844),
+      editing: const {
+        'id': 1,
+        'reminder_type': 'Car tax',
+        'reminder_date': '2027-03-04',
+        'notes': '',
+        'lead_days': '14,0',
+      },
+    );
+
+    expect(chosen(tester, 'Road tax'), isTrue);
   });
 }

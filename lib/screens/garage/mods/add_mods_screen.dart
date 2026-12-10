@@ -628,52 +628,77 @@ class _AddModificationScreenState extends State<AddModificationScreen> {
     );
   }
 
-  Widget _areaChip(UpgradeArea area) {
-    final selected = _area == area.label;
+  /// Which part of the car this upgrade touched.
+  ///
+  /// A dropdown, where this used to be eleven chips in a Wrap. The
+  /// chips ran four rows deep on a 360pt screen and more than that at
+  /// a large text size, which pushed the thing somebody actually came
+  /// here to do - name the upgrade - below the fold. It is one choice
+  /// from a fixed list, which is the shape a dropdown is for, and it
+  /// now matches every other field on the form.
+  ///
+  /// THE ICONS STAY, AND NOT ONLY IN THE MENU
+  ///
+  /// They are what makes "Performance / ECU" and "Audio & tech"
+  /// tellable apart without reading, and the closed field shows the
+  /// chosen area's icon as well, so the answer still looks like a part
+  /// of a car rather than a line of text. That is what
+  /// [selectedItemBuilder] is for: without it the closed field would
+  /// render the menu row, which is laid out for the width of the menu
+  /// and overflows the field.
+  Widget _areaPicker(List<UpgradeArea> areas) {
+    // Never hand the field a value that is not on its list.
+    // DropdownButtonFormField asserts on that rather than ignoring it,
+    // and the one way in is a stored mod_type this app has retired -
+    // exactly the row somebody is most likely to be editing.
+    final current = areas.any((a) => a.label == _area) ? _area : null;
 
-    return Semantics(
-      button: true,
-      selected: selected,
-      child: GestureDetector(
-        onTap: () => setState(() => _area = area.label),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(
-            color: selected ? _ink : Colors.white,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: selected ? _ink : _line, width: 1.4),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                area.icon,
-                size: 18,
-                color: selected ? _gold : _ink,
-              ),
-              const SizedBox(width: 8),
-              // Flexible inside a mainAxisSize.min Row: the chip sizes
-              // to its label right up to the point the label is wider
-              // than the screen, and "Performance / ECU" at a large
-              // text size is. Past that it ellipsises instead of
-              // running off the edge.
-              Flexible(
-                child: Text(
-                  area.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: selected ? Colors.white : _ink,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+    return DropdownButtonFormField<String>(
+      initialValue: current,
+      isExpanded: true,
+      dropdownColor: Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      decoration: _field('Pick an area'),
+      icon: const Icon(Icons.keyboard_arrow_down, color: _muted),
+      selectedItemBuilder: (_) =>
+          areas.map((area) => _areaRow(area, tight: true)).toList(),
+      items: areas
+          .map(
+            (area) => DropdownMenuItem<String>(
+              value: area.label,
+              child: _areaRow(area),
+            ),
+          )
+          .toList(),
+      onChanged: (picked) => setState(() => _area = picked),
+    );
+  }
+
+  /// One area, as a row of icon and name.
+  ///
+  /// [tight] is the closed field, where the row has to fit the width of
+  /// the input and the long labels ellipsise. In the open menu there is
+  /// room, and a label that wrapped to two lines there would be easier
+  /// to read than one cut short.
+  Widget _areaRow(UpgradeArea area, {bool tight = false}) {
+    final text = Text(
+      area.label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        fontSize: 15.5,
+        fontWeight: FontWeight.w600,
+        color: _ink,
       ),
+    );
+
+    return Row(
+      mainAxisSize: tight ? MainAxisSize.max : MainAxisSize.min,
+      children: [
+        Icon(area.icon, size: 19, color: _gold),
+        const SizedBox(width: 10),
+        tight ? Expanded(child: text) : Flexible(child: text),
+      ],
     );
   }
 
@@ -778,11 +803,7 @@ class _AddModificationScreenState extends State<AddModificationScreen> {
           _section('Which area?'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: areas.map(_areaChip).toList(),
-            ),
+            child: _areaPicker(areas),
           ),
 
           // ── What ────────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 import 'package:drivelife/api/garage_reminders_service.dart';
 import 'package:drivelife/screens/garage/view_reminders.dart';
+import 'package:drivelife/utils/reminder_terms.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -68,6 +69,7 @@ void main() {
     required Size size,
     double textScale = 1.0,
     ReminderFeed? with_,
+    ReminderTerms terms = ReminderTerms.britain,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -81,6 +83,7 @@ void main() {
           child: RemindersScreen(
             garageId: '1',
             initialFeed: with_ ?? feed,
+            terms: terms,
           ),
         ),
       ),
@@ -109,6 +112,87 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  // "Registration renewal" is twenty characters where "Road tax" is
+  // eight, and half a narrow phone is 126 points. The tiles are the
+  // tightest thing on the screen, so the words that are not British
+  // are the ones most likely to burst them.
+  for (final size in const [Size(320, 568), Size(360, 640)]) {
+    for (final scale in const [1.0, 1.6]) {
+      testWidgets(
+        'the international words fit at ${size.width.toInt()}pt, scale $scale',
+        (tester) async {
+          await draw(
+            tester,
+            size: size,
+            textScale: scale,
+            terms: ReminderTerms.elsewhere,
+          );
+
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  testWidgets('outside Britain the two are called something else', (
+    tester,
+  ) async {
+    await draw(
+      tester,
+      size: const Size(390, 844),
+      terms: ReminderTerms.elsewhere,
+    );
+
+    expect(find.text('MOT'), findsNothing);
+    expect(find.text('Road tax'), findsNothing);
+
+    expect(find.text('Inspection'), findsOneWidget);
+    expect(find.text('Registration renewal'), findsOneWidget);
+  });
+
+  testWidgets('a reminder stored as MOT is still the inspection abroad', (
+    tester,
+  ) async {
+    await draw(
+      tester,
+      size: const Size(390, 844),
+      with_: ReminderFeed(
+        reminders: [reminder('MOT', 24)],
+        vehicle: feed.vehicle,
+      ),
+      terms: ReminderTerms.elsewhere,
+    );
+
+    // Its slot, not the Custom list, and under the local word. The
+    // stored row is untouched - a car MOT'd in Britain has not stopped
+    // being due.
+    expect(find.text('INSPECTION DUE'), findsOneWidget);
+    expect(find.text('EVERYTHING ELSE'), findsNothing);
+    expect(find.text('Not set'), findsNWidgets(3));
+  });
+
+  testWidgets('the four are in a fixed order', (tester) async {
+    await draw(tester, size: const Size(390, 844));
+
+    // Service and insurance first: the two that exist everywhere and
+    // the two most people actually diarise.
+    final order = ['Service', 'Insurance', 'MOT', 'Road tax']
+        .map((label) => tester.getTopLeft(find.text(label).last))
+        .toList();
+
+    expect(order[0].dy, lessThan(order[2].dy)); // top row above bottom
+    expect(order[0].dx, lessThan(order[1].dx)); // service left of insurance
+    expect(order[2].dx, lessThan(order[3].dx)); // inspection left of tax
+  });
+
+  testWidgets('an empty slot does not repeat itself', (tester) async {
+    await draw(tester, size: const Size(390, 844));
+
+    // "Never miss a renewal" sat under all four empty tiles, saying
+    // nothing the word above it had not already said.
+    expect(find.textContaining('Never miss'), findsNothing);
+  });
 
   testWidgets('the soonest reminder is the one at the top', (tester) async {
     await draw(tester, size: const Size(390, 844));
