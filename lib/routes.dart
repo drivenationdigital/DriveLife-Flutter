@@ -1,4 +1,6 @@
 import 'package:drivelife/screens/guess/guess_screen.dart';
+import 'package:drivelife/screens/vote/car_vote_bracket_screen.dart';
+import 'package:drivelife/screens/vote/car_vote_screen.dart';
 import 'package:drivelife/screens/create-post/post_tag_screen.dart';
 import 'package:drivelife/screens/points/points_screen.dart';
 import 'package:drivelife/main.dart';
@@ -97,6 +99,11 @@ class AppRoutes {
   static const String guess = '/guess';
   static const String trivia = '/trivia';
   static const String recap = '/recap';
+
+  /// The car vote. Named rather than pushed directly because a
+  /// notification has to reach it without the router importing a
+  /// screen.
+  static const String carVote = '/car-vote';
 
   static const String editProfile = '/edit-profile';
   static const String manageSocialLinks = '/manage-social-links';
@@ -447,6 +454,16 @@ class AppRoutes {
             initialTab: (guessArgs?['tab'] as num?)?.toInt() ?? 0,
             date: guessArgs?['date'] as String?,
           ),
+        );
+      case carVote:
+        // 'bracket' from the winner notification, which is sent when
+        // the season is over and there is nothing left to vote on.
+        // Anything else opens today's matchups.
+        final voteArgs = settings.arguments as Map<String, dynamic>?;
+        return _slide(
+          voteArgs?['view'] == 'bracket'
+              ? const CarVoteBracketScreen()
+              : const CarVoteScreen(),
         );
       case points:
         return _slide(const PointsScreen());

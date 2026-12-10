@@ -8,6 +8,7 @@ import 'package:drivelife/api/recap_config_api.dart';
 import 'package:drivelife/widgets/home/app_update_tile.dart';
 import 'package:drivelife/widgets/home/watch_strip.dart';
 import 'package:drivelife/api/trivia_api.dart';
+import 'package:drivelife/api/car_vote_api.dart';
 import 'package:drivelife/api/posts_api.dart';
 import 'dart:math' as math;
 
@@ -101,6 +102,15 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   /// Today's puzzle, or null when none is scheduled.
   GuessGame? _guess;
   TriviaGame? _trivia;
+
+  /// The car vote, when one is running.
+  ///
+  /// Null most of the year, and the banner draws nothing then. Not
+  /// part of the Future.wait below on purpose: a season is live for
+  /// about three weeks a year, and making every home open wait on a
+  /// round trip that usually answers "no season" would make the page
+  /// slower in order to show nothing.
+  VoteToday? _vote;
 
   /// Whether there is a recap to offer, and what to call it.
   ///
@@ -199,6 +209,16 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     setState(() => _guess = game);
   }
 
+  /// The car vote, fetched after the panel has drawn rather than
+  /// before it.
+  Future<void> _loadVote() async {
+    final next = await CarVoteAPI.today();
+
+    if (!mounted) return;
+
+    setState(() => _vote = next.hasSeason ? next : null);
+  }
+
   /// Sections held back for now.
   ///
   /// Hidden rather than removed: each is finished, wired and working,
@@ -267,6 +287,11 @@ class YourWeekPanelState extends State<YourWeekPanel> {
       _spots = results[6] as List<RecentSpot>;
       _loading = false;
     });
+
+    // Deliberately not awaited. The panel is already on screen by
+    // now, and the vote banner appears when it lands -- which is the
+    // right trade for something that is absent most of the year.
+    _loadVote();
   }
 
   /// The vehicle the card is about, and its next reminder.
@@ -472,6 +497,135 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   /// Deliberately the loudest thing in the section: gold on black with
   /// the year set large, because it is live for a few weeks a year and
   /// competes with a daily game that is there every day.
+  /// Is there a car vote worth a row on the home page?
+  ///
+  /// Any live season, not only one with something outstanding. That is
+  /// deliberate, and it is a reversal: the first version hid itself
+  /// once both of the day's votes were cast, which also hid the only
+  /// way into the bracket from the home screen. Somebody who has voted
+  /// and wants to see where their car is would have had nowhere to tap.
+  ///
+  /// A season is live for about three weeks a year, so this is not a
+  /// permanent fixture, and the subtitle changes with the state rather
+  /// than saying the same thing every day.
+  /// There is a season worth a line on the home screen.
+  ///
+  /// Not simply "a season exists". The server keeps serving the last
+  /// finished one so the winner survives the night of the final, and
+  /// a season runs about three weeks a year - so without the staleness
+  /// check this tile would carry last year's result for the other
+  /// forty-nine weeks, which is worse than no tile at all.
+  bool get _voteBannerWanted {
+    final season = _vote?.season;
+
+    return season != null && !season.isStale;
+  }
+
+  /// "Two cars are up" -- the car vote, when there is something to do.
+  Widget _voteBanner(ThemeProvider theme) {
+    const gold = Color(0xFFAE9159);
+
+    final vote = _vote;
+    final season = vote?.season;
+
+    if (vote == null || season == null) return const SizedBox.shrink();
+
+    final open = vote.open.length;
+
+    final String title;
+    final String subtitle;
+
+    if (open > 0) {
+      title = open == 1 ? 'One vote today' : '$open votes today';
+      subtitle = 'Head to head. Pick a winner before 8pm.';
+    } else if (season.canEnter) {
+      title = 'Enter your car';
+      subtitle = '${season.entries} in so far. '
+          '${season.size} make the bracket.';
+    } else if (season.winner != null) {
+      title = 'Your car of the year';
+      subtitle = season.winner!.name;
+    } else if (season.isTakingEntries) {
+      title = 'Car vote';
+      subtitle = season.myEntry == null
+          ? 'Entries have closed. The bracket is drawn soon.'
+          : 'You are in. The bracket is drawn soon.';
+    } else if (vote.matchups.isEmpty) {
+      // A rest day. There are two in an 18-day season and they are not
+      // a gap -- a round cannot follow the one that feeds it by a
+      // single day, because a day is a different stretch of real time
+      // in different places.
+      title = 'Car vote';
+      subtitle = 'No vote today. Back tomorrow.';
+    } else {
+      title = 'Car vote';
+      subtitle = 'Voted. The result is in at 8pm.';
+    }
+
+    return Material(
+      color: const Color(0xFF0B0B0B),
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () async {
+          await Navigator.pushNamed(context, AppRoutes.carVote);
+
+          // Coming back from having voted changes what this says, so
+          // it re-reads rather than leaving the old count up.
+          if (mounted) await _loadVote();
+        },
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: gold.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.account_tree_rounded,
+                  color: gold,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DlHeading(
+                      title,
+                      fontSize: 20,
+                      color: Colors.white,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white.withValues(alpha: 0.7),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: gold, size: 26),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _recapBanner(ThemeProvider theme) {
     const gold = Color(0xFFAE9159);
 
@@ -1453,6 +1607,16 @@ class YourWeekPanelState extends State<YourWeekPanel> {
               ],
 
               _playRow(theme),
+
+              // Under the two daily games, not beside them: the vote
+              // is a season rather than a daily, and a third tile in
+              // that row would make all three smaller for something
+              // that is only there a few weeks a year. Draws nothing
+              // at all unless there is something to do.
+              if (_voteBannerWanted) ...[
+                const SizedBox(height: 10),
+                _voteBanner(theme),
+              ],
 
               if (_showSpots && _spots.isNotEmpty) ...[
                 const SizedBox(height: 26),

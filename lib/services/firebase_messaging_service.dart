@@ -666,6 +666,15 @@ class FirebaseMessagingService {
           arguments: {'tab': id == 'leaderboard' ? 1 : 0},
         );
         break;
+      case 'vote-view':
+        // The winner push lands on the bracket, because the season is
+        // over by then and there is nothing to vote on. The daily push
+        // opens today's matchups.
+        nav.pushNamed(
+          AppRoutes.carVote,
+          arguments: {'view': id == 'bracket' ? 'bracket' : 'today'},
+        );
+        break;
       case 'vehicle-view':
         nav.pushNamed(AppRoutes.vehicleDetail, arguments: {'garageId': id});
         break;
