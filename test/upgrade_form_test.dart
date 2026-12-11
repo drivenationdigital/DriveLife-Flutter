@@ -1,4 +1,5 @@
 import 'package:drivelife/screens/garage/mods/add_mods_screen.dart';
+import 'package:drivelife/screens/garage/mods/upgrade_areas.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -11,9 +12,10 @@ import 'package:flutter_test/flutter_test.dart';
 /// layout tests: flutter test has no real fonts and measures a glyph as
 /// a square em, so it is stricter than a phone.
 ///
-/// The area picker is a dropdown rather than the eleven chips it once
-/// was, and the icons survived that change - they are what makes
-/// "Performance / ECU" and "Audio & tech" tellable apart at a glance.
+/// The area picker is a dropdown rather than the chips it once was,
+/// and the icons survived that change - with seventeen areas they are
+/// the only thing that makes a long menu scannable. They are what makes
+/// "Tuning & ECU" and "Audio & tech" tellable apart at a glance.
 /// Both the open menu and the closed field are checked here, because
 /// the closed field is built by a different callback and getting that
 /// wrong shows the right area with no icon, or overflows.
@@ -91,12 +93,36 @@ void main() {
     // label is in the tree twice once the menu is open.
     for (final label in const [
       'Engine',
+      'Tuning & ECU',
+      'Intake & cooling',
       'Exhaust',
-      'Performance / ECU',
-      'Audio & tech',
-      'Other',
+      'Drivetrain & transmission',
     ]) {
       expect(find.text(label), findsWidgets, reason: label);
+    }
+
+    // Seventeen areas do not fit on a phone, so the menu scrolls - and
+    // an area nobody can reach is an area that is not offered. Walked
+    // to the end rather than asserted blind.
+    //
+    // Matched inside the menu's own scrollable: a ListView only builds
+    // what is near the viewport, so "is it a descendant of this" is
+    // also the answer to "has it been scrolled to". The copy of every
+    // label that lives in the closed field's IndexedStack would
+    // otherwise satisfy the finder without the menu moving at all.
+    final menu = find.byType(Scrollable).last;
+
+    for (final label in const [
+      'Safety & track',
+      'Security',
+      'Off-road & utility',
+      'Other',
+    ]) {
+      final row = find.descendant(of: menu, matching: find.text(label));
+
+      await tester.scrollUntilVisible(row, 120, scrollable: menu);
+
+      expect(row, findsWidgets, reason: label);
     }
 
     // The icons are the reason the chips were worth keeping.
@@ -112,21 +138,22 @@ void main() {
     expect(find.text('Pick an area'), findsOneWidget);
   });
 
-  testWidgets('opening on an area preselects it, icon and all', (
-    tester,
-  ) async {
+  testWidgets('opening on an area preselects it, icon and all', (tester) async {
     await draw(tester, initialArea: 'Brakes');
 
     expect(find.text('Pick an area'), findsNothing);
 
-    // Which of the rows the closed field is showing. Brakes is the
-    // fourth area, and the index is the only place the choice is
-    // visible without opening the menu.
+    // Which of the rows the closed field is showing. The index is the
+    // only place the choice is visible without opening the menu, and
+    // it has to follow the list rather than a number typed in here.
     final stack = tester.widget<IndexedStack>(
       find.descendant(of: areaField, matching: find.byType(IndexedStack)),
     );
 
-    expect(stack.index, 3);
+    expect(
+      stack.index,
+      UpgradeAreas.all.indexWhere((a) => a.label == 'Brakes'),
+    );
 
     expect(
       find.descendant(of: areaField, matching: find.text('Brakes')),
@@ -154,7 +181,10 @@ void main() {
       find.descendant(of: areaField, matching: find.byType(IndexedStack)),
     );
 
-    expect(stack.index, 2);
+    expect(
+      stack.index,
+      UpgradeAreas.all.indexWhere((a) => a.label == 'Suspension'),
+    );
   });
 
   testWidgets('editing an old category keeps it on the list', (tester) async {

@@ -98,6 +98,32 @@ void main() {
     });
   }
 
+  testWidgets('the still-stock tiles use the short names', (tester) async {
+    await draw(tester, size: const Size(390, 844));
+
+    await tester.scrollUntilVisible(find.text('STILL STOCK'), 300);
+
+    // Two tiles to a row leaves about 90 points for the words, and a
+    // label that does not fit is CUT rather than throwing - so this
+    // would otherwise go wrong in silence.
+    //
+    // Measuring the fit here would not catch it either: flutter test
+    // has no real fonts and gives every glyph a square em, so even
+    // "Wheels & tyres" is reported as overflowing at a width where a
+    // phone has room to spare. What is checkable is that the tiles ask
+    // for the short name at all - the bound on how long those can get
+    // is asserted in the area mapping group below.
+    expect(find.text('Drivetrain'), findsOneWidget);
+    expect(find.text('Drivetrain & transmission'), findsNothing);
+
+    expect(find.text('Paint & wrap'), findsOneWidget);
+    expect(find.text('Off-road'), findsOneWidget);
+
+    // And an area whose own name is short enough keeps it, so there is
+    // no second vocabulary on screen.
+    expect(find.text('Brakes'), findsWidgets);
+  });
+
   for (final scale in const [1.3, 1.6]) {
     testWidgets('fits at text scale $scale', (tester) async {
       await draw(tester, size: const Size(360, 640), textScale: scale);
@@ -126,14 +152,14 @@ void main() {
     expect(find.text('5'), findsOneWidget); // upgrades fitted
     expect(find.text('480'), findsOneWidget); // power
 
-    // Five of the nine areas are touched, said as the four that are
-    // not. The "5 of 9 areas modified" line this used to assert is
-    // gone on purpose: the nine are this app's own division of a car,
+    // Five of the sixteen areas are touched, said as the eleven that
+    // are not. The "5 of 9 areas modified" line this used to assert is
+    // gone on purpose: the areas are this app's own division of a car,
     // so a score out of them read as a mark being given.
-    expect(find.text('4 still stock'), findsOneWidget);
+    expect(find.text('11 still stock'), findsOneWidget);
   });
 
-  testWidgets('no score out of nine anywhere on the screen', (tester) async {
+  testWidgets('no score out of the areas anywhere on screen', (tester) async {
     await draw(tester);
 
     expect(find.textContaining(RegExp(r'of \d+ areas')), findsNothing);
@@ -157,9 +183,7 @@ void main() {
     expect(find.text('1'), findsNothing);
   });
 
-  testWidgets('adds up only the upgrades that claim something', (
-    tester,
-  ) async {
+  testWidgets('adds up only the upgrades that claim something', (tester) async {
     await draw(tester);
 
     // 12 and 15. The springs, the H-pipe and the handling pack make no
@@ -168,28 +192,22 @@ void main() {
   });
 
   testWidgets('no claims at all shows a dash, not a zero', (tester) async {
-    await draw(
-      tester,
-      with_: <dynamic>[mod('Engine', 'Induction kit')],
-    );
+    await draw(tester, with_: <dynamic>[mod('Engine', 'Induction kit')]);
 
     // "+0 bhp" would be this screen asserting the upgrade did nothing,
     // which nobody told it.
     expect(find.text('-'), findsOneWidget);
   });
 
-  testWidgets('Other is not one of the nine', (tester) async {
+  testWidgets('Other is not one of the counted areas', (tester) async {
     await draw(
       tester,
-      with_: <dynamic>[
-        mod('Engine', 'Induction kit'),
-        mod('Other', 'Tow bar'),
-      ],
+      with_: <dynamic>[mod('Engine', 'Induction kit'), mod('Other', 'Tow bar')],
     );
 
     // Two upgrades, one area. Letting Other light a segment would turn
     // the bar into a count of upgrades wearing a different hat.
-    expect(find.text('8 still stock'), findsOneWidget);
+    expect(find.text('15 still stock'), findsOneWidget);
   });
 
   testWidgets('a factory option is said to be one, not given a gain', (
@@ -202,9 +220,7 @@ void main() {
     expect(find.text('Factory option'), findsOneWidget);
   });
 
-  testWidgets('an upgrade with no photo is offered the points', (
-    tester,
-  ) async {
+  testWidgets('an upgrade with no photo is offered the points', (tester) async {
     await draw(tester);
 
     await tester.scrollUntilVisible(find.text('Steeda H-Pipe'), 250);
@@ -237,7 +253,7 @@ void main() {
 
     // Two areas, both of which this app has since renamed rather than
     // dropped - so they count.
-    expect(find.text('7 still stock'), findsOneWidget);
+    expect(find.text('14 still stock'), findsOneWidget);
   });
 
   testWidgets('a word we no longer offer keeps its own heading', (
@@ -252,22 +268,87 @@ void main() {
     );
 
     // Filed under its own name, not folded into Other - and not
-    // counted among the nine, because it is not one of them.
+    // counted among the areas, because it is not one of them.
     expect(find.text('RESTORATION'), findsOneWidget);
-    expect(find.text('8 still stock'), findsOneWidget);
+    expect(find.text('15 still stock'), findsOneWidget);
   });
 
   group('area mapping', () {
     test('renames only where the new name means the same thing', () {
       expect(UpgradeAreas.canonical('Wheels & Tyres'), 'Wheels & tyres');
       expect(UpgradeAreas.canonical('Electronics'), 'Audio & tech');
+
+      // The two the longer list renamed. Both are the same area under
+      // a better word, which is the only thing that earns a rename.
+      expect(UpgradeAreas.canonical('Performance / ECU'), 'Tuning & ECU');
+      expect(UpgradeAreas.canonical('Exterior'), 'Bodywork & aero');
+
       expect(UpgradeAreas.canonical('Restoration'), 'Restoration');
       expect(UpgradeAreas.canonical('Maintenance'), 'Maintenance');
+
+      // Paint and wrap are split out of the old Exterior rather than
+      // folded into it, so nothing moves an owner's wrap for them.
+      expect(
+        UpgradeAreas.canonical('Paint, wrap & protection'),
+        'Paint, wrap & protection',
+      );
     });
 
-    test('counts the nine and not Other', () {
+    test('the list is the sixteen plus Other', () {
+      expect(UpgradeAreas.counted.length, 16);
+      expect(UpgradeAreas.all.length, 17);
+      expect(UpgradeAreas.all.last.label, 'Other');
+
+      // Every label distinct, and every one of them findable by the
+      // word it is stored as - a duplicate would make one of them
+      // unreachable through find().
+      final labels = UpgradeAreas.all.map((a) => a.label).toSet();
+
+      expect(labels.length, UpgradeAreas.all.length);
+
+      for (final area in UpgradeAreas.all) {
+        expect(UpgradeAreas.find(area.label)?.label, area.label);
+      }
+    });
+
+    test('a short name never loses the end of a word', () {
+      // The Still stock tiles are two to a row and cut what will not
+      // fit. A short name that is itself cut is no better than the
+      // long one, so the rule is that it has to be a whole phrase.
+      for (final area in UpgradeAreas.all) {
+        expect(
+          area.shortLabel.length,
+          lessThanOrEqualTo(16),
+          reason: area.label,
+        );
+        expect(area.shortLabel.trim(), area.shortLabel, reason: area.label);
+        expect(area.shortLabel.endsWith('.'), isFalse, reason: area.label);
+        expect(area.shortLabel, isNotEmpty, reason: area.label);
+      }
+
+      // And where the full name already fits, there is no second word
+      // for it to drift from.
+      expect(UpgradeAreas.other.shortLabel, 'Other');
+      expect(
+        UpgradeAreas.counted.first.shortLabel,
+        UpgradeAreas.counted.first.label,
+      );
+    });
+
+    test('every area has an icon of its own', () {
+      // They are the whole reason a seventeen-row dropdown is
+      // readable: two rows with the same glyph is two rows nobody can
+      // tell apart at a glance.
+      final icons = UpgradeAreas.all.map((a) => a.icon).toSet();
+
+      expect(icons.length, UpgradeAreas.all.length);
+    });
+
+    test('counts the areas and not Other', () {
       expect(UpgradeAreas.isCounted('Engine'), isTrue);
       expect(UpgradeAreas.isCounted('Electronics'), isTrue);
+      expect(UpgradeAreas.isCounted('Exterior'), isTrue);
+      expect(UpgradeAreas.isCounted('Security'), isTrue);
       expect(UpgradeAreas.isCounted('Other'), isFalse);
       expect(UpgradeAreas.isCounted('Restoration'), isFalse);
     });

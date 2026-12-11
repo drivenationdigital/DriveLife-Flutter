@@ -840,7 +840,18 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
     // Only on create. Editing an existing vehicle never scanned
     // anything into that table, so there is nothing to release.
     if (!_isEditMode && _scanMediaIds.isNotEmpty) {
-      payload['temp_media_ids'] = _scanMediaIds.values.join(',');
+      // All but the cover's. Releasing an id tells the server to keep
+      // that image forever, and the cover goes up separately as bytes
+      // - so claiming the scan's copy of it would keep a photograph
+      // nothing points at. Left unclaimed, the temp reaper takes it.
+      final coverPath = _imageFile?.path;
+
+      final keep = _scanMediaIds.entries
+          .where((e) => e.key != coverPath)
+          .map((e) => e.value)
+          .join(',');
+
+      if (keep.isNotEmpty) payload['temp_media_ids'] = keep;
     }
 
     setState(() {
@@ -1903,6 +1914,10 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   }
 
   Future<void> _saveGallery(String garageId) async {
+    // Only on create: in edit mode the cover is already a stored token
+    // and _imageFile is never set.
+    final coverPath = _isEditMode ? null : _imageFile?.path;
+
     for (final image in _galleryRemovals) {
       await GarageAPI.removeGalleryPhoto(garageId: garageId, image: image);
     }
@@ -1910,6 +1925,20 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
     final added = <String>[];
 
     for (final file in _galleryPicks) {
+      // ── THE COVER IS NOT A GALLERY ROW ───────────────────────
+      //
+      // On a new vehicle the first pick becomes the cover, and the
+      // cover travels in the create payload as bytes - so uploading
+      // it here as well put the SAME photograph into Cloudflare
+      // twice, under two different ids. The server's gallery list
+      // puts the cover first and then skips a row whose stored id
+      // matches it, which two ids never do - so every vehicle
+      // created this way opened with its first photograph showing
+      // twice in the slider, and paid for two copies of it.
+      //
+      // By path, because that is what _setImage was handed.
+      if (coverPath != null && file.path == coverPath) continue;
+
       // ── ALREADY UP THERE? USE IT ─────────────────────────────
       //
       // The scan uploads the first couple of picks to Cloudflare to

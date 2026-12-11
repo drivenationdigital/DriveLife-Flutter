@@ -44,9 +44,9 @@ class VoteChart extends StatelessWidget {
 
   /// Tapping a car opens it. The whole point of the vote is that these
   /// are real vehicles with real photographs behind them.
-  final void Function(VoteCar car) onTapCar;
+  final void Function(VoteSubject car) onTapSubject;
 
-  const VoteChart({super.key, required this.bracket, required this.onTapCar});
+  const VoteChart({super.key, required this.bracket, required this.onTapSubject});
 
   static const Color _gold = Color(ThemeProvider.PRIMARY_COLOR_CODE);
   static const Color _ink = Color(0xFF101010);
@@ -226,7 +226,7 @@ class VoteChart extends StatelessWidget {
 
             for (var side = 0; side < 2; side++) {
               final entryId = side == 0 ? m.entryAId : m.entryBId;
-              final car = bracket.car(entryId);
+              final car = bracket.subject(entryId);
 
               final y = leafY[(k * 2) + side];
 
@@ -292,8 +292,8 @@ class VoteChart extends StatelessWidget {
 
   /// The final, in the middle, with the two halves arriving either side.
   Widget _centre(VoteMatchup decider, double centreW) {
-    final a = bracket.car(decider.entryAId);
-    final b = bracket.car(decider.entryBId);
+    final a = bracket.subject(decider.entryAId);
+    final b = bracket.subject(decider.entryBId);
     final winner = bracket.season?.winner;
 
     // Smaller than a leaf, because the middle column is the narrowest
@@ -353,7 +353,7 @@ class VoteChart extends StatelessWidget {
   /// because the whole appeal of a bracket drawn on day one is seeing
   /// the shape of what has not happened yet.
   Widget _avatar(
-    VoteCar? car, {
+    VoteSubject? car, {
     required double size,
     required bool beaten,
     required bool open,
@@ -402,7 +402,7 @@ class VoteChart extends StatelessWidget {
               color: Colors.transparent,
               child: InkWell(
                 borderRadius: radius,
-                onTap: () => onTapCar(car),
+                onTap: () => onTapSubject(car),
                 child: tile,
               ),
             ),

@@ -5,9 +5,14 @@ import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/theme/dl_type.dart';
 import 'package:drivelife/routes.dart';
 import 'package:drivelife/providers/user_provider.dart';
+import 'package:drivelife/services/user_service.dart';
 import 'package:drivelife/screens/garage/add_vehicle_screen.dart';
-import 'package:drivelife/screens/garage/mods/add_mods_screen.dart';
 import 'package:drivelife/screens/garage/mods/upgrades_screen.dart';
+import 'package:drivelife/screens/garage/mods/add_mods_screen.dart';
+import 'package:drivelife/screens/garage/mods/upgrade_areas.dart';
+import 'package:drivelife/screens/garage/add_reminders.dart';
+import 'package:drivelife/utils/reminder_terms.dart';
+import 'package:intl/intl.dart';
 import 'package:drivelife/screens/create-post/create_post_screen.dart';
 import 'package:drivelife/providers/upload_post_provider.dart';
 import 'package:drivelife/api/cloudflare_images.dart';
@@ -28,9 +33,9 @@ import 'package:drivelife/config/feature_flags.dart';
 import 'package:drivelife/models/driving_road.dart';
 import 'package:drivelife/widgets/garage/vehicle_roads_section.dart';
 import 'package:drivelife/widgets/garage/vehicle_share_card.dart';
+import 'package:drivelife/widgets/garage/vehicle_upgrades_tab.dart';
 import 'package:provider/provider.dart';
 import '../../api/garage_api.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 /// The page's black, and the two tones that sit on it.
 ///
@@ -100,7 +105,15 @@ class VehicleCache {
 class VehicleDetailScreen extends StatefulWidget {
   final String garageId;
 
-  const VehicleDetailScreen({super.key, required this.garageId});
+  /// Who follows whom. Injectable only so a test can follow somebody
+  /// without a network; nothing in the app passes it.
+  final UserService? userService;
+
+  const VehicleDetailScreen({
+    super.key,
+    required this.garageId,
+    this.userService,
+  });
 
   @override
   State<VehicleDetailScreen> createState() => _VehicleDetailScreenState();
@@ -117,11 +130,66 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
   bool _liked = false;
   int _likes = 0;
   bool _likeBusy = false;
+
+  /// Whether this person follows the vehicle's OWNER, and whether a
+  /// toggle is in flight.
+  ///
+  /// The owner, not the car. Nothing in the app follows a vehicle, and
+  /// the vehicle payload carries no follow state of any kind - this is
+  /// seeded from the session user's own following list, which is the
+  /// same list the profile screen reads. So following somebody here
+  /// shows as Following on their profile without a reload, and the two
+  /// screens cannot disagree about it.
+  bool _following = false;
+  bool _followBusy = false;
+
+  late final UserService _userService = widget.userService ?? UserService();
   List<dynamic> _mods = [];
   bool _loading = true;
   bool _isFromCache = false;
   late TabController _tabController;
   int _overdueOrDueCount = 0;
+
+  /// The vehicle's reminders, as the server last gave them.
+  ///
+  /// Held rather than counted and thrown away, because the owner's
+  /// panel shows the next one due — its words, its date and its Done
+  /// button — and not only how many there are.
+  List<Map<String, dynamic>> _reminders = const [];
+
+  /// True while a Done tap is with the server.
+  bool _reminderBusy = false;
+
+  /// Whether the ticked items on the profile checklist are open.
+  ///
+  /// Shut by default: the card is there to say what is left, and the
+  /// ticks are a record somebody asks for rather than the answer to
+  /// the question the heading poses.
+  bool _showDoneTasks = false;
+
+  /// MOT or Inspection, tax or registration — whichever pair is the
+  /// right one where this person is. The reminders screen reads the
+  /// same thing, so the card here and the list there cannot disagree.
+  late final ReminderTerms _terms = ReminderTerms.of(context);
+
+  /// Whether the owner is looking at their own car the way everybody
+  /// else sees it.
+  ///
+  /// A flag on this screen rather than a second route: the page, its
+  /// photographs and its reminders are all loaded already, and pushing
+  /// a copy would fetch the lot again to show the same car.
+  bool _publicPreview = false;
+
+  /// Is this the owner, signed in as themselves?
+  bool get _isOwner => isVehiclePublisher();
+
+  /// Should the owner's tools be on screen?
+  ///
+  /// Everything owner-only reads this rather than [_isOwner], so the
+  /// public preview strips the lot — the add-photo chip, long-press to
+  /// delete a photograph, the add tiles in the tabs — in one place
+  /// instead of each tab being told separately to forget who it is.
+  bool get _ownerTools => _isOwner && !_publicPreview;
 
   /// The roads this vehicle has been down.
   ///
@@ -156,6 +224,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
       setState(() {
         _vehicle = cached;
         _readLikes(cached);
+        _readFollowing();
         _loading = false;
         _isFromCache = true;
       });
@@ -176,9 +245,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
   Future<void> _loadRoads() async {
     if (!FeatureFlags.drivingRoads) return;
 
-    final roads = await RoadsAPI.forVehicle(
-      int.tryParse(widget.garageId) ?? 0,
-    );
+    final roads = await RoadsAPI.forVehicle(int.tryParse(widget.garageId) ?? 0);
 
     if (!mounted) return;
 
@@ -205,6 +272,56 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
     _likes = raw is int ? raw : int.tryParse('$raw') ?? 0;
   }
 
+  /// "Ford Mustang Mach 1" - make, model and variant as one car.
+  ///
+  /// One copy, because the build sheet names the car in its heading
+  /// and an upgrade's page names it on the Fitted to card, and two
+  /// screens quoting the same car differently is a bug nobody reports.
+  String get _vehicleName => [
+    _vehicle?['make'],
+    _vehicle?['model'],
+    _vehicle?['variant'],
+  ].whereType<String>().where((p) => p.trim().isNotEmpty).join(' ');
+
+  /// The id of whoever owns this vehicle, or null.
+  ///
+  /// Off the vehicle row, not the owner block: the API builds that block
+  /// from name, handle and avatar and never puts an id in it. Same
+  /// reasoning as _openOwnerProfile, which learnt it the hard way.
+  int? get _ownerId {
+    final id = int.tryParse('${_vehicle?['owner_id'] ?? ''}'.trim());
+
+    return id == null || id <= 0 ? null : id;
+  }
+
+  /// Seeds the follow state from the session user's following list.
+  ///
+  /// Same guard as the likes: an optimistic flip has already moved it,
+  /// and a payload arriving from the cache or a refresh in between
+  /// would snap the button back under the user's finger.
+  void _readFollowing() {
+    if (_followBusy) return;
+
+    final ownerId = _ownerId;
+
+    if (ownerId == null) {
+      _following = false;
+      return;
+    }
+
+    final following = Provider.of<UserProvider>(
+      context,
+      listen: false,
+    ).user?.following;
+
+    // The list holds ids as strings and this one is an int, so they are
+    // compared as numbers rather than as text: "12" and 12 are the same
+    // person, and a stray space in the list would make them not be.
+    _following =
+        following != null &&
+        following.any((id) => int.tryParse(id.trim()) == ownerId);
+  }
+
   Future<void> _loadVehicle() async {
     final vehicle = await GarageAPI.getGarageById(widget.garageId);
     final mods = await GarageAPI.getVehicleMods(widget.garageId);
@@ -218,11 +335,20 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
     }
 
     setState(() {
-      _vehicle = vehicle;
-      _mods = mods ?? [];
+      // A refresh that did not answer leaves the page as it was.
+      //
+      // null is "the call failed", which offline is most of the time,
+      // and this screen opens on its cached copy - so assigning null
+      // here replaced a perfectly good vehicle page with "Vehicle not
+      // found", which reads as the car having been deleted. With
+      // nothing cached there is nothing to keep, and null still falls
+      // through to the not-found state.
+      if (vehicle != null || _vehicle == null) _vehicle = vehicle;
+      _mods = mods ?? _mods;
       _loading = false;
       _isFromCache = false;
       _readLikes(vehicle);
+      _readFollowing();
     });
   }
 
@@ -395,50 +521,120 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
   /// is why it looked like a bug that only affected other people's
   /// vehicles. The total is in the stats row instead, where it reads as a
   /// fact about the car rather than a tally of this button.
-  Widget _buildLikeButton(ThemeProvider theme) {
+  ///
+  /// [compact] is the non-owner's row, where this is the heart and the
+  /// number beside a full-width Follow rather than a button of its own.
+  /// It sheds the word and keeps the count: "Like" would be the only
+  /// label on the row that names its own verb, and the two buttons
+  /// cannot both be the wide one.
+  Widget _buildLikeButton(ThemeProvider theme, {bool compact = false}) {
     final liked = _liked;
+
+    final button = OutlinedButton.icon(
+      // The owner can press it too. It was inert for them, on the
+      // grounds that a self-like inflates the leaderboard — but a
+      // vehicle's likers already counted anybody who liked a POST
+      // tagged to the car, owner included, so the rule only ever
+      // applied to this one button. Being the single like nobody
+      // could cast, it read as a broken button rather than a rule.
+      onPressed: _likeBusy ? null : _toggleLike,
+      icon: Icon(
+        liked ? Icons.favorite : Icons.favorite_border,
+        size: 19,
+        color: liked ? theme.primaryColor : _pageBlack,
+      ),
+      // The count, which is the point of the button for everybody
+      // except the person tapping it. The label used to be just
+      // "Like"/"Liked" — so the number a vehicle had lived nowhere on
+      // its own page, and the owner, who sees this button and cannot
+      // tap it meaningfully, had nothing to read at all.
+      label: Text(
+        compact
+            ? _formatLikes(_likes)
+            : _likes == 0
+            ? (liked ? 'Liked' : 'Like')
+            : '${_formatLikes(_likes)} '
+                  '${_likes == 1 ? 'like' : 'likes'}',
+        // One line. Capped in width, a long count would otherwise
+        // wrap and make this button taller than the one beside it.
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+      ),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: _pageBlack,
+        backgroundColor: Colors.white,
+        // Pinned, so the owner's inert button does not grey itself
+        // out. It is not disabled in the "try again later" sense —
+        // it is a count that happens not to be tappable, and the
+        // default disabled styling makes it look broken.
+        disabledForegroundColor: _pageBlack,
+        disabledBackgroundColor: Colors.white,
+        side: BorderSide(
+          // Gold once liked, and a hairline otherwise. White on white
+          // has no edge of its own, so unlike the dark fill this was
+          // before, it needs the border to read as a button at all.
+          color: liked ? theme.primaryColor : _lightHairline,
+        ),
+        padding: compact
+            ? const EdgeInsets.symmetric(horizontal: 16, vertical: 13)
+            : const EdgeInsets.symmetric(vertical: 13),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+    );
+
+    // Compact takes its width from the number, so a car with four
+    // figures of likes still fits it and Follow takes the rest.
+    return compact ? button : SizedBox(width: double.infinity, child: button);
+  }
+
+  /// Follow the person who owns this vehicle.
+  ///
+  /// ── THE OWNER, NOT THE CAR ─────────────────────────────────────
+  ///
+  /// It sits on a vehicle's page, so what it follows has to be
+  /// unmistakable: there is no such thing as following a vehicle in
+  /// this app, and this follows whoever owns it - the same person whose
+  /// handle is in the hero directly above. That is what the person icon
+  /// is for; the word on its own would be read as following the car.
+  ///
+  /// Goes through the same endpoint and updates the same provider list
+  /// as the button on that person's profile, so the two are one piece
+  /// of state rather than two.
+  ///
+  /// Gold while they are not followed, because it is the thing to do on
+  /// somebody else's car; white with a tick once they are, so the row
+  /// stops shouting at somebody who has already done it.
+  Widget _buildFollowButton(ThemeProvider theme) {
+    final following = _following;
 
     return SizedBox(
       width: double.infinity,
-      child: OutlinedButton.icon(
-        // The owner can press it too. It was inert for them, on the
-        // grounds that a self-like inflates the leaderboard — but a
-        // vehicle'''s likers already counted anybody who liked a POST
-        // tagged to the car, owner included, so the rule only ever
-        // applied to this one button. Being the single like nobody
-        // could cast, it read as a broken button rather than a rule.
-        onPressed: _likeBusy ? null : _toggleLike,
+      child: ElevatedButton.icon(
+        onPressed: _followBusy ? null : _toggleFollow,
         icon: Icon(
-          liked ? Icons.favorite : Icons.favorite_border,
-          size: 19,
-          color: liked ? theme.primaryColor : _pageBlack,
+          following ? Icons.check_rounded : Icons.person_add_alt_1,
+          size: 18,
         ),
-        // The count, which is the point of the button for everybody
-        // except the person tapping it. The label used to be just
-        // "Like"/"Liked" — so the number a vehicle had lived nowhere on
-        // its own page, and the owner, who sees this button and cannot
-        // tap it meaningfully, had nothing to read at all.
         label: Text(
-          _likes == 0
-              ? (liked ? 'Liked' : 'Like')
-              : '${_formatLikes(_likes)} '
-                    '${_likes == 1 ? 'like' : 'likes'}',
+          following ? 'Following' : 'Follow',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
         ),
-        style: OutlinedButton.styleFrom(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: following ? Colors.white : theme.primaryColor,
           foregroundColor: _pageBlack,
-          backgroundColor: Colors.white,
-          // Pinned, so the owner's inert button does not grey itself
-          // out. It is not disabled in the "try again later" sense —
-          // it is a count that happens not to be tappable, and the
-          // default disabled styling makes it look broken.
+          // Pinned, so the half second a toggle is in flight does not
+          // grey out the button that was just pressed - the press
+          // already moved the label, which is the feedback.
+          disabledBackgroundColor: following
+              ? Colors.white
+              : theme.primaryColor,
           disabledForegroundColor: _pageBlack,
-          disabledBackgroundColor: Colors.white,
+          elevation: 0,
           side: BorderSide(
-            // Gold once liked, and a hairline otherwise. White on white
-            // has no edge of its own, so unlike the dark fill this was
-            // before, it needs the border to read as a button at all.
-            color: liked ? theme.primaryColor : _lightHairline,
+            color: following ? _lightHairline : theme.primaryColor,
           ),
           padding: const EdgeInsets.symmetric(vertical: 13),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -522,6 +718,65 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
     }
   }
 
+  /// Follows or unfollows the owner.
+  ///
+  /// Optimistic, like the heart beside it: the endpoint is a toggle and
+  /// a round trip to watch the word change is the difference between a
+  /// button that feels connected and one that feels broken.
+  ///
+  /// The provider list is updated as well as the local flag, because
+  /// that list is what the owner's profile screen reads - without it,
+  /// following somebody here and then opening their page would offer to
+  /// follow them again.
+  Future<void> _toggleFollow() async {
+    final ownerId = _ownerId;
+    final currentUserId = Provider.of<UserProvider>(
+      context,
+      listen: false,
+    ).user?.id;
+
+    if (ownerId == null || currentUserId == null) return;
+
+    // heavyImpact, the same as the button on the profile screen: it is
+    // the same action and should not feel like a different one here.
+    HapticFeedback.heavyImpact();
+
+    final wasFollowing = _following;
+
+    setState(() {
+      _following = !wasFollowing;
+      _followBusy = true;
+    });
+
+    final ok = await _userService.followUser(ownerId, currentUserId);
+
+    if (!mounted) return;
+
+    final provider = Provider.of<UserProvider>(context, listen: false);
+
+    setState(() {
+      _followBusy = false;
+
+      if (!ok) {
+        // Put it back. A failure is not a successful unfollow.
+        _following = wasFollowing;
+      } else if (_following) {
+        provider.addFollowing('$ownerId');
+      } else {
+        provider.removeFollowing('$ownerId');
+      }
+    });
+
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not save that. Try again.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   Future<void> _openEditor() async {
     final result = await NavigationHelper.navigateTo(
       context,
@@ -546,15 +801,11 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
         garageId: widget.garageId,
         mods: _mods,
         onModsChanged: _loadVehicle,
-        isOwner: isVehiclePublisher(),
+        isOwner: _ownerTools,
         // The build sheet names the car and quotes its power. Both
         // live on the vehicle record this screen already has, so they
         // are handed over rather than fetched again.
-        vehicleName: [
-          _vehicle?['make'],
-          _vehicle?['model'],
-          _vehicle?['variant'],
-        ].whereType<String>().where((p) => p.trim().isNotEmpty).join(' '),
+        vehicleName: _vehicleName,
         vehicleBhp: _vehicle?['vehicle_bhp']?.toString(),
       ),
     );
@@ -864,7 +1115,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
                   // the gallery table — the cover is page zero and is
                   // changed by editing the vehicle, not by removing it
                   // here.
-                  onLongPress: isVehiclePublisher()
+                  onLongPress: _ownerTools
                       ? (i) {
                           final token = _photoTokenAt(i);
                           if (token != null) _removeGalleryImage(token);
@@ -872,21 +1123,11 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
                       : null,
                 ),
 
-                // Add photos, in the corner the 1/4 counter used to
-                // hold. It sits level with the dots rather than above
-                // them now — the dots are on the left and this is on
-                // the right, so neither moves the other.
-                if (isVehiclePublisher())
-                  Positioned(
-                    right: 16,
-                    bottom: 14,
-                    child: _AddPhotosButton(
-                      busy: _uploadingGallery,
-                      onTap: _addGalleryPhotos,
-                      accent: theme.primaryColor,
-                    ),
-                  ),
-
+                // The "Add cover photos" chip that used to sit in the
+                // bottom corner has gone. The owner's Photo button
+                // does the same job a few points further down, and two
+                // ways into the same picker on one screen is one more
+                // than the photograph can carry.
                 Positioned(
                   top: top + 8,
                   left: 16,
@@ -1050,16 +1291,53 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
     primaryCar: _vehicle?['primary_car'],
   );
 
-  /// Edit, Upgrades, Reminders — the owner's row.
+  /// The block under the gallery on the public page: the heart with its
+  /// count, and Follow taking the rest of the row — the two things a
+  /// visitor can do about somebody else's car, which are to say they
+  /// like it and to follow the person who built it.
   ///
-  /// Reminders is here because the bell that used to carry it in the header
-  /// has gone. Worth knowing: that bell had an overdue badge, and this
-  /// button does not. Nothing writes a notification when a reminder falls
-  /// due, so until something does, an overdue reminder is only visible to
-  /// somebody who opens this screen and taps through.
-  Widget _buildVehicleActions(ThemeProvider theme) {
-    if (!isVehiclePublisher()) return const SizedBox.shrink();
+  /// Signed out, or on a vehicle with no usable owner id, Follow would
+  /// have nobody to follow, so the like button goes back to being the
+  /// whole row.
+  ///
+  /// The owner never sees this on their own view — their panel is
+  /// [_buildOwnerPanel]. They do see it in the public preview, minus
+  /// Follow: the only person it could follow there is themselves.
+  Widget _buildActionBlock(ThemeProvider theme) {
+    final signedIn =
+        Provider.of<UserProvider>(context, listen: false).user?.id != null;
 
+    if (!signedIn || _ownerId == null || _publicPreview) {
+      return _buildLikeButton(theme);
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: [
+          // Capped rather than left to its own width. The heart takes
+          // the width of the number inside it, and on a 320pt phone at
+          // the largest text setting a five-figure count would leave
+          // Follow with a sliver - this keeps the wide button wide and
+          // shortens the count instead.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.42),
+            child: _buildLikeButton(theme, compact: true),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: _buildFollowButton(theme)),
+        ],
+      ),
+    );
+  }
+
+  /// Edit, Photo, Public — the owner's row.
+  ///
+  /// Upgrades and Reminders have left it: each has a section of its own
+  /// below, with what is actually due or fitted on it rather than a
+  /// button that only says the words. The overdue dot went with them —
+  /// the reminders card itself shows how late a thing is now, in red,
+  /// which is the warning that dot was standing in for.
+  Widget _buildOwnerActions(ThemeProvider theme) {
     return Row(
       children: [
         Expanded(
@@ -1073,34 +1351,763 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
         const SizedBox(width: 8),
         Expanded(
           child: _VehicleAction(
-            icon: Icons.build_outlined,
-            label: 'Upgrades',
+            // Says so while a batch is on its way to Cloudflare. The
+            // chip over the gallery used to carry this and has gone;
+            // without it an upload of six photographs on a phone
+            // connection looked like a button that did nothing.
+            icon: _uploadingGallery
+                ? Icons.cloud_upload_outlined
+                : Icons.add_rounded,
+            label: _uploadingGallery ? 'Uploading' : 'Photo',
             accent: theme.primaryColor,
-            onTap: _openUpgrades,
+            // Inert while one is running: a second picker over the
+            // first batch would have the two racing to write the same
+            // gallery.
+            onTap: _uploadingGallery ? () {} : _addGalleryPhotos,
           ),
         ),
         const SizedBox(width: 8),
         Expanded(
           child: _VehicleAction(
-            icon: Icons.notifications_none_rounded,
-            label: 'Reminders',
+            icon: Icons.visibility_outlined,
+            label: 'Public',
             accent: theme.primaryColor,
-            onTap: _openReminders,
-            // A dot, not the number the old bell carried.
-            //
-            // Kept deliberately against the design, because removing the
-            // bell removed the ONLY warning anybody gets that a reminder is
-            // due: nothing writes a notification when one falls due, so
-            // without this an overdue MOT is visible only to somebody who
-            // opens this screen and taps through on a hunch.
-            //
-            // Delete this line the day reminders reach the notification
-            // feed — that is where it belongs, and the design is right that
-            // a button should not be a status light.
-            alert: _overdueOrDueCount > 0,
+            onTap: () => setState(() => _publicPreview = true),
           ),
         ),
       ],
+    );
+  }
+
+  // ── The owner's panel ──────────────────────────────────────────────
+
+  /// Everything below the hero on the owner's own view: their three
+  /// tools, what is due, what is fitted, and what is still missing.
+  ///
+  /// The tabs are not here. They are what Public shows, because they
+  /// are the public page — a grid of posts and a list of upgrades is
+  /// what a visitor came for, and the owner's own questions are
+  /// "what's due" and "what's left to fill in".
+  Widget _buildOwnerPanel(ThemeProvider theme) {
+    final items = _profileItems();
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildOwnerActions(theme),
+
+          const SizedBox(height: 28),
+          _sectionHeading('Reminders'),
+          const SizedBox(height: 12),
+          _buildNextReminder(theme),
+          const SizedBox(height: 10),
+          _buildPairButtons(
+            theme,
+            leftLabel: 'View all',
+            onLeft: _openReminders,
+            rightLabel: 'Add',
+            onRight: _openAddReminder,
+          ),
+
+          const SizedBox(height: 28),
+          _sectionHeading('Upgrades'),
+          const SizedBox(height: 12),
+          _buildUpgradesSummary(),
+          const SizedBox(height: 10),
+          _buildPairButtons(
+            theme,
+            leftLabel: 'View all',
+            onLeft: _openUpgrades,
+            rightLabel: 'Add',
+            onRight: _openAddUpgrade,
+          ),
+
+          // Gone entirely once all six are ticked, rather than sitting
+          // there saying so. A finished checklist is a permanent
+          // reminder of a job already done.
+          if (items.any((i) => !i.done)) ...[
+            const SizedBox(height: 28),
+            _sectionHeading('Finish your profile'),
+            const SizedBox(height: 12),
+            _buildProfileChecklist(theme, items),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// The strip along the bottom while the owner is previewing.
+  ///
+  /// At the bottom, not the top: the hero runs under the status bar and
+  /// a banner over it would cover the photograph the preview exists to
+  /// show. It is also the only thing on screen saying this is a preview,
+  /// so it stays put rather than scrolling away.
+  Widget _buildPreviewBar(ThemeProvider theme) {
+    return SafeArea(
+      top: false,
+      child: Container(
+        height: 62,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: const BoxDecoration(
+          color: _pageBlack,
+          border: Border(top: BorderSide(color: Color(0xFF242424))),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.visibility_outlined,
+              size: 18,
+              color: Color(0xFF9E9E9E),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'This is what everyone else sees',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFBFBFBF),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            TextButton(
+              onPressed: _leavePreview,
+              style: TextButton.styleFrom(
+                foregroundColor: theme.primaryColor,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              child: const Text(
+                'Done',
+                style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Back to the owner's own view, with the tabs put back to the first
+  /// one so the next preview does not open halfway along.
+  void _leavePreview() {
+    if (!_publicPreview) return;
+
+    _tabController.index = 0;
+    setState(() => _publicPreview = false);
+  }
+
+  Widget _sectionHeading(String text) => DlHeading(
+    text,
+    fontSize: 21,
+    fontWeight: FontWeight.w900,
+    color: _pageBlack,
+  );
+
+  /// The two buttons under a section: see the lot, or add one.
+  Widget _buildPairButtons(
+    ThemeProvider theme, {
+    required String leftLabel,
+    required VoidCallback onLeft,
+    required String rightLabel,
+    required VoidCallback onRight,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: _VehicleAction(
+            icon: null,
+            label: leftLabel,
+            accent: theme.primaryColor,
+            onTap: onLeft,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _VehicleAction(
+            icon: Icons.add_rounded,
+            label: rightLabel,
+            accent: theme.primaryColor,
+            onTap: onRight,
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ── Reminders ──────────────────────────────────────────────────────
+
+  /// Outstanding reminders, soonest first.
+  ///
+  /// Done ones are kept by the server rather than deleted, so they are
+  /// filtered here — the same rule the reminders screen applies, via
+  /// the same shared predicate.
+  List<Map<String, dynamic>> get _openReminderRows {
+    final rows = _reminders.where(ReminderApiService.isOutstanding).toList();
+
+    rows.sort((a, b) {
+      final x = _reminderDate(a);
+      final y = _reminderDate(b);
+
+      if (x == null) return 1;
+      if (y == null) return -1;
+
+      return x.compareTo(y);
+    });
+
+    return rows;
+  }
+
+  static DateTime? _reminderDate(Map<String, dynamic> r) =>
+      DateTime.tryParse((r['reminder_date'] ?? '').toString());
+
+  /// Whole days from today to the due date. Negative is overdue.
+  ///
+  /// Both ends flattened to midnight first: subtracting two DateTimes
+  /// truncates, so something due tomorrow afternoon measured from this
+  /// morning comes out as 0 — "due today" for something that is not.
+  static int _daysUntil(DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    return DateTime(date.year, date.month, date.day).difference(today).inDays;
+  }
+
+  /// The next thing due, with a ring that fills as the year runs out.
+  ///
+  /// Nothing due at all is a card too, not a gap — a vehicle with no
+  /// reminders is the one most in need of being told it could have
+  /// some.
+  Widget _buildNextReminder(ThemeProvider theme) {
+    final next = _openReminderRows.isEmpty ? null : _openReminderRows.first;
+
+    if (next == null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
+        decoration: BoxDecoration(
+          color: _lightPanel,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: const Text(
+          'Nothing due. Add your MOT, tax or insurance and we will '
+          'count down to it.',
+          style: TextStyle(
+            fontSize: 14,
+            height: 1.4,
+            color: _mutedText,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      );
+    }
+
+    final date = _reminderDate(next);
+    final days = date == null ? 0 : _daysUntil(date);
+    final late = days < 0;
+
+    // Through the local word: a reminder stored as "MOT" years ago
+    // still reads as the inspection to somebody now living abroad.
+    final type = _terms.label((next['reminder_type'] ?? 'Reminder').toString());
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+      decoration: BoxDecoration(
+        color: _pageBlack,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 74,
+            height: 74,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                // The stock indicator rather than a painter of our own.
+                // It draws exactly this - a track, an arc from twelve
+                // o'clock, a rounded cap - and it is already on screen
+                // everywhere else in the app.
+                SizedBox.expand(
+                  child: CircularProgressIndicator(
+                    // 0 a year out, full on the day. Overdue pins it
+                    // full and turns it red rather than wrapping round.
+                    value: date == null
+                        ? 0
+                        : (1 - (days / 365)).clamp(0.0, 1.0).toDouble(),
+                    strokeWidth: 6,
+                    strokeCap: StrokeCap.round,
+                    backgroundColor: const Color(0xFF2E2E2E),
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      late ? const Color(0xFFC62828) : theme.primaryColor,
+                    ),
+                  ),
+                ),
+                // scaleDown, because "days late" at a 1.6 text scale
+                // wraps to two lines inside the circle and pushes the
+                // card open.
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        // "Today" on its own: the number and the unit
+                        // are two lines everywhere else, but on the
+                        // day itself that reads "0 / today".
+                        days == 0 ? 'Today' : '${days.abs()}',
+                        style: TextStyle(
+                          fontSize: days == 0 ? 17 : 24,
+                          height: 1.05,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                      if (days != 0)
+                        Text(
+                          _dayUnit(days),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: Color(0xFFBFBFBF),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                DlHeading(
+                  late ? 'Overdue' : 'Next up',
+                  fontSize: 12,
+                  letterSpacing: 1.1,
+                  color: late ? const Color(0xFFEF6C60) : theme.primaryColor,
+                ),
+                const SizedBox(height: 2),
+                DlHeading(
+                  '$type due',
+                  fontSize: 23,
+                  color: Colors.white,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (date != null) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    DateFormat('EEE d MMM yyyy').format(date),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF9E9E9E),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          _DonePill(
+            busy: _reminderBusy,
+            accent: theme.primaryColor,
+            onTap: () => _markReminderDone(next),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _dayUnit(int days) {
+    final n = days.abs();
+
+    if (days < 0) return n == 1 ? 'day late' : 'days late';
+
+    return n == 1 ? 'day' : 'days';
+  }
+
+  /// Tick the next reminder off.
+  ///
+  /// What happens after is the server's decision — a repeating one moves
+  /// on a year and stays in the list, a one-off is put away — so this
+  /// refetches rather than editing the row it has.
+  Future<void> _markReminderDone(Map<String, dynamic> reminder) async {
+    if (_reminderBusy) return;
+
+    final id = '${reminder['id'] ?? ''}'.trim();
+    if (id.isEmpty) return;
+
+    setState(() => _reminderBusy = true);
+
+    try {
+      final repeated = await ReminderApiService.markDone(id);
+      if (!mounted) return;
+
+      if (repeated == null) {
+        _toast('Marking done is not available yet.');
+      } else {
+        _toast(repeated ? 'Done. Moved on a year.' : 'Done.');
+      }
+    } catch (e) {
+      if (mounted) _toast('Could not mark it done.');
+    } finally {
+      if (mounted) setState(() => _reminderBusy = false);
+    }
+
+    await _loadReminderBadge();
+  }
+
+  Future<void> _openAddReminder() async {
+    final result = await NavigationHelper.navigateTo(
+      context,
+      AddReminderScreen(garageId: widget.garageId),
+    );
+
+    if (result != null) await _loadReminderBadge();
+  }
+
+  // ── Upgrades ───────────────────────────────────────────────────────
+
+  /// How many distinct areas of the car have something on them.
+  ///
+  /// Through UpgradeAreas.canonical, so the old stored labels this app
+  /// has been writing for years fold into the area they belong to
+  /// rather than counting as areas of their own.
+  int get _upgradeAreaCount => _mods
+      .map((m) => UpgradeAreas.canonical('${(m as Map)['mod_type'] ?? ''}'))
+      .where((area) => area.isNotEmpty)
+      .toSet()
+      .length;
+
+  Widget _buildUpgradesSummary() {
+    final count = _mods.length;
+    final areas = _upgradeAreaCount;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+      decoration: BoxDecoration(
+        color: _lightPanel,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: count == 0
+          ? const Text(
+              'No upgrades yet. Add the first one and it shows on your '
+              'public page.',
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.4,
+                color: _mutedText,
+                fontWeight: FontWeight.w600,
+              ),
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                DlHeading(
+                  '$count',
+                  fontSize: 40,
+                  fontWeight: FontWeight.w900,
+                  color: _pageBlack,
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        count == 1 ? 'upgrade fitted' : 'upgrades fitted',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: _pageBlack,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        areas == 1
+                            ? 'In 1 area of the car'
+                            : 'Across $areas areas of the car',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          color: _mutedText,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Future<void> _openAddUpgrade() async {
+    final result = await NavigationHelper.navigateTo(
+      context,
+      AddModificationScreen(garageId: widget.garageId),
+    );
+
+    if (result != null) _loadVehicle();
+  }
+
+  // ── Finish your profile ────────────────────────────────────────────
+
+  /// How many cover photographs a vehicle should have before the
+  /// gallery stops looking half-filled.
+  static const int _wantedPhotos = 4;
+
+  /// All six, outstanding ones first, each knowing whether it is done.
+  ///
+  /// Every item carries two labels, because one does not survive being
+  /// ticked: "Add 3 more cover photos" with a tick against it is a
+  /// stale number, not a record of what was added. The done wording is
+  /// what the thing IS once it is there.
+  ///
+  /// Six is fixed — the progress line says "n of 6" — so an item that
+  /// is satisfied stays on the list rather than leaving it.
+  List<_TodoItem> _profileItems() {
+    final photos = _photos.length;
+    final noPhoto = _mods
+        .where((m) => '${(m as Map)['image'] ?? ''}'.trim().isEmpty)
+        .length;
+
+    final items = <_TodoItem>[
+      _TodoItem(
+        done: photos >= _wantedPhotos,
+        todo: photos == _wantedPhotos - 1
+            ? 'Add 1 more cover photo'
+            : 'Add ${_wantedPhotos - photos} more cover photos',
+        doneLabel: '$photos cover photos',
+        onTap: _addGalleryPhotos,
+      ),
+      // One slot, two ways to be unfinished. A car with no upgrades at
+      // all has not satisfied this by having no unphotographed ones —
+      // without the first branch an empty vehicle counted a point for
+      // a job it had not started.
+      _TodoItem(
+        done: _mods.isNotEmpty && noPhoto == 0,
+        todo: _mods.isEmpty
+            ? 'Add your first upgrade'
+            : noPhoto == 1
+            ? 'Add a photo to 1 upgrade'
+            : 'Add photos to $noPhoto upgrades',
+        doneLabel: 'Every upgrade has a photo',
+        onTap: _mods.isEmpty ? _openAddUpgrade : _openUpgrades,
+      ),
+      _TodoItem(
+        done: _openReminderRows.isNotEmpty,
+        todo: 'Add a reminder',
+        doneLabel: 'Reminders set',
+        onTap: _openReminderRows.isEmpty ? _openAddReminder : _openReminders,
+      ),
+      _TodoItem(
+        done: _statValue(_vehicle?['vehicle_bhp']) != '—',
+        todo: 'Add your power figure',
+        doneLabel: '${_statValue(_vehicle?['vehicle_bhp'])} bhp',
+        onTap: _openEditor,
+      ),
+      _TodoItem(
+        done: _statValue(_vehicle?['vehicle_top_speed']) != '—',
+        todo: 'Add your top speed',
+        doneLabel: '${_statValue(_vehicle?['vehicle_top_speed'])} mph',
+        onTap: _openEditor,
+      ),
+      _TodoItem(
+        done: '${_vehicle?['owned_since'] ?? ''}'.trim().isNotEmpty,
+        todo: 'Add when you got it',
+        doneLabel: _ownedSince ?? 'Owned since recorded',
+        onTap: _openEditor,
+      ),
+    ];
+
+    // What is left first, what is done underneath it. The section is
+    // called Finish your profile, so the next thing to do belongs at
+    // the top — but the ticked ones stay visible, because a checklist
+    // that only ever shows the shortfall never shows progress.
+    return [...items.where((i) => !i.done), ...items.where((i) => i.done)];
+  }
+
+  static const List<String> _counts = [
+    'No',
+    'One',
+    'Two',
+    'Three',
+    'Four',
+    'Five',
+    'Six',
+  ];
+
+  Widget _buildProfileChecklist(ThemeProvider theme, List<_TodoItem> items) {
+    final total = items.length;
+    final done = items.where((i) => i.done).length;
+    final left = total - done;
+
+    // What is left, and the finished ones only when they are asked
+    // for. The section is called Finish your profile: the jobs still
+    // to do are the point of it, and three ticked lines above them
+    // push the next one off the card for nothing.
+    //
+    // [_profileItems] has already put the outstanding ones first, so
+    // this is a take, not a sort.
+    final visible = _showDoneTasks ? items : items.take(left).toList();
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 16, 14, 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: _lightHairline),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // The whole line is the switch, not the number alone: a
+          // tappable count beside untappable words is a target nobody
+          // finds. Nothing to show means nothing to tap, and no
+          // chevron offering it.
+          InkWell(
+            onTap: done == 0
+                ? null
+                : () => setState(() => _showDoneTasks = !_showDoneTasks),
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              // Both halves Flexible, not one and a Spacer. At a 1.6
+              // text scale on a 320pt phone "3 of 6 done" and "Three
+              // quick things left" together are wider than the card,
+              // and a Spacer gives the fixed half all the width it
+              // asks for.
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: Text(
+                      '$done of $total done',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: _pageBlack,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      // While they are open the count is on screen
+                      // underneath, so the line says how to put them
+                      // away instead of repeating it.
+                      _showDoneTasks
+                          ? 'Hide done'
+                          : left == 1
+                          ? 'One quick thing left'
+                          : '${_counts[left]} quick things left',
+                      textAlign: TextAlign.right,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        color: _mutedText,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (done > 0)
+                    Icon(
+                      _showDoneTasks
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 20,
+                      color: _mutedText,
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: done / total,
+              minHeight: 6,
+              backgroundColor: const Color(0xFFEDEDED),
+              valueColor: AlwaysStoppedAnimation<Color>(theme.primaryColor),
+            ),
+          ),
+          const SizedBox(height: 4),
+          for (var i = 0; i < visible.length; i++)
+            InkWell(
+              onTap: visible[i].onTap,
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                decoration: BoxDecoration(
+                  border: i == 0
+                      ? null
+                      : const Border(top: BorderSide(color: Color(0xFFEDEDED))),
+                ),
+                child: Row(
+                  children: [
+                    // Filled and ticked, or an empty ring. The tick is
+                    // what carries the state, not the colour alone —
+                    // gold against grey is the kind of difference that
+                    // disappears for somebody who cannot see it.
+                    Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: visible[i].done
+                            ? theme.primaryColor
+                            : Colors.transparent,
+                        border: Border.all(
+                          color: visible[i].done
+                              ? theme.primaryColor
+                              : const Color(0xFFD4D4D4),
+                          width: 1.6,
+                        ),
+                      ),
+                      child: visible[i].done
+                          ? const Icon(
+                              Icons.check_rounded,
+                              size: 14,
+                              color: Colors.white,
+                            )
+                          : null,
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Text(
+                        visible[i].label,
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: visible[i].done
+                              ? FontWeight.w600
+                              : FontWeight.w700,
+                          color: visible[i].done ? _mutedText : _pageBlack,
+                        ),
+                      ),
+                    ),
+                    // Only on what is still to do. A chevron on a
+                    // finished line reads as another job.
+                    if (!visible[i].done)
+                      const Icon(
+                        Icons.chevron_right_rounded,
+                        color: _mutedText,
+                        size: 22,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -1123,6 +2130,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
       final reminders = await ReminderApiService.fetchReminders(
         widget.garageId,
       );
+
+      if (!mounted) return;
+      setState(() => _reminders = reminders);
 
       final today = DateTime.now();
 
@@ -1195,7 +2205,18 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
             : Brightness.dark,
         statusBarBrightness: heroOnScreen ? Brightness.dark : Brightness.light,
       ),
-      child: _buildPage(context),
+      // Back means "leave the preview" while one is open — the arrow on
+      // the photograph, the Android button and the iOS swipe alike.
+      // Catching it here rather than only on the arrow is what stops the
+      // swipe from closing the vehicle entirely from a preview, which is
+      // not what the gesture looked like it would do.
+      child: PopScope(
+        canPop: !(_isOwner && _publicPreview),
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _leavePreview();
+        },
+        child: _buildPage(context),
+      ),
     );
   }
 
@@ -1286,138 +2307,153 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
       // are one of the three buttons below now. Its overdue badge was the
       // only warning anybody got, so see the note on _buildVehicleActions.
       extendBodyBehindAppBar: true,
-      body: NestedScrollView(
-        headerSliverBuilder: (context, innerBoxIsScrolled) {
-          return [
-            SliverToBoxAdapter(
-              child: _buildHero(theme, coverPhoto, hasCoverPhoto),
-            ),
-
-            SliverToBoxAdapter(
+      // The owner's own view: the hero, then what is due, what is
+      // fitted and what is missing. No tabs — those ARE the public
+      // page, and Public is how the owner gets to them.
+      //
+      // A plain scroll view rather than the NestedScrollView below,
+      // because nothing here is a tab body: NestedScrollView exists to
+      // hand one scroll position to several of them.
+      bottomNavigationBar: _isOwner && _publicPreview
+          ? _buildPreviewBar(theme)
+          : null,
+      body: _ownerTools
+          ? SingleChildScrollView(
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+                  _buildHero(theme, coverPhoto, hasCoverPhoto),
+                  _buildOwnerPanel(theme),
+                ],
+              ),
+            )
+          : NestedScrollView(
+              headerSliverBuilder: (context, innerBoxIsScrolled) {
+                return [
+                  SliverToBoxAdapter(
+                    child: _buildHero(theme, coverPhoto, hasCoverPhoto),
+                  ),
+
+                  SliverToBoxAdapter(
                     child: Column(
                       children: [
-                        // Everyone sees it, the owner too. Hiding it from
-                        // the owner meant the like COUNT disappeared along
-                        // with the button — the one person guaranteed to
-                        // care how many a vehicle has was the only one who
-                        // could not see it.
-                        _buildLikeButton(theme),
-                        const SizedBox(height: 12),
-                        _buildVehicleActions(theme),
-                      ],
-                    ),
-                  ),
-                  // The two most recent, as a hook rather than a
-                  // list. A car with thirty roads against it would
-                  // push everything else off the page, and the
-                  // question up here is "does this car get driven",
-                  // not "where" — the tab answers that.
-                  //
-                  // Draws nothing when there are none, so a vehicle
-                  // that has never had a road recorded looks exactly
-                  // as it did.
-                  VehicleRoadsPreview(
-                    roads: _roads,
-                    accent: theme.primaryColor,
-                    onSeeAll: _roadsTab < 0
-                        ? null
-                        : () => _tabController.animateTo(_roadsTab),
-                  ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+                          child: _buildActionBlock(theme),
+                        ),
+                        // The two most recent, as a hook rather than a
+                        // list. A car with thirty roads against it would
+                        // push everything else off the page, and the
+                        // question up here is "does this car get driven",
+                        // not "where" — the tab answers that.
+                        //
+                        // Draws nothing when there are none, so a vehicle
+                        // that has never had a road recorded looks exactly
+                        // as it did.
+                        VehicleRoadsPreview(
+                          roads: _roads,
+                          accent: theme.primaryColor,
+                          onSeeAll: _roadsTab < 0
+                              ? null
+                              : () => _tabController.animateTo(_roadsTab),
+                        ),
 
-                  const SizedBox(height: 18),
-                  // Tabs
-                  Container(
-                    color: Colors.white,
-                    child: TabBar(
-                      controller: _tabController,
-                      labelColor: const Color(0xFF111111),
-                      unselectedLabelColor: Colors.grey.shade500,
-                      // The rule the design draws under the row. It
-                      // was transparent — hidden deliberately while this
-                      // page was black, where a grey line across it
-                      // would have read as a seam. On white it is what
-                      // separates the tabs from the grid beneath them,
-                      // and the gold indicator needs something to sit
-                      // on or it floats.
-                      dividerColor: const Color(0xFFEDEDED),
-                      dividerHeight: 1,
-                      indicatorColor: const Color(0xFFD5B56B),
-                      // Full tab width, not label width. Material 3
-                      // defaults indicatorSize to `label`, so the bar
-                      // hugged the word and three tabs of different
-                      // lengths gave three different-sized indicators —
-                      // which reads as a measurement rather than as a
-                      // selection. `tab` is the Material 2 default and
-                      // what the design draws.
-                      indicatorSize: TabBarIndicatorSize.tab,
-                      indicatorWeight: 3,
-                      // In step with _tabCount and the TabBarView
-                      // below. All three read the same flag.
-                      tabs: [
-                        const Tab(text: 'Posts'),
-                        const Tab(text: 'Upgrades'),
-                        const Tab(text: 'Tags'),
-                        if (FeatureFlags.drivingRoads)
-                          const Tab(text: 'Roads'),
+                        const SizedBox(height: 18),
+                        // Tabs
+                        Container(
+                          color: Colors.white,
+                          child: TabBar(
+                            controller: _tabController,
+                            labelColor: const Color(0xFF111111),
+                            unselectedLabelColor: Colors.grey.shade500,
+                            // The rule the design draws under the row. It
+                            // was transparent — hidden deliberately while this
+                            // page was black, where a grey line across it
+                            // would have read as a seam. On white it is what
+                            // separates the tabs from the grid beneath them,
+                            // and the gold indicator needs something to sit
+                            // on or it floats.
+                            dividerColor: const Color(0xFFEDEDED),
+                            dividerHeight: 1,
+                            indicatorColor: const Color(0xFFD5B56B),
+                            // Full tab width, not label width. Material 3
+                            // defaults indicatorSize to `label`, so the bar
+                            // hugged the word and three tabs of different
+                            // lengths gave three different-sized indicators —
+                            // which reads as a measurement rather than as a
+                            // selection. `tab` is the Material 2 default and
+                            // what the design draws.
+                            indicatorSize: TabBarIndicatorSize.tab,
+                            indicatorWeight: 3,
+                            // In step with _tabCount and the TabBarView
+                            // below. All three read the same flag.
+                            tabs: [
+                              const Tab(text: 'Posts'),
+                              const Tab(text: 'Upgrades'),
+                              const Tab(text: 'Tags'),
+                              if (FeatureFlags.drivingRoads)
+                                const Tab(text: 'Roads'),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                   ),
+                ];
+              },
+              body: TabBarView(
+                controller: _tabController,
+                children: [
+                  _GaragePostsGrid(
+                    garageId: widget.garageId,
+                    tagged: false,
+                    isOwner: _ownerTools,
+                    vehicleName: _vehicleDisplayName(),
+                    // The photograph the page is already showing, so the
+                    // composer's banner is recognisably this car.
+                    vehicleImage: _galleryImages(
+                      coverPhoto ?? '',
+                      hasCoverPhoto,
+                    ).firstWhere((url) => url.isNotEmpty, orElse: () => ''),
+                  ),
+                  VehicleUpgradesTab(
+                    // Keyed for the same reason as the grid: three tab bodies
+                    // sharing one anonymous PageStorage bucket is what made
+                    // swiping between them restore the wrong scroll offset.
+                    key: const PageStorageKey<String>('garage-mods'),
+                    garageId: widget.garageId,
+                    mods: _mods,
+                    onModsChanged: _loadVehicle,
+                    isOwner: _ownerTools,
+                    // For the Fitted to card on an upgrade's own page. A mod
+                    // row knows nothing about the car it is on; this screen
+                    // has both already.
+                    vehicleName: _vehicleName,
+                    ownerHandle: '${_vehicle?['owner']?['username'] ?? ''}'
+                        .trim(),
+                  ),
+                  _GarageTaggedTab(
+                    key: const PageStorageKey<String>('garage-tagged'),
+                    garageId: widget.garageId,
+                    taggingOff: _vehicle?['allow_tagging']?.toString() == '0',
+                    isOwner: _ownerTools,
+                  ),
+                  // Fourth, in step with _tabCount and the Tab list above.
+                  // Presentational: the list is already loaded, so this tab
+                  // costs nothing to open and cannot show something
+                  // different from the preview.
+                  if (FeatureFlags.drivingRoads)
+                    VehicleRoadsList(
+                      // Keyed like the others. Four tab bodies sharing one
+                      // anonymous PageStorage bucket is what made swiping
+                      // between them restore the wrong scroll offset.
+                      key: const PageStorageKey<String>('garage-roads'),
+                      roads: _roads,
+                      accent: theme.primaryColor,
+                    ),
                 ],
               ),
             ),
-          ];
-        },
-        body: TabBarView(
-          controller: _tabController,
-          children: [
-            _GaragePostsGrid(
-              garageId: widget.garageId,
-              tagged: false,
-              isOwner: isVehiclePublisher(),
-              vehicleName: _vehicleDisplayName(),
-              // The photograph the page is already showing, so the
-              // composer's banner is recognisably this car.
-              vehicleImage: _galleryImages(
-                coverPhoto ?? '',
-                hasCoverPhoto,
-              ).firstWhere((url) => url.isNotEmpty, orElse: () => ''),
-            ),
-            GarageModsList(
-              // Keyed for the same reason as the grid: three tab bodies
-              // sharing one anonymous PageStorage bucket is what made
-              // swiping between them restore the wrong scroll offset.
-              key: const PageStorageKey<String>('garage-mods'),
-              garageId: widget.garageId,
-              mods: _mods,
-              onModsChanged: _loadVehicle,
-              isOwner: isVehiclePublisher(),
-            ),
-            _GarageTaggedTab(
-              key: const PageStorageKey<String>('garage-tagged'),
-              garageId: widget.garageId,
-              taggingOff: _vehicle?['allow_tagging']?.toString() == '0',
-              isOwner: isVehiclePublisher(),
-            ),
-            // Fourth, in step with _tabCount and the Tab list above.
-            // Presentational: the list is already loaded, so this tab
-            // costs nothing to open and cannot show something
-            // different from the preview.
-            if (FeatureFlags.drivingRoads)
-              VehicleRoadsList(
-                // Keyed like the others. Four tab bodies sharing one
-                // anonymous PageStorage bucket is what made swiping
-                // between them restore the wrong scroll offset.
-                key: const PageStorageKey<String>('garage-roads'),
-                roads: _roads,
-                accent: theme.primaryColor,
-              ),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -2042,233 +3078,6 @@ class _DashedRectPainter extends CustomPainter {
   bool shouldRepaint(covariant _DashedRectPainter oldDelegate) => false;
 }
 
-class GarageModsList extends StatefulWidget {
-  final String garageId;
-  final List<dynamic> mods;
-  final VoidCallback onModsChanged;
-  final bool isOwner;
-  final bool showEditActions;
-
-  const GarageModsList({
-    super.key,
-    required this.garageId,
-    required this.mods,
-    required this.onModsChanged,
-    required this.isOwner,
-    this.showEditActions = false,
-  });
-
-  @override
-  State<GarageModsList> createState() => _GarageModsListState();
-}
-
-class _GarageModsListState extends State<GarageModsList>
-    with AutomaticKeepAliveClientMixin {
-  /// Kept alive so the list holds its scroll offset across tab swipes.
-  ///
-  /// Nothing to refetch here — the mods arrive from the screen above —
-  /// but without this the ListView is rebuilt from the top every time.
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-
-    if (widget.mods.isEmpty) {
-      // Scrollable, not a bare Center. This is a NestedScrollView body:
-      // if the visible tab has no inner scrollable, the outer header has
-      // nothing to drive it and a page already scrolled down cannot be
-      // scrolled back up — which is what swiping onto an empty tab did.
-      return ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: const [
-          SizedBox(height: 48),
-          Center(
-            child: Text(
-              'No upgrades added yet',
-              style: TextStyle(color: _mutedText),
-            ),
-          ),
-        ],
-      );
-    }
-
-    // Group mods by type
-    final grouped = <String, List<dynamic>>{};
-    for (final mod in widget.mods) {
-      final type = mod['mod_type'] ?? 'Other';
-      grouped.putIfAbsent(type, () => []).add(mod);
-    }
-
-    return ListView.builder(
-      key: PageStorageKey<String>('garage-mods-${widget.garageId}'),
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(16),
-      itemCount: grouped.length,
-      itemBuilder: (context, index) {
-        final type = grouped.keys.elementAt(index);
-        final typeMods = grouped[type]!;
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    // Guarded: an empty mod_type would make type[0] a
-                    // RangeError, and the grouping above happily creates
-                    // an '' key because '' is not null and so survives
-                    // the ?? 'Other'.
-                    type.isEmpty
-                        ? 'Other'
-                        : type[0].toUpperCase() + type.substring(1),
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF111111),
-                    ),
-                  ),
-                  Text(
-                    '${typeMods.length} upgrade${typeMods.length > 1 ? 's' : ''}',
-                    style: const TextStyle(fontSize: 14, color: _mutedText),
-                  ),
-                ],
-              ),
-            ),
-            ...typeMods.map(
-              (mod) =>
-                  _buildModCard(mod, widget.isOwner && widget.showEditActions),
-            ),
-            const SizedBox(height: 16),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildModCard(Map<String, dynamic> mod, bool isOwner) {
-    final hasImage = mod['image'] != null && mod['image'].isNotEmpty;
-
-    return GestureDetector(
-      onTap: () async {
-        // IF GARAGE OWNER, ALLOW EDITING
-        if (!isOwner) return;
-
-        final result = await NavigationHelper.navigateTo(
-          context,
-          AddModificationScreen(garageId: widget.garageId, mod: mod),
-        );
-
-        if (result != null) {
-          widget.onModsChanged();
-        }
-      },
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(12),
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: _lightPanel,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: _lightHairline),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              mod['title'] ?? '',
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF111111),
-              ),
-            ),
-            if (mod['description'] != null &&
-                mod['description'].isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                mod['description'],
-                style: const TextStyle(fontSize: 14, color: _mutedText),
-              ),
-            ],
-            if (hasImage) ...[
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: CachedNetworkImage(
-                  imageUrl: mod['image'],
-                  height: 120,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  placeholder: (context, url) => Container(
-                    height: 120,
-                    color: _lightPanel,
-                    child: const Center(
-                      child: SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                  ),
-                  errorWidget: (context, url, error) => const SizedBox.shrink(),
-                ),
-              ),
-            ],
-            if (mod['product_link'] != null &&
-                mod['product_link'].isNotEmpty) ...[
-              const SizedBox(height: 8),
-              InkWell(
-                onTap: () async {
-                  final url = Uri.parse(mod['product_link']);
-                  if (await canLaunchUrl(url)) {
-                    await launchUrl(url, mode: LaunchMode.externalApplication);
-                  }
-                },
-                child: Row(
-                  children: [
-                    Icon(Icons.link, size: 16, color: Colors.blue.shade700),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        'Product Link',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: Colors.blue.shade700,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-
-            if (isOwner && widget.showEditActions) ...[
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  'Tap to edit',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: _mutedText,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// A round translucent button floating on the cover photo.
 class _HeroButton extends StatelessWidget {
   final IconData icon;
@@ -2373,20 +3182,19 @@ class _HeroStat extends StatelessWidget {
 
 /// Edit / Upgrades / Reminders.
 class _VehicleAction extends StatelessWidget {
-  final IconData icon;
+  /// Null for a button that is only a word. "View all" with a glyph in
+  /// front of it reads as a third thing to choose between rather than
+  /// as the plain half of a pair.
+  final IconData? icon;
   final String label;
   final Color accent;
   final VoidCallback onTap;
 
-  /// Draws a dot on the icon. See the note at the Reminders call site.
-  final bool alert;
-
   const _VehicleAction({
-    required this.icon,
+    this.icon,
     required this.label,
     required this.accent,
     required this.onTap,
-    this.alert = false,
   });
 
   @override
@@ -2414,26 +3222,10 @@ class _VehicleAction extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Icon(icon, size: 16, color: accent),
-                  if (alert)
-                    Positioned(
-                      top: -2,
-                      right: -3,
-                      child: Container(
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFE53935),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(width: 6),
+              if (icon != null) ...[
+                Icon(icon, size: 16, color: accent),
+                const SizedBox(width: 6),
+              ],
               Flexible(
                 child: Text(
                   label,
@@ -2461,57 +3253,82 @@ class _VehicleAction extends StatelessWidget {
   }
 }
 
-/// "Add photos", over the gallery, for the vehicle's owner.
-///
-/// A chip rather than a bare icon: the gesture is not guessable from a
-/// plus on a photograph, and this is the only way into the gallery from
-/// the vehicle's own page.
-class _AddPhotosButton extends StatelessWidget {
-  final bool busy;
-  final VoidCallback onTap;
-  final Color accent;
+/// One line on the owner's checklist, done or not, and the tap that
+/// either finishes it or opens what it refers to.
+class _TodoItem {
+  final bool done;
 
-  const _AddPhotosButton({
-    required this.busy,
+  /// What to do, while it is outstanding.
+  final String todo;
+
+  /// What it is, once it is there. See [_VehicleDetailScreenState._profileItems]
+  /// for why the two cannot be one string.
+  final String doneLabel;
+
+  final VoidCallback onTap;
+
+  const _TodoItem({
+    required this.done,
+    required this.todo,
+    required this.doneLabel,
     required this.onTap,
+  });
+
+  String get label => done ? doneLabel : todo;
+}
+
+/// The gold tick on the next-reminder card.
+///
+/// Its own widget only so the spinner can take the tick's place without
+/// the pill changing width mid-tap, which is what a Row of two children
+/// swapped for one does.
+class _DonePill extends StatelessWidget {
+  final bool busy;
+  final Color accent;
+  final VoidCallback onTap;
+
+  const _DonePill({
+    required this.busy,
     required this.accent,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.black.withValues(alpha: 0.55),
-      borderRadius: BorderRadius.circular(16),
+      color: busy ? accent.withValues(alpha: 0.5) : accent,
+      borderRadius: BorderRadius.circular(22),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        // Not while an upload is running. Tapping again would start a
-        // second picker over the first batch, and the two would race to
-        // write the same gallery.
         onTap: busy ? null : onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.center,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (busy)
-                SizedBox(
-                  width: 13,
-                  height: 13,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: accent,
-                  ),
-                )
-              else
-                Icon(Icons.add_a_photo_outlined, size: 14, color: accent),
-              const SizedBox(width: 7),
-              Text(
-                busy ? 'Uploading' : 'Add cover photos',
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  height: 1,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
+              SizedBox(
+                width: 18,
+                height: 18,
+                child: busy
+                    ? const CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: _pageBlack,
+                      )
+                    : const Icon(
+                        Icons.check_rounded,
+                        size: 18,
+                        color: _pageBlack,
+                      ),
+              ),
+              const SizedBox(width: 6),
+              const Text(
+                'Done',
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800,
+                  color: _pageBlack,
                 ),
               ),
             ],

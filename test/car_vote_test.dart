@@ -31,14 +31,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   // ── Fixtures ──────────────────────────────────────────────────────
 
-  VoteCar car(
+  VoteSubject car(
     int id,
     String name, {
     int? seed,
     String owner = 'Sam',
     int half = 1,
   }) {
-    return VoteCar(
+    return VoteSubject(
       id: id,
       garageId: id * 10,
       name: name,
@@ -54,14 +54,38 @@ void main() {
     );
   }
 
+  /// One photograph in the field: a post plus which image of it is in.
+  VoteSubject photo(
+    int id,
+    String name, {
+    int? seed,
+    String owner = 'Sam',
+    int half = 1,
+  }) {
+    return VoteSubject(
+      id: id,
+      kind: 'post',
+      postId: id * 10,
+      mediaId: (id * 10) + 1,
+      name: name,
+      // A photograph has neither, and the card must not invent them.
+      variant: '',
+      year: '',
+      photo: '',
+      owner: owner,
+      seed: seed,
+      half: half,
+    );
+  }
+
   VoteMatchup matchup({
     int id = 1,
     int half = 1,
     int round = 1,
     int slot = 1,
     String date = '2026-12-10',
-    VoteCar? a,
-    VoteCar? b,
+    VoteSubject? a,
+    VoteSubject? b,
     String status = 'open',
     int? myVote,
     bool revealed = false,
@@ -79,8 +103,8 @@ void main() {
       voteDate: date,
       isFinal: isFinal,
       status: status,
-      carA: a,
-      carB: b,
+      entryA: a,
+      entryB: b,
       entryAId: a?.id,
       entryBId: b?.id,
       myVote: myVote,
@@ -98,13 +122,17 @@ void main() {
     String status = 'running',
     bool entriesOpen = false,
     VoteEntry? mine,
-    VoteCar? winner,
+    VoteSubject? winner,
     int entries = 48,
     String? endsOn,
+    String kind = 'car',
   }) {
     return VoteSeason(
       id: 1,
-      title: 'DriveLife Car of the Year 2026',
+      title: kind == 'post'
+          ? 'DriveLife Photo of the Year 2026'
+          : 'DriveLife Car of the Year 2026',
+      kind: kind,
       status: status,
       size: 32,
       startsOn: '2026-12-10',
@@ -491,7 +519,7 @@ void main() {
             id: 7,
             garageId: 70,
             status: 'pending',
-            car: supra,
+            subject: supra,
           ),
         ),
         matchups: const [],
@@ -562,7 +590,7 @@ void main() {
   // ── The bracket screen ────────────────────────────────────────────
 
   VoteBracket bracket() {
-    final cars = <int, VoteCar>{
+    final subjects = <int, VoteSubject>{
       supra.id: supra,
       rx7.id: rx7,
       e30.id: e30,
@@ -571,7 +599,7 @@ void main() {
 
     return VoteBracket(
       season: season(),
-      cars: cars,
+      subjects: subjects,
       matchups: [
         matchup(
           id: 1,
@@ -722,7 +750,7 @@ void main() {
   /// and a two-round stub would not exercise the column division that
   /// is the whole reason it can overflow.
   VoteBracket fullBracket({int settledRounds = 1}) {
-    final cars = <int, VoteCar>{};
+    final subjects = <int, VoteSubject>{};
     final matchups = <VoteMatchup>[];
     var id = 1;
 
@@ -734,8 +762,8 @@ void main() {
         final aId = (half * 1000) + (slot * 2);
         final bId = (half * 1000) + (slot * 2) + 1;
 
-        cars[aId] = car(aId, 'Car $aId', seed: slot, half: half);
-        cars[bId] = car(bId, 'Car $bId', seed: 33 - slot, half: half);
+        subjects[aId] = car(aId, 'Car $aId', seed: slot, half: half);
+        subjects[bId] = car(bId, 'Car $bId', seed: 33 - slot, half: half);
 
         final done = settledRounds >= 1;
 
@@ -745,8 +773,8 @@ void main() {
             half: half,
             round: 1,
             slot: slot,
-            a: cars[aId],
-            b: cars[bId],
+            a: subjects[aId],
+            b: subjects[bId],
             status: done ? 'closed' : 'open',
             revealed: done,
             settled: done,
@@ -779,8 +807,8 @@ void main() {
               round: round,
               slot: slot,
               date: '2026-12-${(10 + round).toString().padLeft(2, '0')}',
-              a: known ? cars[aId] : null,
-              b: known ? cars[bId] : null,
+              a: known ? subjects[aId] : null,
+              b: known ? subjects[bId] : null,
               status: known ? (done ? 'closed' : 'open') : 'pending',
               revealed: done,
               settled: done,
@@ -807,7 +835,7 @@ void main() {
       ),
     );
 
-    return VoteBracket(season: season(), cars: cars, matchups: matchups);
+    return VoteBracket(season: season(), subjects: subjects, matchups: matchups);
   }
 
   Future<void> drawChart(
@@ -815,7 +843,7 @@ void main() {
     Size size = const Size(390, 844),
     double textScale = 1.0,
     VoteBracket? state,
-    void Function(VoteCar)? onTap,
+    void Function(VoteSubject)? onTap,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -829,7 +857,7 @@ void main() {
           child: Scaffold(
             body: VoteChart(
               bracket: state ?? fullBracket(),
-              onTapCar: onTap ?? (_) {},
+              onTapSubject: onTap ?? (_) {},
             ),
           ),
         ),
@@ -932,7 +960,7 @@ void main() {
   });
 
   testWidgets('tapping a car on the chart opens it', (tester) async {
-    VoteCar? tapped;
+    VoteSubject? tapped;
 
     await drawChart(tester, onTap: (c) => tapped = c);
 
@@ -1054,15 +1082,15 @@ void main() {
   /// shows both without a page of fixture.
   List<VoteStanding> standings() {
     return [
-      VoteStanding(label: 'Winner', cars: [car(1, 'Toyota Supra', seed: 1)]),
-      VoteStanding(label: 'Runner-up', cars: [car(2, 'Mazda RX-7', seed: 2)]),
+      VoteStanding(label: 'Winner', subjects: [car(1, 'Toyota Supra', seed: 1)]),
+      VoteStanding(label: 'Runner-up', subjects: [car(2, 'Mazda RX-7', seed: 2)]),
       VoteStanding(
         label: 'Last 4',
-        cars: [car(3, 'BMW E30 M3', seed: 3), car(4, 'Nissan S15', seed: 4)],
+        subjects: [car(3, 'BMW E30 M3', seed: 3), car(4, 'Nissan S15', seed: 4)],
       ),
       VoteStanding(
         label: 'Last 8',
-        cars: [
+        subjects: [
           car(5, 'Honda Civic Type R', seed: 5),
           car(6, 'Ford Focus RS', seed: 6),
           car(7, 'Subaru Impreza', seed: 7),
@@ -1186,7 +1214,7 @@ void main() {
       tester,
       state: VoteBracket(
         season: base.season,
-        cars: base.cars,
+        subjects: base.subjects,
         matchups: base.matchups,
         standings: standings(),
       ),
@@ -1230,7 +1258,7 @@ void main() {
       tester,
       state: VoteBracket(
         season: base.season,
-        cars: base.cars,
+        subjects: base.subjects,
         matchups: [
           matchup(
             id: 1,
@@ -1386,7 +1414,7 @@ void main() {
   // ── The model ─────────────────────────────────────────────────────
 
   test('a car with no year or variant has no subtitle junk', () {
-    const bare = VoteCar(
+    const bare = VoteSubject(
       id: 1,
       garageId: 2,
       name: 'Mini',
@@ -1457,5 +1485,275 @@ void main() {
 
   test('the bracket finds its final', () {
     expect(bracket().finalMatchup?.id, 31);
+  });
+
+  // ── Photo seasons ─────────────────────────────────────────────────
+  //
+  // The same bracket, voted on the same way, with photographs in it
+  // instead of cars. So almost everything below is about WORDING and
+  // about where a tap goes, because nothing else is meant to differ -
+  // and a difference anywhere else is the mess this was built to
+  // avoid.
+
+  group('photo seasons', () {
+    test('the nouns come from one place', () {
+      expect(VoteWords.cars.one, 'car');
+      expect(VoteWords.cars.many, 'cars');
+      expect(VoteWords.photos.one, 'photo');
+      expect(VoteWords.photos.many, 'photos');
+      expect(VoteWords.photos.oneUpper, 'Photo');
+      expect(VoteWords.photos.which, 'Which photo?');
+      expect(VoteWords.photos.joint(3), '3 photos, joint');
+      expect(VoteWords.cars.joint(3), '3 cars, joint');
+    });
+
+    test('an unknown kind is a car season', () {
+      expect(VoteWords.of(null).isPhotos, isFalse);
+      expect(VoteWords.of('').isPhotos, isFalse);
+      expect(VoteWords.of('banana').isPhotos, isFalse);
+      expect(VoteWords.of('post').isPhotos, isTrue);
+    });
+
+    test('a season carries its kind through', () {
+      final s = VoteSeason.fromMap(const {
+        'id': 1,
+        'title': 'Photo of the Year',
+        'kind': 'post',
+        'status': 'running',
+        'size': 32,
+      });
+
+      expect(s.isPhotoSeason, isTrue);
+      expect(s.words.one, 'photo');
+    });
+
+    test('a season from before the column is a car season', () {
+      final s = VoteSeason.fromMap(const {
+        'id': 1,
+        'title': 'Car of the Year',
+        'status': 'running',
+        'size': 32,
+      });
+
+      expect(s.isPhotoSeason, isFalse);
+      expect(s.words.one, 'car');
+    });
+
+    test('an entry says which it is, and where it goes', () {
+      final subject = VoteSubject.fromMap(const {
+        'id': 11,
+        'kind': 'post',
+        'garage_id': 0,
+        'post_id': 701,
+        'media_id': 801,
+        'name': 'Golden hour at Goodwood',
+        'variant': '',
+        'year': '',
+        'photo': '',
+        'owner': 'Dana',
+        'seed': 3,
+      });
+
+      expect(subject.isPhoto, isTrue);
+      expect(subject.postId, 701);
+      expect(subject.mediaId, 801);
+      expect(subject.opens, isTrue);
+
+      // The card is a photograph, so there is nothing for a car's
+      // subtitle to say.
+      expect(subject.subtitle, '');
+    });
+
+    test('a car entry is unchanged by any of it', () {
+      final subject = VoteSubject.fromMap(const {
+        'id': 12,
+        'garage_id': 900,
+        'name': 'Toyota Supra',
+        'variant': 'GR',
+        'year': '2019',
+        'photo': '',
+        'owner': 'Sam',
+      });
+
+      expect(subject.isPhoto, isFalse);
+      expect(subject.garageId, 900);
+      expect(subject.opens, isTrue);
+      expect(subject.subtitle, '2019 · GR');
+    });
+
+    test('an entry whose target has gone is not tappable', () {
+      const orphanPhoto = VoteSubject(
+        id: 1,
+        kind: 'post',
+        name: 'A photo',
+        variant: '',
+        year: '',
+        photo: '',
+        owner: '',
+      );
+
+      const orphanCar = VoteSubject(
+        id: 2,
+        name: 'A car',
+        variant: '',
+        year: '',
+        photo: '',
+        owner: '',
+      );
+
+      expect(orphanPhoto.opens, isFalse);
+      expect(orphanCar.opens, isFalse);
+    });
+
+    test('only a complete option can be entered', () {
+      expect(
+        const VoteOption(kind: 'post', postId: 701, mediaId: 801).isEnterable,
+        isTrue,
+      );
+
+      // A post with no still image on it: the server will not take it
+      // and the sheet should not offer it.
+      expect(
+        const VoteOption(kind: 'post', postId: 701).isEnterable,
+        isFalse,
+      );
+
+      expect(const VoteOption(kind: 'car', garageId: 9).isEnterable, isTrue);
+      expect(const VoteOption(kind: 'car').isEnterable, isFalse);
+    });
+
+    testWidgets('the screen calls them photos', (tester) async {
+      await draw(
+        tester,
+        state: today(
+          with_: season(kind: 'post'),
+          matchups: [
+            matchup(id: 1, half: 1, a: photo(101, 'Golden hour', seed: 1),
+                b: photo(102, 'Paddock', seed: 32)),
+          ],
+        ),
+      );
+
+      expect(find.text('Photo vote'), findsOneWidget);
+      expect(find.text('Car vote'), findsNothing);
+      expect(
+        find.textContaining('Tap a photo to see it properly'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('and a car season still calls them cars', (tester) async {
+      await draw(tester);
+
+      expect(find.text('Car vote'), findsOneWidget);
+      expect(find.text('Photo vote'), findsNothing);
+      expect(find.textContaining('Tap a car to look round it'), findsWidgets);
+    });
+
+    testWidgets('the entry card asks for a photo', (tester) async {
+      await draw(
+        tester,
+        state: today(
+          with_: season(
+            kind: 'post',
+            status: 'entries',
+            entriesOpen: true,
+            entries: 12,
+          ),
+          matchups: const [],
+        ),
+      );
+
+      // DlHeading renders uppercase.
+      expect(find.text('ENTER YOUR PHOTO'), findsOneWidget);
+      expect(find.text('Enter a photo'), findsOneWidget);
+      expect(find.textContaining('One photo each'), findsOneWidget);
+      expect(find.textContaining('One car each'), findsNothing);
+    });
+
+    testWidgets('the rules are about photos', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+
+      await draw(
+        tester,
+        state: today(
+          with_: season(kind: 'post'),
+          matchups: [
+            matchup(id: 1, a: photo(101, 'Golden hour', seed: 1),
+                b: photo(102, 'Paddock', seed: 32)),
+          ],
+        ),
+      );
+
+      await tester.tap(find.byIcon(Icons.help_outline));
+      await tester.pumpAndSettle();
+
+      // DlHeading renders uppercase.
+      expect(find.text('HOW THE PHOTO VOTE WORKS'), findsOneWidget);
+      expect(find.text('One photo each'), findsOneWidget);
+      expect(find.text('Last photo standing'), findsOneWidget);
+      expect(find.text('One car each'), findsNothing);
+    });
+
+    testWidgets('the standings say photos, joint', (tester) async {
+      await draw(
+        tester,
+        state: today(with_: season(status: 'finished', kind: 'post')),
+        results: [
+          VoteStanding(label: 'Winner', subjects: [photo(101, 'Golden hour')]),
+          VoteStanding(label: 'Runner-up', subjects: [photo(102, 'Paddock')]),
+          VoteStanding(
+            label: 'Last 4',
+            subjects: [photo(103, 'Dusk'), photo(104, 'Pit lane')],
+          ),
+        ],
+      );
+
+      expect(find.text('2 photos, joint'), findsOneWidget);
+      expect(find.text('2 cars, joint'), findsNothing);
+    });
+
+    testWidgets('tapping a photo opens its post, not a vehicle page', (
+      tester,
+    ) async {
+      final pushed = <String>[];
+
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          onGenerateRoute: (settings) {
+            pushed.add(settings.name ?? '');
+
+            return MaterialPageRoute(
+              builder: (_) => CarVoteScreen(
+                initialToday: today(
+                  with_: season(kind: 'post'),
+                  matchups: [
+                    matchup(
+                      id: 1,
+                      a: photo(101, 'Golden hour', seed: 1),
+                      b: photo(102, 'Paddock', seed: 32),
+                      status: 'closed',
+                    ),
+                  ],
+                ),
+                showRules: false,
+              ),
+              settings: settings,
+            );
+          },
+        ),
+      );
+
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Golden hour'));
+      await tester.pumpAndSettle();
+
+      expect(pushed.contains('/post-detail'), isTrue);
+    });
   });
 }

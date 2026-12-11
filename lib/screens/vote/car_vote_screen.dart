@@ -2,9 +2,8 @@ import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/car_vote_api.dart';
-import 'package:drivelife/api/garage_api.dart';
 import 'package:drivelife/providers/theme_provider.dart';
-import 'package:drivelife/providers/user_provider.dart';
+import 'package:drivelife/routes.dart';
 import 'package:drivelife/screens/garage/vehicle_detail_screen.dart';
 import 'package:drivelife/screens/vote/car_vote_bracket_screen.dart';
 import 'package:drivelife/screens/vote/vote_standings.dart';
@@ -12,7 +11,6 @@ import 'package:drivelife/theme/dl_type.dart';
 import 'package:drivelife/widgets/coach_mark.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:provider/provider.dart';
 
 /// The car vote.
 ///
@@ -101,6 +99,16 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
   /// the new rules to people who read the old ones, rather than
   /// silently never mentioning it.
   static const String _rulesSeenKey = 'car_vote_rules_v1';
+
+  /// The nouns this season uses — cars or photographs.
+  ///
+  /// THE ONLY THING ON THIS SCREEN THAT KNOWS THERE ARE TWO KINDS OF
+  /// SEASON. Everything below asks it for a word and carries on; there
+  /// is no `if (isPhotoSeason)` anywhere in here, and there should not
+  /// be one. The bracket, the voting, the tally and the standings are
+  /// identical either way, so a fork would be a fork in the wording
+  /// pretending to be a fork in the feature.
+  VoteWords get _words => _state.season?.words ?? VoteWords.cars;
 
   @override
   void initState() {
@@ -195,19 +203,23 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                DlHeading('How the car vote works', fontSize: 21, color: _ink),
+                DlHeading(
+                  'How the ${_words.one} vote works',
+                  fontSize: 21,
+                  color: _ink,
+                ),
                 const SizedBox(height: 14),
                 _rule(
-                  Icons.directions_car_filled_outlined,
-                  'One car each',
-                  'Enter a car from your garage while entries are open. '
-                      'The best of them make the bracket.',
+                  _words.isPhotos
+                      ? Icons.photo_camera_outlined
+                      : Icons.directions_car_filled_outlined,
+                  _words.rule,
+                  _words.ruleBody,
                 ),
                 _rule(
                   Icons.compare_arrows,
                   'Two votes a day',
-                  'One from each half of the draw. Tap a car to look '
-                      'round it properly before you pick.',
+                  _words.twoADay,
                 ),
                 _rule(
                   Icons.lock_outline,
@@ -223,9 +235,8 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
                 ),
                 _rule(
                   Icons.emoji_events_outlined,
-                  'Last car standing',
-                  'Winners go through until two are left. No points, no '
-                      'streaks - just the car.',
+                  _words.lastStanding,
+                  _words.lastStandingBody,
                 ),
                 const SizedBox(height: 6),
                 SizedBox(
@@ -304,13 +315,31 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
   /// This is why a tap no longer votes. The tile opens the car and
   /// voting is its own button - the safer way round, because a tap
   /// that opens something is recoverable and a tap that votes is not.
-  void _openCar(VoteCar car) {
-    if (car.garageId <= 0) return;
+  /// Look at the thing properly before voting on it.
+  ///
+  /// A car opens its vehicle page — photos, mods, the lot. A photograph
+  /// opens the POST it came from, because that is where it already
+  /// lives: full size, with its caption, its likes and its comments.
+  /// Building a second viewer for it would be a worse version of a
+  /// screen the app already has.
+  void _openSubject(VoteSubject subject) {
+    if (!subject.opens) return;
+
+    if (subject.isPhoto) {
+      Navigator.pushNamed(
+        context,
+        AppRoutes.postDetail,
+        // An int: postDetail calls toString() on what it is given.
+        arguments: {'postId': subject.postId},
+      );
+
+      return;
+    }
 
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => VehicleDetailScreen(garageId: '${car.garageId}'),
+        builder: (_) => VehicleDetailScreen(garageId: '${subject.garageId}'),
       ),
     );
   }
@@ -322,7 +351,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
   /// The confirmation names the car rather than saying "are you sure",
   /// because the thing somebody gets wrong here is WHICH one they
   /// tapped, not whether they meant to vote.
-  Future<void> _vote(VoteMatchup matchup, VoteCar car) async {
+  Future<void> _vote(VoteMatchup matchup, VoteSubject car) async {
     // Three different feelings for three different moments: the sheet
     // opening is a selection, the vote landing is a thing that
     // happened, and a refusal is a thing that did not. On a screen
@@ -448,36 +477,33 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
 
   // ── Entering ───────────────────────────────────────────────────────────────
 
-  /// Pick one car out of their garage.
+  /// Pick one thing to enter.
   ///
   /// A sheet rather than a screen: it is one list and one tap, and a
   /// push would put a back button between somebody and the thing they
   /// came here to do.
+  ///
+  /// WHAT IS IN THE LIST IS THE SERVER'S DECISION — /vote/options. For
+  /// a car season it is their garage; for a photo season it is every
+  /// still image across their own posts, FLATTENED. "Pick which shot
+  /// competes" is one decision, and making somebody choose a post and
+  /// then a photo inside it is two taps for it.
   Future<void> _enter() async {
-    final user = Provider.of<UserProvider>(context, listen: false).user;
-
-    final rows = user == null
-        ? const <dynamic>[]
-        : (await GarageAPI.getUserGarage(user.id) ?? const <dynamic>[]);
+    final available = await CarVoteAPI.options();
 
     if (!mounted) return;
 
-    final vehicles = rows
-        .whereType<Map>()
-        .map((row) => Map<String, dynamic>.from(row))
-        .toList();
+    final words = available.words;
 
-    if (vehicles.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Add a car to your garage first, then enter it.'),
-        ),
-      );
+    if (available.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(words.nothingYet)));
 
       return;
     }
 
-    final picked = await showModalBottomSheet<int>(
+    final picked = await showModalBottomSheet<VoteOption>(
       context: context,
       backgroundColor: Colors.white,
       isScrollControlled: true,
@@ -488,50 +514,21 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 18, 20, 4),
-              child: DlHeading('Which car?', fontSize: 20, color: _ink),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
+              child: DlHeading(words.which, fontSize: 20, color: _ink),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
               child: Text(
-                'One car each. You can swap it until entries close.',
+                words.oneEach,
                 style: DlType.body(fontSize: 13.5, color: _muted),
               ),
             ),
             Flexible(
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: vehicles.length,
-                itemBuilder: (_, i) {
-                  final vehicle = vehicles[i];
-                  final id =
-                      int.tryParse('${vehicle['id'] ?? ''}') ?? 0;
-
-                  return ListTile(
-                    title: Text(
-                      _vehicleName(vehicle),
-                      style: DlType.body(
-                        fontSize: 15,
-                        color: _ink,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    subtitle: '${vehicle['year'] ?? ''}'.trim().isEmpty
-                        ? null
-                        : Text(
-                            '${vehicle['year']}',
-                            style: DlType.body(fontSize: 13, color: _muted),
-                          ),
-                    trailing: const Icon(
-                      Icons.chevron_right,
-                      color: _muted,
-                      size: 20,
-                    ),
-                    onTap: id > 0 ? () => Navigator.pop(sheet, id) : null,
-                  );
-                },
-              ),
+              child: words.isPhotos
+                  ? _photoPicker(sheet, available.options)
+                  : _carPicker(sheet, available.options),
             ),
             const SizedBox(height: 8),
           ],
@@ -541,7 +538,11 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
 
     if (picked == null || !mounted) return;
 
-    final result = await CarVoteAPI.enter(picked);
+    final result = await CarVoteAPI.enter(
+      garageId: picked.garageId,
+      postId: picked.postId,
+      mediaId: picked.mediaId,
+    );
 
     if (!mounted) return;
 
@@ -558,7 +559,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
       SnackBar(
         content: Text(
           result.ok
-              ? 'Your car is in. We will let you know if it makes the field.'
+              ? words.entered
               : (result.message.isNotEmpty
                     ? result.message
                     : 'That did not go through.'),
@@ -567,18 +568,81 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
     );
   }
 
-  static String _vehicleName(Map<String, dynamic> vehicle) {
-    final name = [
-      '${vehicle['make'] ?? ''}'.trim(),
-      '${vehicle['model'] ?? ''}'.trim(),
-      '${vehicle['variant'] ?? ''}'.trim(),
-    ].where((p) => p.isNotEmpty).join(' ');
+  /// Their garage, as a list. A car is a name first.
+  Widget _carPicker(BuildContext sheet, List<VoteOption> options) {
+    return ListView.builder(
+      shrinkWrap: true,
+      itemCount: options.length,
+      itemBuilder: (_, i) {
+        final option = options[i];
 
-    if (name.isNotEmpty) return name;
+        return ListTile(
+          title: Text(
+            option.name,
+            style: DlType.body(
+              fontSize: 15,
+              color: _ink,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          subtitle: option.date.isEmpty
+              ? null
+              : Text(
+                  option.date,
+                  style: DlType.body(fontSize: 13, color: _muted),
+                ),
+          trailing: const Icon(Icons.chevron_right, color: _muted, size: 20),
+          onTap: () => Navigator.pop(sheet, option),
+        );
+      },
+    );
+  }
 
-    final reg = '${vehicle['registration'] ?? ''}'.trim();
+  /// Their photographs, as a grid.
+  ///
+  /// A grid and not a list, because a photograph is not a name — the
+  /// only way to pick between two of your own shots is to see them, and
+  /// a list of captions ("", "", "sunset") is not a choice anybody can
+  /// make.
+  Widget _photoPicker(BuildContext sheet, List<VoteOption> options) {
+    return GridView.builder(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: 6,
+        mainAxisSpacing: 6,
+      ),
+      itemCount: options.length,
+      itemBuilder: (_, i) {
+        final option = options[i];
 
-    return reg.isNotEmpty ? reg : 'A car';
+        return InkWell(
+          onTap: () => Navigator.pop(sheet, option),
+          borderRadius: BorderRadius.circular(10),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: option.photo.isEmpty
+                ? Container(
+                    color: _tile,
+                    child: const Center(
+                      child: Icon(
+                        Icons.photo_outlined,
+                        color: _muted,
+                        size: 20,
+                      ),
+                    ),
+                  )
+                : CachedNetworkImage(
+                    imageUrl: option.photo,
+                    fit: BoxFit.cover,
+                    placeholder: (_, __) => Container(color: _tile),
+                    errorWidget: (_, __, ___) => Container(color: _tile),
+                  ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _withdraw() async {
@@ -635,7 +699,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
   /// for the other.
   Widget _carTile({
     required VoteMatchup matchup,
-    required VoteCar? car,
+    required VoteSubject? car,
     required bool isA,
   }) {
     if (car == null) {
@@ -669,7 +733,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => _openCar(car),
+        onTap: () => _openSubject(car),
         child: Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
@@ -832,16 +896,16 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
     // come back later.
     String footer;
 
+    final look = _words.tapToLook;
+
     if (matchup.isPending) {
-      footer = 'Both cars are decided by earlier rounds.';
+      footer = 'Both ${_words.many} are decided by earlier rounds.';
     } else if (matchup.isOpen && !matchup.haveVoted) {
       final closes = _clock(matchup.closesAt);
 
       footer = closes.isEmpty
-          ? 'Tap a car to look round it, then vote. The result is in this '
-                'evening.'
-          : 'Tap a car to look round it, then vote. Voting closes at '
-                '$closes.';
+          ? '$look The result is in this evening.'
+          : '$look Voting closes at $closes.';
     } else if (matchup.isOpen) {
       final closes = _clock(matchup.closesAt);
 
@@ -921,7 +985,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
                 Expanded(
                   child: _carTile(
                     matchup: matchup,
-                    car: matchup.carA,
+                    car: matchup.entryA,
                     isA: true,
                   ),
                 ),
@@ -929,7 +993,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
                 Expanded(
                   child: _carTile(
                     matchup: matchup,
-                    car: matchup.carB,
+                    car: matchup.entryB,
                     isA: false,
                   ),
                 ),
@@ -960,25 +1024,28 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           DlHeading(
-            mine == null || mine.isWithdrawn ? 'Enter your car' : 'You are in',
+            mine == null || mine.isWithdrawn
+                ? 'Enter your ${season.words.one}'
+                : 'You are in',
             fontSize: 20,
             color: _ink,
           ),
           const SizedBox(height: 6),
           Text(
             mine == null || mine.isWithdrawn
-                ? 'One car each. ${season.size} of them make the bracket, '
-                      'and then everybody votes.'
+                ? '${season.words.rule}. ${season.size} of them make the '
+                      'bracket, and then everybody votes.'
                 : mine.isAccepted
-                ? 'Your car made the field of ${season.size}.'
+                ? 'Your ${season.words.one} made the field of '
+                      '${season.size}.'
                 : 'Entered. We pick the field of ${season.size} when '
                       'entries close.',
             style: DlType.body(fontSize: 14, color: _muted),
           ),
-          if (mine?.car != null) ...[
+          if (mine?.subject != null) ...[
             const SizedBox(height: 10),
             Text(
-              mine!.car!.name,
+              mine!.subject!.name,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: DlType.body(
@@ -1004,11 +1071,11 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
                         ),
                       ),
                       onPressed: _enter,
-                      child: const FittedBox(
+                      child: FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
-                          'Enter a car',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                          season.words.enter,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
                     ),
@@ -1047,7 +1114,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
   }
 
   /// The winner, once there is one.
-  Widget _winnerCard(VoteCar car) {
+  Widget _winnerCard(VoteSubject car) {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
@@ -1074,7 +1141,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 DlHeading(
-                  'Your car of the year',
+                  'Your ${_words.one} of the year',
                   fontSize: 11.5,
                   color: _gold,
                   letterSpacing: 1.0,
@@ -1147,8 +1214,8 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
           const DlHeading('No vote running', fontSize: 24, color: _ink),
           const SizedBox(height: 8),
           Text(
-            'When the next one opens you will be able to enter a car and '
-            'vote on everybody else\'s.',
+            'When the next one opens you will be able to enter '
+            'something of your own and vote on everybody else\'s.',
             style: DlType.body(fontSize: 15, color: _muted),
           ),
         ],
@@ -1174,9 +1241,9 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
           onPressed: () => Navigator.pop(context),
         ),
         centerTitle: true,
-        title: const Text(
-          'Car vote',
-          style: TextStyle(
+        title: Text(
+          '${_words.oneUpper} vote',
+          style: const TextStyle(
             color: _ink,
             fontSize: 18,
             fontWeight: FontWeight.w700,
@@ -1227,7 +1294,8 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
                   if (_standings.isNotEmpty) ...[
                     VoteStandingsList(
                       standings: _standings,
-                      onTapCar: _openCar,
+                      onTapSubject: _openSubject,
+                      words: _words,
                       // The card above is already the winner, with
                       // their photograph on it.
                       showWinner: false,

@@ -3,6 +3,7 @@ import 'package:drivelife/api/garage_api.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/screens/garage/mods/add_mods_screen.dart';
 import 'package:drivelife/screens/garage/mods/upgrade_areas.dart';
+import 'package:drivelife/screens/garage/mods/upgrade_detail_screen.dart';
 import 'package:drivelife/theme/dl_type.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -240,8 +241,22 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
     if (result != null) await _refresh();
   }
 
+  /// Tapping an upgrade: edit it if it is yours, read it if it is not.
+  ///
+  /// It used to do nothing at all for anybody but the owner - a row
+  /// with a photograph and a description that could not be opened.
   Future<void> _openEdit(dynamic mod) async {
-    if (!widget.isOwner) return;
+    if (!widget.isOwner) {
+      await UpgradeDetailScreen.open(
+        context,
+        garageId: widget.garageId,
+        mod: Map<String, dynamic>.from(mod as Map),
+        isOwner: false,
+        vehicleName: (widget.vehicleName ?? '').trim(),
+      );
+
+      return;
+    }
 
     final result = await Navigator.push(
       context,
@@ -334,11 +349,7 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
-                  child: _stat(
-                    'Upgrades',
-                    _mods.length.toString(),
-                    'fitted',
-                  ),
+                  child: _stat('Upgrades', _mods.length.toString(), 'fitted'),
                 ),
                 const VerticalDivider(width: 17, color: Color(0xFF333333)),
                 Expanded(
@@ -373,18 +384,21 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
             left == 0 ? 'Nothing left stock' : '$left still stock',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 13.5,
-              color: Color(0xFF9E9E9E),
-            ),
+            style: const TextStyle(fontSize: 13.5, color: Color(0xFF9E9E9E)),
           ),
           const SizedBox(height: 10),
           Row(
+            // The gap narrows as the areas multiply. At sixteen
+            // segments across a 320pt phone a 5pt gap is wider than
+            // half a segment, and the bar stops reading as a bar and
+            // starts reading as a row of dots.
             children: List.generate(total, (i) {
+              final gap = total > 12 ? 3.0 : 5.0;
+
               return Expanded(
                 child: Container(
                   height: 5,
-                  margin: EdgeInsets.only(right: i == total - 1 ? 0 : 5),
+                  margin: EdgeInsets.only(right: i == total - 1 ? 0 : gap),
                   decoration: BoxDecoration(
                     color: i < touched ? _gold : const Color(0xFF3A3A3A),
                     borderRadius: BorderRadius.circular(999),
@@ -514,9 +528,7 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
           decoration: BoxDecoration(
             color: selected ? Colors.white : Colors.transparent,
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: selected ? _line : Colors.transparent,
-            ),
+            border: Border.all(color: selected ? _line : Colors.transparent),
           ),
           child: FittedBox(
             fit: BoxFit.scaleDown,
@@ -730,27 +742,42 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Column(
-            children: [
-              for (var i = 0; i < stock.length; i += 2)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(child: _stockTile(stock[i])),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: i + 1 < stock.length
-                              ? _stockTile(stock[i + 1])
-                              : const SizedBox.shrink(),
+          // TWO TILES A ROW, AND ONE ON THE SMALLEST PHONES.
+          //
+          // Half of a 320pt phone leaves about 54 points for the
+          // label, which is not enough for any of the longer areas
+          // even cut short. Above that the tiles use UpgradeArea's
+          // shortLabel, which is what makes a sixteen-area list fit a
+          // two-column grid at all.
+          child: LayoutBuilder(
+            builder: (_, constraints) {
+              final perRow = constraints.maxWidth >= 320 ? 2 : 1;
+
+              return Column(
+                children: [
+                  for (var i = 0; i < stock.length; i += perRow)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(child: _stockTile(stock[i])),
+                            if (perRow == 2) ...[
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: i + 1 < stock.length
+                                    ? _stockTile(stock[i + 1])
+                                    : const SizedBox.shrink(),
+                              ),
+                            ],
+                          ],
                         ),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
-            ],
+                ],
+              );
+            },
           ),
         ),
       ],
@@ -773,8 +800,11 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  area.label,
+                  area.shortLabel,
                   maxLines: 2,
+                  // Ellipsis rather than the default clip: a label that
+                  // ran out of room should say so, not stop mid-glyph.
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w600,

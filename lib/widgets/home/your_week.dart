@@ -531,6 +531,11 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     if (vote == null || season == null) return const SizedBox.shrink();
 
     final open = vote.open.length;
+    final words = season.words;
+
+    // "Car vote" or "Photo vote". The tile is the same tile either
+    // way -- see VoteWords.
+    final feature = '${words.oneUpper} vote';
 
     final String title;
     final String subtitle;
@@ -539,14 +544,14 @@ class YourWeekPanelState extends State<YourWeekPanel> {
       title = open == 1 ? 'One vote today' : '$open votes today';
       subtitle = 'Head to head. Pick a winner before 8pm.';
     } else if (season.canEnter) {
-      title = 'Enter your car';
+      title = 'Enter your ${words.one}';
       subtitle = '${season.entries} in so far. '
           '${season.size} make the bracket.';
     } else if (season.winner != null) {
-      title = 'Your car of the year';
+      title = 'Your ${words.one} of the year';
       subtitle = season.winner!.name;
     } else if (season.isTakingEntries) {
-      title = 'Car vote';
+      title = feature;
       subtitle = season.myEntry == null
           ? 'Entries have closed. The bracket is drawn soon.'
           : 'You are in. The bracket is drawn soon.';
@@ -555,10 +560,10 @@ class YourWeekPanelState extends State<YourWeekPanel> {
       // a gap -- a round cannot follow the one that feeds it by a
       // single day, because a day is a different stretch of real time
       // in different places.
-      title = 'Car vote';
+      title = feature;
       subtitle = 'No vote today. Back tomorrow.';
     } else {
-      title = 'Car vote';
+      title = feature;
       subtitle = 'Voted. The result is in at 8pm.';
     }
 
@@ -585,8 +590,10 @@ class YourWeekPanelState extends State<YourWeekPanel> {
                   color: gold.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Icon(
-                  Icons.account_tree_rounded,
+                child: Icon(
+                  words.isPhotos
+                      ? Icons.photo_camera_rounded
+                      : Icons.account_tree_rounded,
                   color: gold,
                   size: 22,
                 ),

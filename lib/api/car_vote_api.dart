@@ -5,16 +5,128 @@ import 'package:drivelife/services/auth_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
-/// One car in the bracket.
+/// The words a season uses for the thing being voted on.
+///
+/// A season is cars or photographs — [VoteSeason.kind] — and the
+/// difference between a toggle and a fork is that NO SCREEN BRANCHES ON
+/// IT. They ask this for the noun and carry on, which is why adding
+/// photo seasons did not double the number of code paths in the vote
+/// screens.
+@immutable
+class VoteWords {
+  /// 'car' or 'post'.
+  final String kind;
+
+  const VoteWords(this.kind);
+
+  static const VoteWords cars = VoteWords('car');
+  static const VoteWords photos = VoteWords('post');
+
+  factory VoteWords.of(String? kind) =>
+      (kind ?? '') == 'post' ? photos : cars;
+
+  bool get isPhotos => kind == 'post';
+
+  /// "car" / "photo".
+  String get one => isPhotos ? 'photo' : 'car';
+
+  /// "cars" / "photos".
+  String get many => isPhotos ? 'photos' : 'cars';
+
+  /// "Car" / "Photo", for the start of a sentence.
+  String get oneUpper => isPhotos ? 'Photo' : 'Car';
+
+  /// "Which car?" / "Which photo?"
+  String get which => 'Which $one?';
+
+  /// The line under it. Both say the same thing about swapping, since
+  /// both can be swapped until entries close.
+  String get oneEach => 'One $one each. You can swap it until entries close.';
+
+  /// What to say when they have nothing to enter.
+  String get nothingYet => isPhotos
+      ? 'Post a photo first, then enter one of your shots.'
+      : 'Add a car to your garage first, then enter it.';
+
+  /// After an entry lands.
+  String get entered => isPhotos
+      ? 'Your photo is in. We will let you know if it makes the field.'
+      : 'Your car is in. We will let you know if it makes the field.';
+
+  /// "Enter a car" / "Enter a photo" — the button.
+  String get enter => 'Enter a $one';
+
+  /// The rule the field runs on, for the how-it-works sheet.
+  String get rule => isPhotos ? 'One photo each' : 'One car each';
+
+  String get ruleBody => isPhotos
+      ? 'Pick one shot from one of your posts. Swap it any time until '
+            'entries close.'
+      : 'Pick one car out of your garage. Swap it any time until '
+            'entries close.';
+
+  /// The nudge to look properly before voting. Both say the same
+  /// thing: the card is a thumbnail and the real thing is one tap
+  /// away.
+  String get tapToLook => isPhotos
+      ? 'Tap a photo to see it properly, then vote.'
+      : 'Tap a car to look round it, then vote.';
+
+  /// The short form, where there is no room for a sentence.
+  String get tapHint =>
+      isPhotos ? 'Tap a photo to open its post' : 'Tap a car to look round it';
+
+  /// The second rule in the how-it-works sheet.
+  String get twoADay => isPhotos
+      ? 'One from each half of the draw. Open a photo and see it full '
+            'size before you pick.'
+      : 'One from each half of the draw. Tap a car to look round it '
+            'properly before you pick.';
+
+  /// What the last one standing is called.
+  String get lastStanding =>
+      isPhotos ? 'Last photo standing' : 'Last car standing';
+
+  String get lastStandingBody => isPhotos
+      ? 'Win your half, then the final, and the app has picked its photo '
+            'of the year.'
+      : 'Win your half, then the final, and the app has picked its car '
+            'of the year.';
+
+  /// "3 cars, joint" under a standings band.
+  String joint(int count) => '$count $many, joint';
+}
+
+/// One car — or one photograph — in the bracket.
 ///
 /// The owner's NAME is here and their id is not. That is the server's
-/// doing and it is deliberate: a car in a bracket is public, because
+/// doing and it is deliberate: an entry in a bracket is public, because
 /// its owner put it there, but the payload is served to everybody and a
 /// user id in it is an invitation to enumerate.
+///
+/// WHY ONE CLASS FOR BOTH
+///
+/// Because the bracket does not care. Matchups, ballots, the tally, the
+/// settle pass and the standings all work in entry ids; [kind] decides
+/// two things and no others — what the card calls itself, and where
+/// tapping it goes. A second class would have had to be threaded
+/// through every one of those places to say nothing new.
 @immutable
-class VoteCar {
+class VoteSubject {
   final int id;
+
+  /// 'car' or 'post'. Taken from the ENTRY rather than the season: an
+  /// entry carrying a post id is a photograph whatever the season says.
+  final String kind;
+
+  /// The vehicle, on a car entry. 0 on a photo entry.
   final int garageId;
+
+  /// The post the photograph was published in, and which image of it
+  /// is in the field. Both 0 on a car entry.
+  final int postId;
+  final int mediaId;
+
   final String name;
   final String variant;
   final String year;
@@ -23,19 +135,35 @@ class VoteCar {
   final int? seed;
   final int? half;
 
-  const VoteCar({
+  const VoteSubject({
     required this.id,
-    required this.garageId,
     required this.name,
     required this.variant,
     required this.year,
     required this.photo,
     required this.owner,
+    this.kind = 'car',
+    this.garageId = 0,
+    this.postId = 0,
+    this.mediaId = 0,
     this.seed,
     this.half,
   });
 
+  bool get isPhoto => kind == 'post';
+
+  /// Is there anywhere to go when somebody taps this card?
+  ///
+  /// A car opens its vehicle page; a photograph opens the post it came
+  /// from, which is where the caption, the likes and the comments
+  /// already live. Either way the tap has to land somewhere real, and
+  /// an entry whose target has been deleted is not tappable.
+  bool get opens => isPhoto ? postId > 0 : garageId > 0;
+
   /// "2019 Supra GR" — the year and the variant, when there are any.
+  ///
+  /// Empty for a photograph. The date is on the post, one tap away,
+  /// and a bracket card is not a timeline.
   String get subtitle {
     final bits = <String>[
       if (year.isNotEmpty) year,
@@ -53,9 +181,12 @@ class VoteCar {
     return v is int ? v : int.tryParse('$v');
   }
 
-  factory VoteCar.fromMap(Map<String, dynamic> map) => VoteCar(
+  factory VoteSubject.fromMap(Map<String, dynamic> map) => VoteSubject(
     id: _int(map['id']),
+    kind: '${map['kind'] ?? 'car'}' == 'post' ? 'post' : 'car',
     garageId: _int(map['garage_id']),
+    postId: _int(map['post_id']),
+    mediaId: _int(map['media_id']),
     name: '${map['name'] ?? ''}',
     variant: '${map['variant'] ?? ''}',
     year: '${map['year'] ?? ''}',
@@ -76,8 +207,8 @@ class VoteMatchup {
   final String voteDate;
   final bool isFinal;
 
-  final VoteCar? carA;
-  final VoteCar? carB;
+  final VoteSubject? entryA;
+  final VoteSubject? entryB;
 
   /// For the bracket payload, where the cars are sent once in a list
   /// and referenced by id rather than inlined twice each.
@@ -123,8 +254,8 @@ class VoteMatchup {
     required this.voteDate,
     required this.isFinal,
     required this.status,
-    this.carA,
-    this.carB,
+    this.entryA,
+    this.entryB,
     this.entryAId,
     this.entryBId,
     this.myVote,
@@ -163,49 +294,53 @@ class VoteMatchup {
   }
 
   factory VoteMatchup.fromMap(Map<String, dynamic> map) => VoteMatchup(
-    id: VoteCar._int(map['id']),
-    half: VoteCar._int(map['half']),
-    round: VoteCar._int(map['round']),
-    slot: VoteCar._int(map['slot']),
+    id: VoteSubject._int(map['id']),
+    half: VoteSubject._int(map['half']),
+    round: VoteSubject._int(map['round']),
+    slot: VoteSubject._int(map['slot']),
     voteDate: '${map['vote_date'] ?? ''}',
     isFinal: map['is_final'] == true,
     status: '${map['status'] ?? 'closed'}',
-    carA: map['car_a'] is Map
-        ? VoteCar.fromMap(Map<String, dynamic>.from(map['car_a'] as Map))
+    entryA: map['car_a'] is Map
+        ? VoteSubject.fromMap(Map<String, dynamic>.from(map['car_a'] as Map))
         : null,
-    carB: map['car_b'] is Map
-        ? VoteCar.fromMap(Map<String, dynamic>.from(map['car_b'] as Map))
+    entryB: map['car_b'] is Map
+        ? VoteSubject.fromMap(Map<String, dynamic>.from(map['car_b'] as Map))
         : null,
-    entryAId: VoteCar._intOrNull(map['entry_a_id']),
-    entryBId: VoteCar._intOrNull(map['entry_b_id']),
-    myVote: VoteCar._intOrNull(map['my_vote']),
+    entryAId: VoteSubject._intOrNull(map['entry_a_id']),
+    entryBId: VoteSubject._intOrNull(map['entry_b_id']),
+    myVote: VoteSubject._intOrNull(map['my_vote']),
     opensAt: _at(map['opens_at']),
     closesAt: _at(map['closes_at']),
     revealed: map['revealed'] == true,
     isSettled: map['is_settled'] == true,
-    votesA: VoteCar._int(map['votes_a']),
-    votesB: VoteCar._int(map['votes_b']),
-    winnerEntryId: VoteCar._intOrNull(map['winner_entry_id']),
+    votesA: VoteSubject._int(map['votes_a']),
+    votesB: VoteSubject._int(map['votes_b']),
+    winnerEntryId: VoteSubject._intOrNull(map['winner_entry_id']),
   );
 }
 
-/// This person's own car in the season.
+/// This person's own entry in the season.
 @immutable
 class VoteEntry {
   final int id;
   final int garageId;
+  final int postId;
+  final int mediaId;
 
   /// pending, accepted, rejected or withdrawn.
   final String status;
   final int? seed;
-  final VoteCar? car;
+  final VoteSubject? subject;
 
   const VoteEntry({
     required this.id,
-    required this.garageId,
     required this.status,
+    this.garageId = 0,
+    this.postId = 0,
+    this.mediaId = 0,
     this.seed,
-    this.car,
+    this.subject,
   });
 
   bool get isAccepted => status == 'accepted';
@@ -215,12 +350,14 @@ class VoteEntry {
   bool get isWithdrawn => status == 'withdrawn';
 
   factory VoteEntry.fromMap(Map<String, dynamic> map) => VoteEntry(
-    id: VoteCar._int(map['id']),
-    garageId: VoteCar._int(map['garage_id']),
+    id: VoteSubject._int(map['id']),
+    garageId: VoteSubject._int(map['garage_id']),
+    postId: VoteSubject._int(map['post_id']),
+    mediaId: VoteSubject._int(map['media_id']),
     status: '${map['status'] ?? ''}',
-    seed: VoteCar._intOrNull(map['seed']),
-    car: map['car'] is Map
-        ? VoteCar.fromMap(Map<String, dynamic>.from(map['car'] as Map))
+    seed: VoteSubject._intOrNull(map['seed']),
+    subject: map['car'] is Map
+        ? VoteSubject.fromMap(Map<String, dynamic>.from(map['car'] as Map))
         : null,
   );
 }
@@ -230,6 +367,13 @@ class VoteEntry {
 class VoteSeason {
   final int id;
   final String title;
+
+  /// 'car' or 'post' — cars out of the garage, or one photograph each
+  /// out of a post. Set when the season is created and never changed.
+  ///
+  /// Read through [words] everywhere a screen needs to say it out
+  /// loud. Nothing else in the app branches on it.
+  final String kind;
 
   /// entries, running or finished. A draft season is never served.
   final String status;
@@ -246,13 +390,14 @@ class VoteSeason {
   final int entries;
   final int accepted;
   final VoteEntry? myEntry;
-  final VoteCar? winner;
+  final VoteSubject? winner;
 
   const VoteSeason({
     required this.id,
     required this.title,
     required this.status,
     required this.size,
+    this.kind = 'car',
     this.startsOn,
     this.endsOn,
     this.entriesOpen = false,
@@ -262,6 +407,11 @@ class VoteSeason {
     this.myEntry,
     this.winner,
   });
+
+  /// The nouns this season uses. One place, so no screen branches.
+  VoteWords get words => VoteWords.of(kind);
+
+  bool get isPhotoSeason => kind == 'post';
 
   bool get isTakingEntries => status == 'entries';
 
@@ -312,21 +462,22 @@ class VoteSeason {
   }
 
   factory VoteSeason.fromMap(Map<String, dynamic> map) => VoteSeason(
-    id: VoteCar._int(map['id']),
+    id: VoteSubject._int(map['id']),
     title: '${map['title'] ?? ''}',
+    kind: '${map['kind'] ?? 'car'}' == 'post' ? 'post' : 'car',
     status: '${map['status'] ?? ''}',
-    size: VoteCar._int(map['size']),
+    size: VoteSubject._int(map['size']),
     startsOn: map['starts_on'] == null ? null : '${map['starts_on']}',
     endsOn: map['ends_on'] == null ? null : '${map['ends_on']}',
     entriesOpen: map['entries_open'] == true,
     entriesCloseAt: VoteMatchup._at(map['entries_close_at']),
-    entries: VoteCar._int(map['entries']),
-    accepted: VoteCar._int(map['accepted']),
+    entries: VoteSubject._int(map['entries']),
+    accepted: VoteSubject._int(map['accepted']),
     myEntry: map['my_entry'] is Map
         ? VoteEntry.fromMap(Map<String, dynamic>.from(map['my_entry'] as Map))
         : null,
     winner: map['winner'] is Map
-        ? VoteCar.fromMap(Map<String, dynamic>.from(map['winner'] as Map))
+        ? VoteSubject.fromMap(Map<String, dynamic>.from(map['winner'] as Map))
         : null,
   );
 }
@@ -360,7 +511,7 @@ class VoteToday {
 /// One band of the final table.
 ///
 /// A knockout places every car for free: your position is decided by
-/// the round you went out in. Nothing separates the cars inside a
+/// the round you went out in. Nothing separates the entries inside a
 /// band - two that both went out in the quarters never played each
 /// other - so they are joint, listed by seed.
 @immutable
@@ -368,11 +519,11 @@ class VoteStanding {
   /// 'Winner', 'Runner-up', 'Last 4', 'Last 8'...
   final String label;
 
-  final List<VoteCar> cars;
+  final List<VoteSubject> subjects;
 
-  const VoteStanding({required this.label, required this.cars});
+  const VoteStanding({required this.label, required this.subjects});
 
-  bool get isSingle => cars.length == 1;
+  bool get isSingle => subjects.length == 1;
 }
 
 /// The whole bracket, every round.
@@ -384,7 +535,7 @@ class VoteBracket {
   /// Every car in the season, by entry id. The matchups reference these
   /// rather than inlining a car twice each — thirty-one matchups
   /// carrying two cars apiece is the same thirty-two cars repeated.
-  final Map<int, VoteCar> cars;
+  final Map<int, VoteSubject> subjects;
 
   /// Where everybody finished. Empty until the final is decided.
   ///
@@ -397,7 +548,7 @@ class VoteBracket {
   const VoteBracket({
     this.season,
     this.matchups = const [],
-    this.cars = const {},
+    this.subjects = const {},
     this.standings = const [],
   });
 
@@ -433,7 +584,72 @@ class VoteBracket {
     return null;
   }
 
-  VoteCar? car(int? entryId) => entryId == null ? null : cars[entryId];
+  VoteSubject? subject(int? entryId) =>
+      entryId == null ? null : subjects[entryId];
+}
+
+/// One thing this person could enter.
+///
+/// A car out of their garage, or one photograph off one of their posts.
+/// The SERVER decides which list it is and what counts as eligible —
+/// see dl_vote_options() — so the entry sheet draws whatever it is sent
+/// without knowing which kind of season it is in.
+@immutable
+class VoteOption {
+  /// 'car' or 'post'.
+  final String kind;
+
+  final int garageId;
+  final int postId;
+  final int mediaId;
+
+  /// The vehicle's name, or the caption cut to a line. May be empty for
+  /// a photo with no caption, which is normal and not an error.
+  final String name;
+
+  final String photo;
+
+  /// The year for a car, the date for a photo. A caption's worth of
+  /// context either way.
+  final String date;
+
+  const VoteOption({
+    required this.kind,
+    this.garageId = 0,
+    this.postId = 0,
+    this.mediaId = 0,
+    this.name = '',
+    this.photo = '',
+    this.date = '',
+  });
+
+  bool get isPhoto => kind == 'post';
+
+  /// Can this be sent to [CarVoteAPI.enter]?
+  bool get isEnterable => isPhoto ? postId > 0 && mediaId > 0 : garageId > 0;
+
+  factory VoteOption.fromMap(Map<String, dynamic> map) => VoteOption(
+    kind: '${map['kind'] ?? 'car'}' == 'post' ? 'post' : 'car',
+    garageId: VoteSubject._int(map['garage_id']),
+    postId: VoteSubject._int(map['post_id']),
+    mediaId: VoteSubject._int(map['media_id']),
+    name: '${map['name'] ?? ''}',
+    photo: '${map['photo'] ?? ''}',
+    date: '${map['date'] ?? ''}',
+  );
+}
+
+/// What this person could put in, and which kind of season it is for.
+@immutable
+class VoteOptions {
+  final String kind;
+  final List<VoteOption> options;
+
+  const VoteOptions({this.kind = 'car', this.options = const []});
+
+  VoteWords get words => VoteWords.of(kind);
+
+  bool get isEmpty => options.isEmpty;
 }
 
 /// The outcome of casting a vote.
@@ -523,13 +739,13 @@ class CarVoteAPI {
       if (body is! Map || body['success'] != true) return const VoteBracket();
       if (body['season'] == null) return const VoteBracket();
 
-      final cars = <int, VoteCar>{};
+      final subjects = <int, VoteSubject>{};
 
       for (final raw in ((body['cars'] as List?) ?? const [])) {
         if (raw is! Map) continue;
 
-        final car = VoteCar.fromMap(Map<String, dynamic>.from(raw));
-        cars[car.id] = car;
+        final subject = VoteSubject.fromMap(Map<String, dynamic>.from(raw));
+        subjects[subject.id] = subject;
       }
 
       final standings = <VoteStanding>[];
@@ -544,14 +760,14 @@ class CarVoteAPI {
         // A band whose cars are all missing is dropped rather than
         // drawn empty: it would be a heading with nothing under it.
         final band = ids
-            .map((id) => cars[id])
-            .whereType<VoteCar>()
+            .map((id) => subjects[id])
+            .whereType<VoteSubject>()
             .toList();
 
         if (band.isEmpty) continue;
 
         standings.add(
-          VoteStanding(label: '${raw['label'] ?? ''}', cars: band),
+          VoteStanding(label: '${raw['label'] ?? ''}', subjects: band),
         );
       }
 
@@ -563,7 +779,7 @@ class CarVoteAPI {
             .whereType<Map>()
             .map((m) => VoteMatchup.fromMap(Map<String, dynamic>.from(m)))
             .toList(),
-        cars: cars,
+        subjects: subjects,
         standings: standings,
       );
     } catch (e) {
@@ -572,14 +788,58 @@ class CarVoteAPI {
     }
   }
 
-  /// Put one car in.
+  /// What this person could put in.
+  ///
+  /// Asked of the server rather than assembled here out of the garage
+  /// and the posts APIs. Which list, what counts as eligible, and what
+  /// a row needs are all decisions the vote endpoint already makes on
+  /// the way IN; asking it is how the sheet and the enter route cannot
+  /// disagree about what is enterable.
+  static Future<VoteOptions> options() async {
+    try {
+      final headers = await _headers();
+      if (headers == null) return const VoteOptions();
+
+      final response = await http.get(
+        Uri.parse('$_base/wp-json/app/v2/vote/options'),
+        headers: headers,
+      );
+
+      if (response.statusCode != 200) return const VoteOptions();
+
+      final body = jsonDecode(response.body);
+      if (body is! Map || body['success'] != true) return const VoteOptions();
+
+      return VoteOptions(
+        kind: '${body['kind'] ?? 'car'}' == 'post' ? 'post' : 'car',
+        options: ((body['options'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((m) => VoteOption.fromMap(Map<String, dynamic>.from(m)))
+            .where((o) => o.isEnterable)
+            .toList(),
+      );
+    } catch (e) {
+      debugPrint('[CarVote] options threw: $e');
+      return const VoteOptions();
+    }
+  }
+
+  /// Put one car, or one photograph, in.
   ///
   /// Returns the season back on success so the caller does not have to
   /// refetch to redraw. Null means the request failed outright; a
   /// season with an unchanged entry means the server refused it.
-  static Future<({bool ok, String message, VoteSeason? season})> enter(
-    int garageId,
-  ) async {
+  ///
+  /// Both shapes go to the same route and the SERVER reads the one its
+  /// season is about. Sending a garage id into a photo season is not a
+  /// different request — it is a request with the wrong field filled
+  /// in, and it comes back refused, which is exactly what should
+  /// happen if the app's idea of the season is out of date.
+  static Future<({bool ok, String message, VoteSeason? season})> enter({
+    int garageId = 0,
+    int postId = 0,
+    int mediaId = 0,
+  }) async {
     try {
       final headers = await _headers();
       if (headers == null) {
@@ -589,7 +849,11 @@ class CarVoteAPI {
       final response = await http.post(
         Uri.parse('$_base/wp-json/app/v2/vote/enter'),
         headers: headers,
-        body: jsonEncode({'garage_id': garageId}),
+        body: jsonEncode({
+          'garage_id': garageId,
+          'post_id': postId,
+          'media_id': mediaId,
+        }),
       );
 
       final body = jsonDecode(response.body);

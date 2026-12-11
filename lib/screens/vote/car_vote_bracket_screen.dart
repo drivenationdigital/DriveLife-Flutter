@@ -1,5 +1,6 @@
 import 'package:drivelife/api/car_vote_api.dart';
 import 'package:drivelife/providers/theme_provider.dart';
+import 'package:drivelife/routes.dart';
 import 'package:drivelife/screens/garage/vehicle_detail_screen.dart';
 import 'package:drivelife/screens/vote/car_vote_chart.dart';
 import 'package:drivelife/screens/vote/vote_standings.dart';
@@ -102,21 +103,37 @@ class _CarVoteBracketScreenState extends State<CarVoteBracketScreen>
     });
   }
 
-  /// Open the vehicle itself.
+  /// Open the thing itself.
   ///
-  /// The cars in here are real garage entries with photographs, mods
-  /// and a history behind them, and a bracket that only ever shows a
-  /// thumbnail and a name is asking people to vote on a caption.
-  void _openCar(VoteCar car) {
-    if (car.garageId <= 0) return;
+  /// The entries in here are real: a car is a garage entry with
+  /// photographs, mods and a history behind it, and a photograph is a
+  /// post with a caption and comments. A bracket that only ever shows
+  /// a thumbnail and a name is asking people to vote on a caption, so
+  /// both ends go somewhere.
+  void _openSubject(VoteSubject subject) {
+    if (!subject.opens) return;
+
+    if (subject.isPhoto) {
+      Navigator.pushNamed(
+        context,
+        AppRoutes.postDetail,
+        arguments: {'postId': subject.postId},
+      );
+
+      return;
+    }
 
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => VehicleDetailScreen(garageId: '${car.garageId}'),
+        builder: (_) => VehicleDetailScreen(garageId: '${subject.garageId}'),
       ),
     );
   }
+
+  /// Cars or photographs. See VoteWords: the bracket is the same
+  /// either way and nothing in here branches on it.
+  VoteWords get _words => _state.season?.words ?? VoteWords.cars;
 
   // ── Pieces ─────────────────────────────────────────────────────────────────
 
@@ -134,8 +151,8 @@ class _CarVoteBracketScreenState extends State<CarVoteBracketScreen>
 
   /// One line of the bracket: two car names, the date, the result.
   Widget _row(VoteMatchup matchup) {
-    final a = _state.car(matchup.entryAId);
-    final b = _state.car(matchup.entryBId);
+    final a = _state.subject(matchup.entryAId);
+    final b = _state.subject(matchup.entryBId);
 
     final wonA = matchup.winnerEntryId != null &&
         matchup.winnerEntryId == matchup.entryAId;
@@ -206,7 +223,7 @@ class _CarVoteBracketScreenState extends State<CarVoteBracketScreen>
   /// Tappable when there is a car in it: this is the list people
   /// scroll while deciding, and "which one is that" is answered by the
   /// vehicle page rather than by a name on a line.
-  Widget _side(VoteMatchup matchup, VoteCar? car, bool won, int votes) {
+  Widget _side(VoteMatchup matchup, VoteSubject? car, bool won, int votes) {
     final mine = car != null && matchup.myVote == car.id;
 
     final row = Row(
@@ -258,7 +275,7 @@ class _CarVoteBracketScreenState extends State<CarVoteBracketScreen>
 
     return InkWell(
       borderRadius: BorderRadius.circular(6),
-      onTap: () => _openCar(car),
+      onTap: () => _openSubject(car),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: row,
@@ -377,7 +394,11 @@ class _CarVoteBracketScreenState extends State<CarVoteBracketScreen>
         // final is already asking how it ended.
         if (_state.standings.isNotEmpty) ...[
           const SizedBox(height: 18),
-          VoteStandingsList(standings: _state.standings, onTapCar: _openCar),
+          VoteStandingsList(
+            standings: _state.standings,
+            onTapSubject: _openSubject,
+            words: _words,
+          ),
         ],
 
         const SizedBox(height: 14),
@@ -449,7 +470,7 @@ class _CarVoteBracketScreenState extends State<CarVoteBracketScreen>
             'voting today',
           ),
           Text(
-            'Tap a car to look round it',
+            _words.tapHint,
             style: DlType.body(fontSize: 11.5, color: _muted),
           ),
         ],
@@ -534,7 +555,7 @@ class _CarVoteBracketScreenState extends State<CarVoteBracketScreen>
           ? Column(
               children: [
                 Expanded(
-                  child: VoteChart(bracket: _state, onTapCar: _openCar),
+                  child: VoteChart(bracket: _state, onTapSubject: _openSubject),
                 ),
                 _chartKey(),
               ],

@@ -8,7 +8,7 @@ import 'package:flutter/material.dart';
 ///
 /// ── WHY THE WHOLE FIELD AND NOT JUST THE PODIUM ─────────────────────
 ///
-/// Thirty-two people put a car in and thirty-one of them lost. A
+/// Thirty-two people entered and thirty-one of them lost. A
 /// results screen that names the winner and stops is a results screen
 /// for one person. A knockout places everybody for free - your position
 /// is the round you went out in - so printing the lot costs nothing and
@@ -26,8 +26,13 @@ import 'package:flutter/material.dart';
 class VoteStandingsList extends StatelessWidget {
   final List<VoteStanding> standings;
 
-  /// Tapping any car opens it, the same as everywhere else in the vote.
-  final void Function(VoteCar car) onTapCar;
+  /// Tapping any of them opens it, the same as everywhere else in the
+  /// vote: a car opens its vehicle page, a photo opens its post.
+  final void Function(VoteSubject subject) onTapSubject;
+
+  /// Cars or photographs. Only used for the "3 photos, joint" caption;
+  /// the table itself is identical either way.
+  final VoteWords words;
 
   /// Draw the winner's own row.
   ///
@@ -39,7 +44,8 @@ class VoteStandingsList extends StatelessWidget {
   const VoteStandingsList({
     super.key,
     required this.standings,
-    required this.onTapCar,
+    required this.onTapSubject,
+    this.words = VoteWords.cars,
     this.showWinner = true,
   });
 
@@ -88,7 +94,7 @@ class VoteStandingsList extends StatelessWidget {
 
   /// Winner and runner-up, with the car on show.
   Widget _headline(VoteStanding standing, {required bool first}) {
-    final car = standing.cars.first;
+    final car = standing.subjects.first;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -101,7 +107,7 @@ class VoteStandingsList extends StatelessWidget {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: () => onTapCar(car),
+          onTap: () => onTapSubject(car),
           child: Padding(
             padding: const EdgeInsets.all(10),
             child: Row(
@@ -189,23 +195,23 @@ class VoteStandingsList extends StatelessWidget {
                 // Said plainly, because a reader who finds their car
                 // under "Last 8" deserves to know it is a tie and not
                 // a ranking they came bottom of.
-                '${standing.cars.length} cars, joint',
+                words.joint(standing.subjects.length),
                 style: DlType.body(fontSize: 11.5, color: _muted),
               ),
               const SizedBox(width: 4),
             ],
           ),
           const SizedBox(height: 4),
-          for (final car in standing.cars) _row(car),
+          for (final car in standing.subjects) _row(car),
         ],
       ),
     );
   }
 
-  Widget _row(VoteCar car) {
+  Widget _row(VoteSubject car) {
     return InkWell(
       borderRadius: BorderRadius.circular(8),
-      onTap: () => onTapCar(car),
+      onTap: () => onTapSubject(car),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(
@@ -251,7 +257,7 @@ class VoteStandingsList extends StatelessWidget {
     );
   }
 
-  Widget _photo(VoteCar car) {
+  Widget _photo(VoteSubject car) {
     if (car.photo.isEmpty) {
       return Container(
         color: _tile,
