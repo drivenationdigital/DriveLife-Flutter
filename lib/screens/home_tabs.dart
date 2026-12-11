@@ -81,11 +81,17 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
   // Two levels of navigation, and they are not the same thing.
   //
   // The BOTTOM bar picks a destination: Home, Discover, Photos, Garage,
-  // Account. The TOP row picks a section WITHIN Home: For You, Events,
+  // Account. The TOP row picks a section WITHIN Home: Garage, Events,
   // Places, Groups. Sections used to be bottom tabs, which is why the two
   // lists read as though they overlap — they no longer do.
+  //
+  // The first section is called Garage, not For You. "For You" has moved
+  // down a level to the pill row inside it, where it names a feed; the
+  // section above is where somebody's own cars live, so it says so.
+  // BottomNavProvider.forYou still indexes it — that is a slot number,
+  // not the label.
   static const List<DlTopTab> _homeTabs = [
-    DlTopTab(label: 'For You', icon: 'assets/app-icons/01-Home.svg'),
+    DlTopTab(label: 'Garage', icon: 'assets/app-icons/01-Home.svg'),
     DlTopTab(label: 'Events', icon: 'assets/app-icons/02-Events.svg'),
     DlTopTab(label: 'Places', icon: 'assets/app-icons/03-Venues.svg'),
     // Tracks before Businesses: one has somewhere to go, the other is still
@@ -990,10 +996,8 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
               label: 'Add Route',
               subtitle: 'Roads worth driving',
               icon: Icons.add_road_outlined,
-              onTap: () => NavigationHelper.navigateTo(
-                context,
-                const AddRoadScreen(),
-              ),
+              onTap: () =>
+                  NavigationHelper.navigateTo(context, const AddRoadScreen()),
             ),
           _CreateAction(
             label: 'Event Manager',
@@ -1583,7 +1587,6 @@ class _CreateAction {
   /// use least. A gold edge on the same grey says the same thing at
   /// the right volume.
 
-
   const _CreateAction({
     required this.label,
     required this.onTap,
@@ -1642,11 +1645,7 @@ class _CreateCard extends StatelessWidget {
                             BlendMode.srcIn,
                           ),
                         )
-                      : Icon(
-                          action.icon,
-                          size: 24,
-                          color: theme.primaryColor,
-                        ),
+                      : Icon(action.icon, size: 24, color: theme.primaryColor),
                 ),
               ),
               const SizedBox(height: 14),

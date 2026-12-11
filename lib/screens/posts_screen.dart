@@ -198,9 +198,6 @@ class PostsScreenState extends State<PostsScreen>
     return YourWeekPanel(
       key: _yourWeekPanelKey,
       userId: user.id,
-      // The greeting is a hello, not a formal address — "Hey, Mark",
-      // never "Hey, Mark Jenkins".
-      firstName: user.firstName,
       // The events endpoint returns coordinates but no distance, so the
       // panel works it out from here.
       from: user.lastLocation,
@@ -874,10 +871,7 @@ class _PostsTabState extends State<_PostsTab> {
 
                   return Column(
                     mainAxisSize: MainAxisSize.min,
-                    children: [
-                      card,
-                      const FeedDivider(),
-                    ],
+                    children: [card, const FeedDivider()],
                   );
                 }
 
@@ -1021,15 +1015,19 @@ class _CustomTabBar extends StatelessWidget {
     required this.searchKey,
   });
 
-  /// "Featured" is the curated tab — same feed as the old "For You", renamed.
-  /// Order must match the TabBarView children in [PostsScreenState.build].
   /// What each feed is called on the pill.
   ///
-  /// "Featured" is the curated tab — the same feed as the old "For You",
-  /// renamed. It keeps its label even while hidden, so bringing the tab back
-  /// needs no change here.
+  /// `latest` is still everything newest-first and `following` is
+  /// still only the people they follow — only the first one's label
+  /// changed, so the section above could take the name Garage and
+  /// "For You" could come down here where it names a feed. Following
+  /// keeps its own word: there is an Activity heading INSIDE that feed
+  /// already, and a pill of the same name above it read as though the
+  /// two were the same thing.
+  ///
+  /// Order must match the TabBarView children in [PostsScreenState.build].
   static const Map<PostTabType, String> _labels = {
-    PostTabType.latest: 'Latest',
+    PostTabType.latest: 'For You',
     PostTabType.following: 'Following',
   };
 
