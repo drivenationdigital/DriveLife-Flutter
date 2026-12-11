@@ -150,13 +150,11 @@ void main() {
   final e30 = car(201, 'BMW E30 M3', seed: 2, half: 2);
   final gti = car(202, 'Volkswagen Golf GTI', seed: 31, half: 2);
 
-  VoteToday today({
-    VoteSeason? with_,
-    List<VoteMatchup>? matchups,
-  }) {
+  VoteToday today({VoteSeason? with_, List<VoteMatchup>? matchups}) {
     return VoteToday(
       season: with_ ?? season(),
-      matchups: matchups ??
+      matchups:
+          matchups ??
           [
             matchup(id: 1, half: 1, a: supra, b: rx7),
             matchup(id: 2, half: 2, a: e30, b: gti),
@@ -372,10 +370,7 @@ void main() {
     await draw(tester);
 
     expect(find.text('VOTE NOW'), findsNWidgets(2));
-    expect(
-      find.textContaining('Voting closes at 8pm'),
-      findsNWidgets(2),
-    );
+    expect(find.textContaining('Voting closes at 8pm'), findsNWidgets(2));
   });
 
   testWidgets('a voted matchup says when the result is in', (tester) async {
@@ -539,11 +534,7 @@ void main() {
         season: season(
           status: 'entries',
           entriesOpen: true,
-          mine: const VoteEntry(
-            id: 7,
-            garageId: 70,
-            status: 'withdrawn',
-          ),
+          mine: const VoteEntry(id: 7, garageId: 70, status: 'withdrawn'),
         ),
         matchups: const [],
       ),
@@ -671,11 +662,7 @@ void main() {
     );
   }
 
-  for (final size in const [
-    Size(320, 568),
-    Size(390, 844),
-    Size(430, 932),
-  ]) {
+  for (final size in const [Size(320, 568), Size(390, 844), Size(430, 932)]) {
     testWidgets('the bracket fits at ${size.width.toInt()}pt', (tester) async {
       await drawBracket(tester, size: size, state: bracket());
 
@@ -723,9 +710,7 @@ void main() {
     expect(find.text('18 Dec'), findsOneWidget);
   });
 
-  testWidgets('the final tab dates the final before it exists', (
-    tester,
-  ) async {
+  testWidgets('the final tab dates the final before it exists', (tester) async {
     await drawBracket(tester, state: bracket());
 
     await tester.tap(find.text('Final'));
@@ -835,7 +820,11 @@ void main() {
       ),
     );
 
-    return VoteBracket(season: season(), subjects: subjects, matchups: matchups);
+    return VoteBracket(
+      season: season(),
+      subjects: subjects,
+      matchups: matchups,
+    );
   }
 
   Future<void> drawChart(
@@ -980,9 +969,7 @@ void main() {
     expect(find.text('Not drawn yet.'), findsOneWidget);
   });
 
-  testWidgets('the chart is reachable from the bracket screen', (
-    tester,
-  ) async {
+  testWidgets('the chart is reachable from the bracket screen', (tester) async {
     await drawBracket(tester, state: fullBracket());
 
     expect(find.byTooltip('View chart'), findsOneWidget);
@@ -1021,7 +1008,9 @@ void main() {
   testWidgets('an open matchup offers a vote button per car', (tester) async {
     await draw(
       tester,
-      state: today(matchups: [matchup(id: 1, a: supra, b: rx7)]),
+      state: today(
+        matchups: [matchup(id: 1, a: supra, b: rx7)],
+      ),
     );
 
     // One per car. Voting is its own button rather than a tap on the
@@ -1067,10 +1056,7 @@ void main() {
   testWidgets('the card says the car can be looked at', (tester) async {
     await draw(tester);
 
-    expect(
-      find.textContaining('Tap a car to look round it'),
-      findsNWidgets(2),
-    );
+    expect(find.textContaining('Tap a car to look round it'), findsNWidgets(2));
   });
 
   // ── How it finished ──────────────────────────────────
@@ -1082,11 +1068,20 @@ void main() {
   /// shows both without a page of fixture.
   List<VoteStanding> standings() {
     return [
-      VoteStanding(label: 'Winner', subjects: [car(1, 'Toyota Supra', seed: 1)]),
-      VoteStanding(label: 'Runner-up', subjects: [car(2, 'Mazda RX-7', seed: 2)]),
+      VoteStanding(
+        label: 'Winner',
+        subjects: [car(1, 'Toyota Supra', seed: 1)],
+      ),
+      VoteStanding(
+        label: 'Runner-up',
+        subjects: [car(2, 'Mazda RX-7', seed: 2)],
+      ),
       VoteStanding(
         label: 'Last 4',
-        subjects: [car(3, 'BMW E30 M3', seed: 3), car(4, 'Nissan S15', seed: 4)],
+        subjects: [
+          car(3, 'BMW E30 M3', seed: 3),
+          car(4, 'Nissan S15', seed: 4),
+        ],
       ),
       VoteStanding(
         label: 'Last 8',
@@ -1104,7 +1099,10 @@ void main() {
     await draw(
       tester,
       state: VoteToday(
-        season: season(status: 'finished', winner: car(1, 'Toyota Supra', seed: 1)),
+        season: season(
+          status: 'finished',
+          winner: car(1, 'Toyota Supra', seed: 1),
+        ),
         matchups: const [],
       ),
       results: standings(),
@@ -1139,7 +1137,10 @@ void main() {
     await draw(
       tester,
       state: VoteToday(
-        season: season(status: 'finished', winner: car(1, 'Toyota Supra', seed: 1)),
+        season: season(
+          status: 'finished',
+          winner: car(1, 'Toyota Supra', seed: 1),
+        ),
         matchups: const [],
       ),
       results: standings(),
@@ -1153,7 +1154,10 @@ void main() {
     await draw(
       tester,
       state: VoteToday(
-        season: season(status: 'finished', winner: car(1, 'Toyota Supra', seed: 1)),
+        season: season(
+          status: 'finished',
+          winner: car(1, 'Toyota Supra', seed: 1),
+        ),
         matchups: const [],
       ),
       results: standings(),
@@ -1167,9 +1171,7 @@ void main() {
     expect(find.text('4 cars, joint'), findsOneWidget);
   });
 
-  testWidgets('no standings while the season is still running', (
-    tester,
-  ) async {
+  testWidgets('no standings while the season is still running', (tester) async {
     await draw(tester);
 
     expect(find.text('HOW IT FINISHED'), findsNothing);
@@ -1282,6 +1284,94 @@ void main() {
 
   // ── When the home tile goes away ──────────────────────────────────
 
+  group('the two tiles line up', () {
+    // The tiles are forced to the same height, but their contents used
+    // to stack from the top - so a car whose name wrapped to two lines
+    // pushed its Vote button a line below the one beside it, and the
+    // pair read as a mistake rather than a choice.
+
+    testWidgets('both Vote buttons sit on the same line', (tester) async {
+      await draw(
+        tester,
+        state: today(
+          matchups: [
+            matchup(
+              // One name long enough to wrap in a half-width tile, one
+              // short enough not to. That difference is the whole bug.
+              a: car(1, 'Mercedes-Benz C63 S AMG Edition 1 Coupe'),
+              b: car(2, 'Mini'),
+            ),
+          ],
+        ),
+      );
+
+      final buttons = tester.widgetList<FilledButton>(
+        find.byType(FilledButton),
+      );
+      expect(buttons.length, 2, reason: 'one Vote button per tile');
+
+      final rects = find
+          .byType(FilledButton)
+          .evaluate()
+          .map((e) => tester.getRect(find.byWidget(e.widget as Widget)))
+          .toList();
+
+      expect(rects[0].bottom, closeTo(rects[1].bottom, 0.5));
+      expect(rects[0].top, closeTo(rects[1].top, 0.5));
+    });
+
+    testWidgets('they line up at a large text size too', (tester) async {
+      // The size at which the wrap gets worse, on the narrowest phone.
+      await draw(
+        tester,
+        size: const Size(320, 640),
+        textScale: 1.6,
+        state: today(
+          matchups: [
+            matchup(
+              a: car(1, 'Mercedes-Benz C63 S AMG Edition 1 Coupe'),
+              b: car(2, 'Mini'),
+            ),
+          ],
+        ),
+      );
+
+      final rects = find
+          .byType(FilledButton)
+          .evaluate()
+          .map((e) => tester.getRect(find.byWidget(e.widget as Widget)))
+          .toList();
+
+      expect(rects.length, 2);
+      expect(rects[0].bottom, closeTo(rects[1].bottom, 0.5));
+    });
+
+    testWidgets('an owner on one side only does not shift it', (tester) async {
+      // The other way the two sides differ: one car has an owner line
+      // under its name and the other does not.
+      await draw(
+        tester,
+        state: today(
+          matchups: [
+            matchup(
+              a: car(1, 'Alpine', owner: 'Sam'),
+              b: car(2, 'Alpine', owner: ''),
+            ),
+          ],
+        ),
+      );
+
+      final rects = find
+          .byType(FilledButton)
+          .evaluate()
+          .map((e) => tester.getRect(find.byWidget(e.widget as Widget)))
+          .toList();
+
+      expect(rects.length, 2);
+      expect(rects[0].bottom, closeTo(rects[1].bottom, 0.5));
+    });
+  });
+
   group('a finished season stops being news', () {
     final ended = DateTime(2026, 12, 27);
 
@@ -1308,10 +1398,7 @@ void main() {
         season(status: 'running', endsOn: '2026-01-01').staleOn(ended),
         isFalse,
       );
-      expect(
-        season(status: 'entries', endsOn: null).staleOn(ended),
-        isFalse,
-      );
+      expect(season(status: 'entries', endsOn: null).staleOn(ended), isFalse);
     });
 
     test('a finished season with no date at all is stale', () {
@@ -1367,7 +1454,9 @@ void main() {
   });
 
   testWidgets('but not to somebody who has already read it', (tester) async {
-    SharedPreferences.setMockInitialValues({'dl_coach_car_vote_rules_v1': true});
+    SharedPreferences.setMockInitialValues({
+      'dl_coach_car_vote_rules_v1': true,
+    });
 
     await draw(tester, showRules: true);
     await tester.pumpAndSettle();
@@ -1400,7 +1489,9 @@ void main() {
 
     await draw(
       tester,
-      state: today(matchups: [matchup(id: 1, a: supra, b: rx7)]),
+      state: today(
+        matchups: [matchup(id: 1, a: supra, b: rx7)],
+      ),
     );
 
     await tester.tap(find.widgetWithText(FilledButton, 'Vote').first);
@@ -1443,23 +1534,26 @@ void main() {
     );
   });
 
-  test('a season taking entries from somebody already in cannot be entered', () {
-    final entered = season(
-      status: 'entries',
-      entriesOpen: true,
-      mine: const VoteEntry(id: 1, garageId: 2, status: 'pending'),
-    );
+  test(
+    'a season taking entries from somebody already in cannot be entered',
+    () {
+      final entered = season(
+        status: 'entries',
+        entriesOpen: true,
+        mine: const VoteEntry(id: 1, garageId: 2, status: 'pending'),
+      );
 
-    expect(entered.canEnter, isFalse);
+      expect(entered.canEnter, isFalse);
 
-    final out = season(
-      status: 'entries',
-      entriesOpen: true,
-      mine: const VoteEntry(id: 1, garageId: 2, status: 'withdrawn'),
-    );
+      final out = season(
+        status: 'entries',
+        entriesOpen: true,
+        mine: const VoteEntry(id: 1, garageId: 2, status: 'withdrawn'),
+      );
 
-    expect(out.canEnter, isTrue);
-  });
+      expect(out.canEnter, isTrue);
+    },
+  );
 
   test('open counts only matchups still to be voted on', () {
     final state = VoteToday(
@@ -1613,10 +1707,7 @@ void main() {
 
       // A post with no still image on it: the server will not take it
       // and the sheet should not offer it.
-      expect(
-        const VoteOption(kind: 'post', postId: 701).isEnterable,
-        isFalse,
-      );
+      expect(const VoteOption(kind: 'post', postId: 701).isEnterable, isFalse);
 
       expect(const VoteOption(kind: 'car', garageId: 9).isEnterable, isTrue);
       expect(const VoteOption(kind: 'car').isEnterable, isFalse);
@@ -1628,8 +1719,12 @@ void main() {
         state: today(
           with_: season(kind: 'post'),
           matchups: [
-            matchup(id: 1, half: 1, a: photo(101, 'Golden hour', seed: 1),
-                b: photo(102, 'Paddock', seed: 32)),
+            matchup(
+              id: 1,
+              half: 1,
+              a: photo(101, 'Golden hour', seed: 1),
+              b: photo(102, 'Paddock', seed: 32),
+            ),
           ],
         ),
       );
@@ -1679,8 +1774,11 @@ void main() {
         state: today(
           with_: season(kind: 'post'),
           matchups: [
-            matchup(id: 1, a: photo(101, 'Golden hour', seed: 1),
-                b: photo(102, 'Paddock', seed: 32)),
+            matchup(
+              id: 1,
+              a: photo(101, 'Golden hour', seed: 1),
+              b: photo(102, 'Paddock', seed: 32),
+            ),
           ],
         ),
       );
@@ -1698,7 +1796,9 @@ void main() {
     testWidgets('the standings say photos, joint', (tester) async {
       await draw(
         tester,
-        state: today(with_: season(status: 'finished', kind: 'post')),
+        state: today(
+          with_: season(status: 'finished', kind: 'post'),
+        ),
         results: [
           VoteStanding(label: 'Winner', subjects: [photo(101, 'Golden hour')]),
           VoteStanding(label: 'Runner-up', subjects: [photo(102, 'Paddock')]),

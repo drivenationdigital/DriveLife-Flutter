@@ -216,11 +216,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
                   _words.rule,
                   _words.ruleBody,
                 ),
-                _rule(
-                  Icons.compare_arrows,
-                  'Two votes a day',
-                  _words.twoADay,
-                ),
+                _rule(Icons.compare_arrows, 'Two votes a day', _words.twoADay),
                 _rule(
                   Icons.lock_outline,
                   'A vote cannot be changed',
@@ -548,10 +544,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
 
     if (result.season != null) {
       setState(() {
-        _state = VoteToday(
-          season: result.season,
-          matchups: _state.matchups,
-        );
+        _state = VoteToday(season: result.season, matchups: _state.matchups);
       });
     }
 
@@ -749,7 +742,14 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 child: AspectRatio(
-                  aspectRatio: 4 / 3,
+                  // Square, where this was 4:3. The tile is half a
+                  // phone wide, so the photograph is the one thing in
+                  // it with any size to give — and at 4:3 it was
+                  // barely taller than the two lines of words under
+                  // it. Square buys a third more height in the same
+                  // width; going taller still would crop the ends off
+                  // a car, which is what somebody is voting on.
+                  aspectRatio: 1,
                   child: car.photo.isEmpty
                       ? Container(
                           color: _tile,
@@ -798,6 +798,18 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
                   style: DlType.body(fontSize: 12.5, color: _muted),
                 ),
               ],
+
+              // Everything below here hangs off the BOTTOM of the
+              // tile, not off the words above it.
+              //
+              // The two tiles are already the same height - see the
+              // IntrinsicHeight in _matchupCard - but their contents
+              // stacked from the top, so a car whose name ran to two
+              // lines pushed its Vote button a line lower than the
+              // one beside it. A Spacer has no intrinsic height, so
+              // it takes up the slack without changing what
+              // IntrinsicHeight measures.
+              const Spacer(),
 
               // Its own button, and only while there is a vote to
               // cast. FittedBox because "Vote" is three letters in
@@ -913,7 +925,8 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
           ? 'Voted. Come back this evening for the result.'
           : 'Voted. The result is in at $closes.';
     } else if (matchup.revealed && !matchup.isSettled) {
-      footer = 'Still being voted on elsewhere in the world, so this can '
+      footer =
+          'Still being voted on elsewhere in the world, so this can '
           'move. It is final tomorrow morning.';
     } else if (matchup.isTie) {
       footer = 'Level on votes, so the higher seed goes through.';
@@ -924,9 +937,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
     } else {
       final opens = _clock(matchup.opensAt);
 
-      footer = opens.isEmpty
-          ? 'Opens in the morning.'
-          : 'Opens at $opens.';
+      footer = opens.isEmpty ? 'Opens in the morning.' : 'Opens at $opens.';
     }
 
     return Container(
@@ -1163,10 +1174,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
                     car.owner,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: DlType.body(
-                      fontSize: 14,
-                      color: Colors.white70,
-                    ),
+                    style: DlType.body(fontSize: 14, color: Colors.white70),
                   ),
                 ],
               ],
@@ -1265,9 +1273,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
               tooltip: 'The bracket',
               onPressed: () => Navigator.push(
                 context,
-                MaterialPageRoute(
-                  builder: (_) => const CarVoteBracketScreen(),
-                ),
+                MaterialPageRoute(builder: (_) => const CarVoteBracketScreen()),
               ),
             ),
         ],
@@ -1313,8 +1319,7 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
                         _matchupCard(matchup),
                   ],
 
-                  if (season.isFinished && season.winner == null)
-                    _restDay(),
+                  if (season.isFinished && season.winner == null) _restDay(),
                 ],
               ),
             ),
