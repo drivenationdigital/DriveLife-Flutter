@@ -127,8 +127,6 @@ class _VehicleUpgradesTabState extends State<VehicleUpgradesTab>
     return out;
   }
 
-  int get _areaCount => widget.mods.map(_area).toSet().length;
-
   // ── Opening one ────────────────────────────────────────────────────────────
 
   Future<void> _open(dynamic mod) async {
@@ -182,43 +180,9 @@ class _VehicleUpgradesTabState extends State<VehicleUpgradesTab>
       key: PageStorageKey<String>('garage-mods-${widget.garageId}'),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-      // One extra for the headline, which scrolls with the list rather
-      // than pinning: it is a fact about the list, not a control.
-      itemCount: rows.length + 1,
-      separatorBuilder: (_, i) => i == 0
-          ? const SizedBox.shrink()
-          : const Divider(height: 1, color: _line),
-      itemBuilder: (_, i) => i == 0 ? _headline() : _row(rows[i - 1]),
-    );
-  }
-
-  /// "5 upgrades across 5 areas".
-  Widget _headline() {
-    final count = widget.mods.length;
-    final areas = _areaCount;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 12, 0, 10),
-      child: Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(
-              text: count == 1 ? '1 upgrade' : '$count upgrades',
-              style: DlType.body(
-                fontSize: 16,
-                color: _ink,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            TextSpan(
-              text: areas == 1 ? ' across 1 area' : ' across $areas areas',
-              style: DlType.body(fontSize: 16, color: _muted),
-            ),
-          ],
-        ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      itemCount: rows.length,
+      separatorBuilder: (_, _) => const Divider(height: 1, color: _line),
+      itemBuilder: (_, i) => _row(rows[i]),
     );
   }
 

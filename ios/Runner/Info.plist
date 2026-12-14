@@ -59,6 +59,11 @@
 		<!-- Microphone (if you record videos with sound) -->
 		<key>NSMicrophoneUsageDescription</key>
 		<string>This app needs microphone access to record videos with audio</string>
+		<!-- Face ID, for the lock in front of a vehicle's documents.
+		     Without this key iOS terminates the app the first time Face
+		     ID is asked for, rather than refusing the request. -->
+		<key>NSFaceIDUsageDescription</key>
+		<string>Face ID unlocks your vehicle documents</string>
 		<key>UIBackgroundModes</key>
 		<array>
 			<!-- Lets a long-form video keep playing its audio once the

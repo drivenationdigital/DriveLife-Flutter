@@ -14,11 +14,9 @@ import 'package:flutter_test/flutter_test.dart';
 /// test has no real fonts and measures every glyph as a square em, so
 /// these are stricter than a phone.
 ///
-/// The headline is a count of upgrades AND of areas, and the areas
-/// number is the one that can quietly go wrong: it has to count the
-/// areas after old labels are mapped to current ones, or a car with
-/// Exterior and Bodywork & aero on it reads as two areas when it is
-/// one.
+/// The count that used to head this list is on the tab above it now
+/// ("Upgrades 3"), so what is left here is the list itself: the right
+/// rows, in the right order, with the right words on them.
 void main() {
   Map<String, dynamic> mod(
     String type,
@@ -109,50 +107,6 @@ void main() {
     await draw(tester, size: const Size(320, 568), textScale: 1.6);
 
     expect(tester.takeException(), isNull);
-  });
-
-  // ── The headline ──────────────────────────────────────────────────
-
-  testWidgets('counts the upgrades and the areas', (tester) async {
-    await draw(tester);
-
-    expect(find.textContaining('5 upgrades'), findsOneWidget);
-    expect(find.textContaining('across 5 areas'), findsOneWidget);
-  });
-
-  testWidgets('one of each reads as one, not "1 upgrades"', (tester) async {
-    await draw(tester, with_: <dynamic>[mod('Engine', 'Induction kit')]);
-
-    expect(find.textContaining('1 upgrade'), findsOneWidget);
-    expect(find.textContaining('across 1 area'), findsOneWidget);
-    expect(find.textContaining('1 upgrades'), findsNothing);
-    expect(find.textContaining('1 areas'), findsNothing);
-  });
-
-  testWidgets('two upgrades in one area is one area', (tester) async {
-    await draw(
-      tester,
-      with_: <dynamic>[mod('Exhaust', 'H-Pipe'), mod('Exhaust', 'Cat-back')],
-    );
-
-    expect(find.textContaining('2 upgrades'), findsOneWidget);
-    expect(find.textContaining('across 1 area'), findsOneWidget);
-  });
-
-  testWidgets('an old label and its new name are the same area', (
-    tester,
-  ) async {
-    await draw(
-      tester,
-      with_: <dynamic>[
-        // Two words for one place. Counting the stored strings rather
-        // than the canonical areas would make this car read as two.
-        mod('Exterior', 'Splitter'),
-        mod('Bodywork & aero', 'Rear wing'),
-      ],
-    );
-
-    expect(find.textContaining('across 1 area'), findsOneWidget);
   });
 
   // ── The rows ──────────────────────────────────────────────────────
@@ -308,9 +262,8 @@ void main() {
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
 
-    // The row, and the headline above it: the list, not the page.
+    // The row, not the page: back landed on the list it opened from.
     expect(find.text('Steeda H-Pipe'), findsOneWidget);
-    expect(find.textContaining('5 upgrades'), findsOneWidget);
   });
 
   // ── How it opens ──────────────────────────────────
@@ -350,7 +303,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(BottomSheet), findsNothing);
-    expect(find.textContaining('5 upgrades'), findsOneWidget);
+    expect(find.text('Steeda H-Pipe'), findsOneWidget);
   });
 
   testWidgets('back closes the panel too', (tester) async {
@@ -363,7 +316,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(BottomSheet), findsNothing);
-    expect(find.textContaining('5 upgrades'), findsOneWidget);
+    expect(find.text('Steeda H-Pipe'), findsOneWidget);
   });
 
   // ── Nothing there ─────────────────────────────────────────────────

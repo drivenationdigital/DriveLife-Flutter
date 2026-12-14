@@ -1313,7 +1313,7 @@ void main() {
       final rects = find
           .byType(FilledButton)
           .evaluate()
-          .map((e) => tester.getRect(find.byWidget(e.widget as Widget)))
+          .map((e) => tester.getRect(find.byWidget(e.widget)))
           .toList();
 
       expect(rects[0].bottom, closeTo(rects[1].bottom, 0.5));
@@ -1339,7 +1339,7 @@ void main() {
       final rects = find
           .byType(FilledButton)
           .evaluate()
-          .map((e) => tester.getRect(find.byWidget(e.widget as Widget)))
+          .map((e) => tester.getRect(find.byWidget(e.widget)))
           .toList();
 
       expect(rects.length, 2);
@@ -1364,7 +1364,7 @@ void main() {
       final rects = find
           .byType(FilledButton)
           .evaluate()
-          .map((e) => tester.getRect(find.byWidget(e.widget as Widget)))
+          .map((e) => tester.getRect(find.byWidget(e.widget)))
           .toList();
 
       expect(rects.length, 2);

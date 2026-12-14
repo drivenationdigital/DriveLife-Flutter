@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 4.9.0+4
+version: 4.9.1+1
 # version: 4.9.1+112
 
 environment:
@@ -127,6 +127,14 @@ dependencies:
   # notification and a lock screen, and using it for a 55ms tick means
   # claiming an audio session the phone will show controls for.
   audioplayers: ^6.1.0
+
+  # Choosing a PDF off the phone, for a vehicle's documents. image_picker
+  # and photo_manager are both gallery-only, and an insurance certificate
+  # is almost never in the camera roll - a document picker is a native
+  # sheet on each platform and not something to hand-roll for one screen.
+  file_picker: ^8.1.7
+  local_auth: ^3.0.2
+  pdfx: ^2.11.1
 
 dev_dependencies:
   flutter_test:

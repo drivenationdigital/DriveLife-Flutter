@@ -105,6 +105,69 @@ void main() {
     return service;
   }
 
+  /// Taps Public, which is below the tiles and may be off screen.
+  ///
+  /// ensureVisible first: a tap at a point outside the viewport hits
+  /// nothing and does not fail, so without this the assertions below
+  /// would be testing the page they started on.
+  Future<void> enterPreview(WidgetTester tester) async {
+    await tester.ensureVisible(find.text('Public'));
+    await tester.pump();
+    await tester.tap(find.text('Public'));
+    await tester.pump();
+    await tester.pump();
+  }
+
+  group('the public page', () {
+    testWidgets('the owner card straddles the seam', (tester) async {
+      // The same join as the owner's reminder card, and the same trap:
+      // a Column inside Positioned.fill defaults to centre alignment,
+      // and a ColoredBox with no child then collapses to zero width
+      // and paints nothing - which reads as the card being stacked
+      // under the header rather than laid across it.
+      await open(tester, me: person(7));
+
+      final black = tester.getRect(
+        find.byKey(const ValueKey('public-seam-black')),
+      );
+      final card = tester.getRect(
+        find.byKey(const ValueKey('public-owner-card')),
+      );
+
+      expect(black.width, 800);
+      expect(black.top, lessThanOrEqualTo(card.top));
+      expect(black.bottom, greaterThan(card.top));
+      expect(black.bottom, lessThan(card.bottom));
+    });
+
+    testWidgets('a visitor is not offered the camera', (tester) async {
+      // The thumbnail is the same widget on both pages. The button on
+      // the corner of it adds photographs to the car, which is not a
+      // thing a visitor can do to somebody else's.
+      await open(tester, me: person(7));
+
+      expect(find.byIcon(Icons.photo_camera_rounded), findsNothing);
+    });
+
+    testWidgets('two tabs, and both of them count', (tester) async {
+      await open(tester, me: person(7));
+
+      expect(find.text('Photos'), findsOneWidget);
+      expect(find.text('Upgrades'), findsOneWidget);
+      // Posts and Tags were tabs of their own and are one grid now.
+      expect(find.text('Posts'), findsNothing);
+      expect(find.text('Tags'), findsNothing);
+    });
+
+    testWidgets('whose car it is, and a way to their profile', (tester) async {
+      await open(tester, me: person(7));
+
+      expect(find.text('@driver'), findsOneWidget);
+      expect(find.text('Owner'), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
+    });
+  });
+
   group('who the row is drawn for', () {
     testWidgets('a visitor gets the heart and Follow', (tester) async {
       await open(tester, me: person(7));
@@ -128,13 +191,13 @@ void main() {
     });
 
     testWidgets('the owner gets their own panel, not this row', (tester) async {
-      // The owner's view is not this row at all now - it is Edit,
-      // Photo and Public, with reminders and upgrades under them.
-      // Following yourself is still not a thing.
+      // The owner's view is not this row at all now - it is what is
+      // due, four tiles, and Edit, Add photo and Public. Following
+      // yourself is still not a thing.
       await open(tester, me: person(42));
 
       expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
-      expect(find.text('Photo'), findsOneWidget);
+      expect(find.text('Add photo'), findsOneWidget);
       expect(find.text('Public'), findsOneWidget);
       expect(find.text('Follow'), findsNothing);
       // The like button belongs to the public page, which is what
@@ -147,12 +210,13 @@ void main() {
       // owner's tools.
       await open(tester, me: person(42));
 
-      await tester.tap(find.text('Public'));
-      await tester.pump();
-      await tester.pump();
+      await enterPreview(tester);
 
       expect(find.byIcon(Icons.edit_outlined), findsNothing);
-      expect(find.text('Posts'), findsOneWidget);
+      // The card, by key, not the word "Photos": the owner's own page
+      // has a Photos tile on it, so the word proves nothing about
+      // which of the two pages is on screen.
+      expect(find.byKey(const ValueKey('public-owner-card')), findsOneWidget);
       expect(find.text('3 likes'), findsOneWidget);
       // Not Follow: the only person it could follow here is them.
       expect(find.text('Follow'), findsNothing);
@@ -161,16 +225,14 @@ void main() {
     testWidgets('the owner can leave the preview', (tester) async {
       await open(tester, me: person(42));
 
-      await tester.tap(find.text('Public'));
-      await tester.pump();
-      await tester.pump();
+      await enterPreview(tester);
 
       await tester.tap(find.text('Done'));
       await tester.pump();
       await tester.pump();
 
       expect(find.text('Public'), findsOneWidget);
-      expect(find.text('Posts'), findsNothing);
+      expect(find.byKey(const ValueKey('public-owner-card')), findsNothing);
     });
 
     testWidgets('signed out, the like button is the whole row', (tester) async {

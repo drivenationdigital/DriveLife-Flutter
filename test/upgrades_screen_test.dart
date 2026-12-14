@@ -16,11 +16,10 @@ import 'package:flutter_test/flutter_test.dart';
 /// is roughly what a translation or a large accessibility size eats.
 ///
 /// And the arithmetic. Every figure on the build sheet is derived -
-/// the count, the claimed gain, how many of the nine areas have been
-/// touched - and each one has a way of being quietly wrong: counting
-/// Other as an area, reading a missing bhp claim as a claim of zero,
-/// filing an upgrade logged under an older version's wording into the
-/// wrong place.
+/// the count, the claimed gain, which areas are still stock - and each
+/// one has a way of being quietly wrong: counting Other as an area,
+/// reading a missing bhp claim as a claim of zero, filing an upgrade
+/// logged under an older version's wording into the wrong place.
 void main() {
   Map<String, dynamic> mod(
     String type,
@@ -81,6 +80,20 @@ void main() {
     );
 
     await tester.pumpAndSettle();
+  }
+
+  /// The areas offered as still stock, in the order they are offered.
+  ///
+  /// This is what is left of the figures the black header used to show:
+  /// the counter and the segment bar are gone, so the only place the
+  /// app still says which areas are untouched is these tiles.
+  Future<List<String>> stockOffered(WidgetTester tester) async {
+    await tester.scrollUntilVisible(find.text('STILL STOCK'), 300);
+
+    return UpgradeAreas.counted
+        .map((a) => a.shortLabel)
+        .where((label) => find.text(label).evaluate().isNotEmpty)
+        .toList();
   }
 
   // ── Layout ────────────────────────────────────────────────────────
@@ -153,10 +166,15 @@ void main() {
     expect(find.text('480'), findsOneWidget); // power
 
     // Five of the sixteen areas are touched, said as the eleven that
-    // are not. The "5 of 9 areas modified" line this used to assert is
-    // gone on purpose: the areas are this app's own division of a car,
-    // so a score out of them read as a mark being given.
-    expect(find.text('11 still stock'), findsOneWidget);
+    // are not. Nothing on this screen gives a score out of the areas -
+    // not the header counter this used to assert, which is gone, and
+    // not a bar - because the areas are this app's own division of a
+    // car and a score out of them read as a mark being given.
+    final stock = await stockOffered(tester);
+
+    expect(stock, hasLength(11));
+    expect(stock, isNot(contains('Engine')));
+    expect(stock, contains('Brakes'));
   });
 
   testWidgets('no score out of the areas anywhere on screen', (tester) async {
@@ -205,9 +223,9 @@ void main() {
       with_: <dynamic>[mod('Engine', 'Induction kit'), mod('Other', 'Tow bar')],
     );
 
-    // Two upgrades, one area. Letting Other light a segment would turn
-    // the bar into a count of upgrades wearing a different hat.
-    expect(find.text('15 still stock'), findsOneWidget);
+    // Two upgrades, one area. Letting Other count would take a real
+    // area off the still-stock list for an upgrade that is not one.
+    expect(await stockOffered(tester), hasLength(15));
   });
 
   testWidgets('a factory option is said to be one, not given a gain', (
@@ -252,8 +270,12 @@ void main() {
     );
 
     // Two areas, both of which this app has since renamed rather than
-    // dropped - so they count.
-    expect(find.text('14 still stock'), findsOneWidget);
+    // dropped - so they count, and both come off the stock list.
+    final stock = await stockOffered(tester);
+
+    expect(stock, hasLength(14));
+    expect(stock, isNot(contains('Wheels & tyres')));
+    expect(stock, isNot(contains('Audio & tech')));
   });
 
   testWidgets('a word we no longer offer keeps its own heading', (
@@ -270,7 +292,7 @@ void main() {
     // Filed under its own name, not folded into Other - and not
     // counted among the areas, because it is not one of them.
     expect(find.text('RESTORATION'), findsOneWidget);
-    expect(find.text('15 still stock'), findsOneWidget);
+    expect(await stockOffered(tester), hasLength(15));
   });
 
   group('area mapping', () {

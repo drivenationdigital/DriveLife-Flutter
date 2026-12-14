@@ -9,9 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 
-/// How the list is arranged.
-enum _Grouping { area, timeline }
-
 /// A car's build sheet.
 ///
 /// WHAT THIS SCREEN IS FOR
@@ -22,10 +19,14 @@ enum _Grouping { area, timeline }
 /// power, how far through - and the question an OWNER asks is "what
 /// have I not logged yet". Neither was on the screen.
 ///
-/// So the top is a build sheet: the count, the power, the gain, and
-/// how many of the nine areas have been touched. The bottom is Still
-/// stock, which is the areas that have not - the one part of this
-/// screen that tells you something by being empty.
+/// So the top is a build sheet: the count, the power and the gain.
+/// The middle is the upgrades themselves, grouped by area - the only
+/// arrangement, since a date-ordered one made somebody read dates to
+/// answer "what has been done to this car". The bottom is Still
+/// stock, which is the areas that have nothing against them - the one
+/// part of this screen that tells you something by being empty, and
+/// the only place that fact is stated now the header's counter and
+/// its segment bar have gone.
 ///
 /// WHERE THE NUMBERS COME FROM
 ///
@@ -67,8 +68,6 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
   static const Color _tile = Color(0xFFF2F2F2);
   static const Color _line = Color(0xFFE2E2E2);
   static const Color _muted = Color(0xFF767676);
-
-  _Grouping _grouping = _Grouping.area;
 
   late List<dynamic> _mods = widget.mods;
 
@@ -190,26 +189,6 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
     return ordered;
   }
 
-  /// Newest first, by when it was fitted.
-  List<dynamic> get _byDate {
-    final rows = [..._mods];
-
-    rows.sort((a, b) {
-      final x = _when(a);
-      final y = _when(b);
-
-      if (x == null && y == null) return 0;
-      if (x == null) return 1;
-      if (y == null) return -1;
-
-      return y.compareTo(x);
-    });
-
-    return rows;
-  }
-
-  // ── Actions ────────────────────────────────────────────────────────────────
-
   /// Reload, here and on the page underneath.
   ///
   /// Both, deliberately. This screen is a pushed route, so the list it
@@ -309,9 +288,6 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
   // ── Pieces ─────────────────────────────────────────────────────────────────
 
   Widget _buildSheet() {
-    final touched = _touched.length;
-    final total = UpgradeAreas.counted.length;
-    final left = total - touched;
     final gained = _gained;
     final bhp = (widget.vehicleBhp ?? '').trim();
 
@@ -374,39 +350,11 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 18),
-          // The "5 of 9 areas modified" headline that used to sit here
-          // is gone. The nine areas are this app's own division of a
-          // car, not a standard, so a score out of them read as a mark
-          // somebody was being given - and the bar below says the same
-          // thing without putting a number on anybody's build.
-          Text(
-            left == 0 ? 'Nothing left stock' : '$left still stock',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13.5, color: Color(0xFF9E9E9E)),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            // The gap narrows as the areas multiply. At sixteen
-            // segments across a 320pt phone a 5pt gap is wider than
-            // half a segment, and the bar stops reading as a bar and
-            // starts reading as a row of dots.
-            children: List.generate(total, (i) {
-              final gap = total > 12 ? 3.0 : 5.0;
-
-              return Expanded(
-                child: Container(
-                  height: 5,
-                  margin: EdgeInsets.only(right: i == total - 1 ? 0 : gap),
-                  decoration: BoxDecoration(
-                    color: i < touched ? _gold : const Color(0xFF3A3A3A),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              );
-            }),
-          ),
+          // No "x still stock" line and no segment bar here any
+          // more. Both scored somebody's car out of this app's own
+          // list of areas, which is not a standard - and the Still
+          // stock section further down already names the areas that
+          // have nothing against them, without the arithmetic.
           if (_mods.isNotEmpty) ...[
             const SizedBox(height: 18),
             SizedBox(
@@ -482,76 +430,13 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
     );
   }
 
-  /// Which arrangement the list is in.
-  ///
-  /// One track with two positions rather than two separate pills. A
-  /// 48pt capsule filled black is the shape this app uses for something
-  /// to press, so the old pair read as two actions - and they were
-  /// doing it directly above a gold Add upgrade button, which is an
-  /// actual action.
-  ///
-  /// By area is the position it opens in and stays that way. It is the
-  /// only one of the two that answers "what has been done to this car"
-  /// without making somebody read dates, and Timeline is the one you
-  /// go looking for.
-  Widget _groupingToggle() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-      child: Container(
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: _tile,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          children: [
-            Expanded(child: _groupingButton('By area', _Grouping.area)),
-            Expanded(child: _groupingButton('Timeline', _Grouping.timeline)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _groupingButton(String label, _Grouping value) {
-    final selected = _grouping == value;
-
-    return Semantics(
-      button: true,
-      selected: selected,
-      child: GestureDetector(
-        onTap: () => setState(() => _grouping = value),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          height: 40,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected ? Colors.white : Colors.transparent,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: selected ? _line : Colors.transparent),
-          ),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 14.5,
-                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                color: selected ? _ink : _muted,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   /// One upgrade.
   ///
-  /// [showArea] is off in the By area view, where the heading above
-  /// already says it, and on in Timeline, where it is the only thing
-  /// saying which part of the car this touched.
-  Widget _card(dynamic mod, {required bool showArea}) {
+  /// No showArea flag any more. It was on only in the Timeline
+  /// arrangement, where the area was the one thing saying which part
+  /// of the car an upgrade touched; by area the heading above the
+  /// group already says it.
+  Widget _card(dynamic mod) {
     final image = _image(mod);
     final bhp = _bhp(mod);
     final when = _when(mod);
@@ -605,7 +490,7 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (showArea || image != null) ...[
+                        if (image != null) ...[
                           DlHeading(
                             _type(mod),
                             fontSize: 12.5,
@@ -896,20 +781,14 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
 
             if (_mods.isEmpty)
               _empty()
-            else ...[
-              _groupingToggle(),
-              if (_grouping == _Grouping.area)
-                ..._byArea.map(_areaSection)
-              else
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Column(
-                    children: _byDate
-                        .map((m) => _card(m, showArea: true))
-                        .toList(),
-                  ),
-                ),
-            ],
+            else
+              // By area, always. The Timeline arrangement and the
+              // track that switched to it are gone: By area is the
+              // one that answers "what has been done to this car"
+              // without making somebody read dates, and a toggle
+              // sitting directly above a gold Add upgrade button read
+              // as two more actions.
+              ..._byArea.map(_areaSection),
 
             _stillStock(),
           ],
@@ -968,7 +847,7 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          ...entry.value.map((m) => _card(m, showArea: false)),
+          ...entry.value.map(_card),
           const SizedBox(height: 8),
         ],
       ),
