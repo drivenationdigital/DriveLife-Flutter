@@ -1096,8 +1096,16 @@ class _DetailsSheetState extends State<_DetailsSheet> {
               TextField(
                 controller: _title,
                 textCapitalization: TextCapitalization.sentences,
+                // Required, and the only required thing here.
+                //
+                // It used to fall back to "Document", which is what a
+                // list of six of them looked like a month later. The
+                // file's own name is already in the box, so this is
+                // somebody clearing it rather than somebody who has
+                // nothing to type.
                 decoration: const InputDecoration(
-                  labelText: 'Title',
+                  labelText: 'Title *',
+                  hintText: 'MOT certificate',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -1154,26 +1162,45 @@ class _DetailsSheetState extends State<_DetailsSheet> {
               SizedBox(
                 height: 54,
                 width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () => Navigator.pop(context, (
-                    title: _title.text.trim().isEmpty
-                        ? 'Document'
-                        : _title.text.trim(),
-                    category: _category,
-                    validUntil: _validUntil,
-                  )),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _DocumentsScreenState._gold,
-                    foregroundColor: _DocumentsScreenState._ink,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  child: const Text(
-                    'Save',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-                  ),
+                // Rebuilt as the field is typed in, so Save can be
+                // inert until there is a name. A ValueListenableBuilder
+                // rather than a setState on every keystroke: the chips
+                // and the date row below have no reason to rebuild
+                // because somebody pressed a key.
+                child: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _title,
+                  builder: (context, value, _) {
+                    final title = value.text.trim();
+
+                    return ElevatedButton(
+                      // Inert rather than hidden, and never a sheet
+                      // that closes having saved nothing: a disabled
+                      // button under an empty required field says
+                      // which one it is waiting for.
+                      onPressed: title.isEmpty
+                          ? null
+                          : () => Navigator.pop(context, (
+                              title: title,
+                              category: _category,
+                              validUntil: _validUntil,
+                            )),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _DocumentsScreenState._gold,
+                        foregroundColor: _DocumentsScreenState._ink,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: const Text(
+                        'Save',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ),
             ],

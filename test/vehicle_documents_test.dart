@@ -394,4 +394,54 @@ void main() {
       }
     }
   });
+
+  group('naming one', () {
+    /// Opens the details sheet the way the screen does, through the
+    /// row's own menu - there is no file picker in a widget test, so
+    /// Edit details is the way in to the same sheet Add uses.
+    Future<void> openSheet(WidgetTester tester) async {
+      await tester.tap(find.byIcon(Icons.more_horiz));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Edit details'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the title is required and says so', (tester) async {
+      await draw(tester, documents: [doc()]);
+      await openSheet(tester);
+
+      expect(find.text('Title *'), findsOneWidget);
+    });
+
+    testWidgets('Save is inert with the title emptied', (tester) async {
+      // It used to fall back to "Document", which is what a list of
+      // six of them looked like a month later.
+      await draw(tester, documents: [doc()]);
+      await openSheet(tester);
+
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pump();
+
+      final save = tester.widget<ElevatedButton>(
+        find.widgetWithText(ElevatedButton, 'Save'),
+      );
+
+      expect(save.onPressed, isNull);
+    });
+
+    testWidgets('and works again as soon as there is one', (tester) async {
+      await draw(tester, documents: [doc()]);
+      await openSheet(tester);
+
+      await tester.enterText(find.byType(TextField), 'MOT certificate');
+      await tester.pump();
+
+      final save = tester.widget<ElevatedButton>(
+        find.widgetWithText(ElevatedButton, 'Save'),
+      );
+
+      expect(save.onPressed, isNotNull);
+    });
+  });
 }
