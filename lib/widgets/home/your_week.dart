@@ -305,7 +305,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     // Deliberately not awaited. The panel is already on screen by
     // now, and the vote banner appears when it lands -- which is the
     // right trade for something that is absent most of the year.
-    _loadVote();
+    if (_voteTileOn) _loadVote();
   }
 
   /// Every car in the garage, each with its next reminder.
@@ -526,7 +526,16 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   /// a season runs about three weeks a year - so without the staleness
   /// check this tile would carry last year's result for the other
   /// forty-nine weeks, which is worse than no tile at all.
+  /// Whether the home screen carries the vote tile at all.
+  ///
+  /// shortcut: off at the user's request while the vote format
+  /// settles. Set it true to bring the tile back - nothing else was
+  /// taken out.
+  static const bool _voteTileOn = false;
+
   bool get _voteBannerWanted {
+    if (!_voteTileOn) return false;
+
     final season = _vote?.season;
 
     return season != null && !season.isStale;
@@ -1697,30 +1706,44 @@ class YourWeekPanelState extends State<YourWeekPanel> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Flexible(
-              // 26, where the other section headings on this page are
-              // 22. Deliberately the largest: this is the only section
-              // about something of the reader's own, and it is the
-              // first thing under the header now the greeting has
-              // gone — so it sets the top of the page rather than
-              // matching the rows beneath it.
+              // 22, the same as every other section heading on this
+              // page. It was 26 for a while, to mark the one section
+              // about something of the reader's own, but a heading a
+              // size larger than the one below it reads as a mistake
+              // rather than as emphasis.
               child: DlHeading(
                 'Your garage',
-                fontSize: 26,
+                fontSize: 22,
                 color: theme.textColor,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            // Only once there is a garage to add to. On an empty one
-            // the card below is already one big Add button, and two
-            // of them a centimetre apart is one too many.
+            // Only once there is a garage. On an empty one the card
+            // below is already one big Add button, and there is
+            // nothing to manage yet.
             if (_cars.isNotEmpty)
               Flexible(
-                child: TextButton.icon(
-                  onPressed: _addVehicle,
-                  icon: Icon(Icons.add, size: 20, color: theme.primaryColor),
-                  label: Text(
-                    'Add vehicle',
+                child: TextButton(
+                  // The Garage TAB, not a pushed copy of it. Adding is
+                  // one of the things you go there to do, and the row
+                  // below already offers it on an empty garage.
+                  //
+                  // Switching the bar rather than sliding a screen
+                  // over it keeps one garage: a pushed copy left the
+                  // bar highlighting Home with a back arrow over it,
+                  // and backing out of it landed somewhere the tab
+                  // would not have.
+                  onPressed: () => context.read<BottomNavProvider>().setIndex(
+                    BottomNavProvider.garage,
+                  ),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    'Manage',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -1728,11 +1751,6 @@ class YourWeekPanelState extends State<YourWeekPanel> {
                       fontWeight: FontWeight.w800,
                       color: theme.primaryColor,
                     ),
-                  ),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
                 ),
               ),

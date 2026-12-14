@@ -360,10 +360,18 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
   Future<void> _loadVehicle() async {
     final vehicle = await GarageAPI.getGarageById(widget.garageId);
     final mods = await GarageAPI.getVehicleMods(widget.garageId);
-    if (mods != null) {
-      _preloadModImages(mods);
-    }
+
+    // Before the preload, not after it.
+    //
+    // _preloadModImages needs a context, and both calls above are
+    // round trips - so leaving this screen before it finished loading
+    // had precacheImage ask a dead State for its context, which
+    // throws "this widget has been unmounted" rather than failing
+    // quietly. Opening a vehicle, backing out and changing tab was
+    // enough to do it.
     if (!mounted) return;
+
+    if (mods != null) _preloadModImages(mods);
 
     if (vehicle != null) {
       VehicleCache.put(widget.garageId, vehicle);
@@ -416,6 +424,10 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
     }
   }
 
+  /// Warms the image cache for the upgrade photographs.
+  ///
+  /// Callers check [mounted] first: this reads `context`, so there is
+  /// no safe way to call it from a State that has gone.
   void _preloadModImages(List<dynamic> mods) {
     for (final mod in mods) {
       if (mod['image'] != null && mod['image'].isNotEmpty) {
@@ -899,14 +911,49 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
   /// The picking, resizing and uploading is pickAndAddVehiclePhotos,
   /// shared with the Photos screen - this screen only owns the spinner
   /// its button wears while that runs.
+  ///
+  /// What lands here becomes the cover. The only way in is the camera
+  /// on the cover photograph itself, so somebody using it means that
+  /// photograph - not another row in a gallery they cannot see from
+  /// here. The Photos screen, which can see the gallery, still adds to
+  /// the end.
   Future<void> _addGalleryPhotos() async {
     setState(() => _uploadingGallery = true);
 
-    final gallery = await pickAndAddVehiclePhotos(
+    String stored(Map<String, dynamic> row) => '${row['image'] ?? ''}'.trim();
+
+    final before = _photos.map(stored).toSet();
+
+    var gallery = await pickAndAddVehiclePhotos(
       context,
       garageId: widget.garageId,
       alreadyHave: _photos.length,
     );
+
+    if (gallery != null) {
+      final added = gallery
+          .map(stored)
+          .where((image) => image.isNotEmpty && !before.contains(image))
+          .toList();
+
+      if (added.isNotEmpty) {
+        // The cover is simply the first photograph - see
+        // setGalleryOrder, which is why there is no separate call for
+        // it. A failed reorder keeps the upload and leaves the cover
+        // alone, which is the right half to keep.
+        gallery =
+            await GarageAPI.setGalleryOrder(
+              garageId: widget.garageId,
+              order: [
+                added.first,
+                for (final row in gallery)
+                  if (stored(row).isNotEmpty && stored(row) != added.first)
+                    stored(row),
+              ],
+            ) ??
+            gallery;
+      }
+    }
 
     if (!mounted) return;
 
@@ -921,11 +968,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
     final updated =
         await NavigationHelper.navigateTo<List<Map<String, dynamic>>>(
           context,
-          PhotosScreen(
-            garageId: widget.garageId,
-            photos: _photos,
-            vehicleName: _vehicleName,
-          ),
+          PhotosScreen(garageId: widget.garageId, photos: _photos),
         );
 
     if (!mounted || updated == null) return;
@@ -1052,8 +1095,6 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
   /// thumbnail opens the Photos screen or the viewer, and whether the
   /// camera button is on it.
   Widget _buildCompactHero(ThemeProvider theme, {required bool owner}) {
-    final top = MediaQuery.paddingOf(context).top;
-
     final make = '${_vehicle?['make'] ?? ''}'.trim();
     final model = '${_vehicle?['model'] ?? ''}'.trim();
     final variant = '${_vehicle?['variant'] ?? ''}'.trim();
@@ -1066,35 +1107,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(6, top + 4, 6, 0),
-            // Plain icons, not the circles the public hero uses. Those
-            // are there to be legible on top of a photograph; there is
-            // no photograph under these.
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  tooltip: 'Back',
-                  icon: const Icon(
-                    Icons.arrow_back_ios_new_rounded,
-                    color: Colors.white,
-                    size: 20,
-                  ),
-                ),
-                IconButton(
-                  onPressed: _shareVehicle,
-                  tooltip: 'Share vehicle',
-                  icon: const Icon(
-                    Icons.ios_share_rounded,
-                    color: Colors.white,
-                    size: 21,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          _heroBar(),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 22),
             child: Column(
@@ -1151,6 +1164,52 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
       ),
     );
   }
+
+  /// Back and share, over the black.
+  ///
+  /// Plain icons, not the circles the public hero uses. Those are
+  /// there to be legible on top of a photograph; there is no
+  /// photograph under these.
+  Widget _heroBar() {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        6,
+        MediaQuery.paddingOf(context).top + 4,
+        6,
+        0,
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          IconButton(
+            onPressed: () => Navigator.pop(context),
+            tooltip: 'Back',
+            icon: const Icon(
+              Icons.arrow_back_ios_new_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
+          ),
+          IconButton(
+            onPressed: _shareVehicle,
+            tooltip: 'Share vehicle',
+            icon: const Icon(
+              Icons.ios_share_rounded,
+              color: Colors.white,
+              size: 21,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// A car somebody wants rather than one they have.
+  ///
+  /// `primary_car == '2'`, the same reading the garage list sorts its
+  /// Dream shelf by. Checked before anything else about ownership: a
+  /// dream car has no owned_until and would otherwise read as current.
+  bool get _isDream => '${_vehicle?['primary_car'] ?? ''}'.trim() == '2';
 
   /// The cover, small, with the camera that adds to it.
   ///
@@ -1257,6 +1316,321 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  // ── A car nobody owns ──────────────────────────────────────────────
+
+  /// The dream hero: the photograph, centred, and what the car is.
+  ///
+  /// ── WHY THIS IS NOT THE OTHER HERO ────────────────────────────────
+  ///
+  /// The owned hero answers "what is mine and what is due on it": a
+  /// name on the left, a thumbnail on the right, upgrades counted. A
+  /// dream car has no reminders, no paperwork and no upgrades - it is
+  /// a picture and three numbers, and the picture is the point. So it
+  /// gets the middle of the page rather than a corner of it, and the
+  /// third figure is 0-62 where the owned one counts what is fitted.
+  Widget _buildDreamHero(ThemeProvider theme, {required bool owner}) {
+    final make = '${_vehicle?['make'] ?? ''}'.trim();
+    final model = '${_vehicle?['model'] ?? ''}'.trim();
+    final variant = '${_vehicle?['variant'] ?? ''}'.trim();
+    final name = [make, model, variant].where((p) => p.isNotEmpty).join(' ');
+
+    final cover = '${_vehicle?['cover_photo'] ?? ''}'.trim();
+    final photos = _photos;
+    final url = photos.isNotEmpty
+        ? '${photos.first['url'] ?? ''}'.trim()
+        : cover;
+
+    return ColoredBox(
+      color: _pageBlack,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _heroBar(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(52, 6, 52, 0),
+            child: GestureDetector(
+              // The owner's photograph is a way in to managing the
+              // gallery; a visitor's is simply the photograph.
+              onTap: owner ? _openPhotos : () => _openGalleryAt(0, cover, true),
+              child: AspectRatio(
+                aspectRatio: 4 / 3,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1C1C1C),
+                    borderRadius: BorderRadius.circular(26),
+                    border: Border.all(color: theme.primaryColor, width: 2),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(24),
+                    child: url.isEmpty
+                        ? Icon(
+                            Icons.directions_car_filled_outlined,
+                            color: theme.primaryColor.withValues(alpha: 0.6),
+                            size: 44,
+                          )
+                        : CachedNetworkImage(
+                            imageUrl: url,
+                            fit: BoxFit.cover,
+                            width: double.infinity,
+                            errorWidget: (_, _, _) => Icon(
+                              Icons.directions_car_filled_outlined,
+                              color: theme.primaryColor.withValues(alpha: 0.6),
+                              size: 44,
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Center(
+            child: Container(
+              key: const ValueKey('dream-badge'),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+              decoration: BoxDecoration(
+                color: theme.primaryColor.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(100),
+              ),
+              child: DlHeading(
+                'Dream vehicle',
+                fontSize: 12.5,
+                color: theme.primaryColor,
+                letterSpacing: 1.3,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: DlHeading(
+              name.isEmpty ? 'Vehicle' : name,
+              fontWeight: FontWeight.w900,
+              color: Colors.white,
+              fontSize: 32,
+              height: 1.05,
+              maxLines: 2,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 22),
+            child: Column(
+              children: [
+                Divider(color: Colors.white.withValues(alpha: 0.14), height: 1),
+                const SizedBox(height: 16),
+                // 0-62 in place of UPGRADES. Nobody has fitted anything
+                // to a car they do not own, and a column reading 0 on
+                // every dream car in the app says nothing at all.
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: _HeroStat(
+                          label: 'POWER',
+                          value: _statValue(_vehicle?['vehicle_bhp']),
+                          unit: 'bhp',
+                          accent: theme.primaryColor,
+                          centred: true,
+                        ),
+                      ),
+                      _heroDivider(),
+                      Expanded(
+                        child: _HeroStat(
+                          label: 'TOP SPEED',
+                          value: _statValue(_vehicle?['vehicle_top_speed']),
+                          unit: 'mph',
+                          accent: theme.primaryColor,
+                          centred: true,
+                        ),
+                      ),
+                      _heroDivider(),
+                      Expanded(
+                        child: _HeroStat(
+                          label: '0-62 MPH',
+                          value: _statValue(_vehicle?['vehicle_062']),
+                          unit: 'sec',
+                          accent: theme.primaryColor,
+                          centred: true,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Whose dream it is, and the three things to do about it.
+  ///
+  /// The same seam as the owned page - black above, the white panel's
+  /// rounded corner below - and the same card on it, so the two pages
+  /// are recognisably one app.
+  Widget _buildDreamPanel(ThemeProvider theme, {required bool owner}) {
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Expanded(
+                flex: 3,
+                child: ColoredBox(
+                  key: ValueKey('dream-seam-black'),
+                  color: _pageBlack,
+                ),
+              ),
+              Expanded(
+                flex: 7,
+                child: Container(
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.vertical(
+                      top: Radius.circular(26),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: _buildOwnerCard(
+            theme,
+            subtitle: 'Dream garage',
+            actions: _buildDreamActions(theme, owner: owner),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The count, the one thing this person can do, and the photographs.
+  ///
+  /// Three buttons of the same height whatever they hold: the like is
+  /// an OutlinedButton and the other two are _VehicleActions, which
+  /// are built to different heights, and a row of three where one is
+  /// five points shorter reads as a mistake.
+  Widget _buildDreamActions(ThemeProvider theme, {required bool owner}) {
+    // A visitor gets what every other public vehicle page gives them:
+    // the count, and Follow where there is somebody to follow.
+    //
+    // No Photos button. The grid is immediately below this card, so a
+    // third of the row was being spent on a button that pointed at
+    // what was already on screen - and unlike the owner's, it opened
+    // nothing they could not reach by scrolling.
+    if (!owner) return _buildActionBlock(theme);
+
+    return SizedBox(
+      height: 50,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: _buildLikeButton(theme, compact: true)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _VehicleAction(
+              icon: Icons.edit_outlined,
+              label: 'Edit',
+              accent: theme.primaryColor,
+              onTap: _openEditor,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            // The owner's Photos is not the visitor's: it opens the
+            // screen where the cover is chosen and one is deleted,
+            // which is not the same thing as looking at them.
+            child: _VehicleAction(
+              icon: Icons.photo_library_outlined,
+              label: 'Photos',
+              accent: theme.primaryColor,
+              onTap: _openPhotos,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// "PHOTOS", and how many, over the grid.
+  ///
+  /// A heading rather than the tab row the owned page has, because
+  /// there is only one thing under it: a dream car has no upgrades to
+  /// put in a second tab.
+  Widget _photosHeader() {
+    final count = _photoCount;
+
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+      child: Row(
+        children: [
+          const DlHeading('Photos', fontSize: 22, color: _pageBlack),
+          const Spacer(),
+          if (count != null)
+            Text(
+              count == 1 ? '1 photo' : '$count photos',
+              style: const TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+                color: _mutedText,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// The dream page: hero, card, and every photograph of the car.
+  ///
+  /// A NestedScrollView for the same reason the public page is one -
+  /// the grid below scrolls the header off - but with no tab bar,
+  /// since there is only one thing to show.
+
+  Widget _buildDreamBody(
+    ThemeProvider theme,
+    dynamic coverPhoto,
+    bool hasCoverPhoto,
+  ) {
+    final owner = _ownerTools;
+
+    return NestedScrollView(
+      headerSliverBuilder: (context, innerBoxIsScrolled) => [
+        SliverToBoxAdapter(child: _buildDreamHero(theme, owner: owner)),
+        SliverToBoxAdapter(child: _buildDreamPanel(theme, owner: owner)),
+        SliverToBoxAdapter(child: _photosHeader()),
+      ],
+      body: _VehiclePhotosTab(
+        garageId: widget.garageId,
+        isOwner: owner,
+        vehicleName: _vehicleDisplayName(),
+        vehicleImage: _galleryImages(
+          coverPhoto ?? '',
+          hasCoverPhoto,
+        ).firstWhere((url) => url.isNotEmpty, orElse: () => ''),
+        gallery: _galleryImages(
+          coverPhoto ?? '',
+          hasCoverPhoto,
+        ).where((url) => url.isNotEmpty).toList(),
+        onOpenGallery: (i) =>
+            _openGalleryAt(i, coverPhoto ?? '', hasCoverPhoto),
+        onCount: (n) {
+          if (mounted && n != _photoCount) {
+            setState(() => _photoCount = n);
+          }
+        },
       ),
     );
   }
@@ -1373,7 +1747,11 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
     );
   }
 
-  /// Edit, Photo, Public — the owner's row.
+  /// Edit and Public — the owner's row.
+  ///
+  /// Add photo has left it too: the camera on the cover photograph
+  /// does that, and does it where somebody can see what they are
+  /// replacing.
   ///
   /// Upgrades and Reminders have left it: each has a section of its own
   /// below, with what is actually due or fitted on it rather than a
@@ -1389,24 +1767,6 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
             label: 'Edit',
             accent: theme.primaryColor,
             onTap: _openEditor,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _VehicleAction(
-            // Says so while a batch is on its way to Cloudflare. The
-            // chip over the gallery used to carry this and has gone;
-            // without it an upload of six photographs on a phone
-            // connection looked like a button that did nothing.
-            icon: _uploadingGallery
-                ? Icons.cloud_upload_outlined
-                : Icons.add_rounded,
-            label: _uploadingGallery ? 'Uploading' : 'Add photo',
-            accent: theme.primaryColor,
-            // Inert while one is running: a second picker over the
-            // first batch would have the two racing to write the same
-            // gallery.
-            onTap: _uploadingGallery ? () {} : _addGalleryPhotos,
           ),
         ),
         const SizedBox(width: 8),
@@ -1554,7 +1914,16 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
     );
   }
 
-  Widget _buildOwnerCard(ThemeProvider theme) {
+  /// Whose car it is, and what to do about it.
+  ///
+  /// [subtitle] is what sits under the handle and [actions] what sits
+  /// under the row; the dream page passes both, because the card is
+  /// the same card and only its two bottom halves differ.
+  Widget _buildOwnerCard(
+    ThemeProvider theme, {
+    String subtitle = 'Owner',
+    Widget? actions,
+  }) {
     final owner = _vehicle?['owner'];
     final handle = owner is Map ? '${owner['username'] ?? ''}'.trim() : '';
     final avatar = owner is Map ? '${owner['avatar'] ?? ''}'.trim() : '';
@@ -1603,9 +1972,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
                       ),
                       if (handle.isNotEmpty) ...[
                         const SizedBox(height: 2),
-                        const Text(
-                          'Owner',
-                          style: TextStyle(
+                        Text(
+                          subtitle,
+                          style: const TextStyle(
                             color: _mutedText,
                             fontSize: 13.5,
                             fontWeight: FontWeight.w600,
@@ -1624,7 +1993,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
             ),
           ),
           const SizedBox(height: 14),
-          _buildActionBlock(theme),
+          actions ?? _buildActionBlock(theme),
         ],
       ),
     );
@@ -2607,7 +2976,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
       bottomNavigationBar: _isOwner && _publicPreview
           ? _buildPreviewBar(theme)
           : null,
-      body: _ownerTools
+      body: _isDream
+          ? _buildDreamBody(theme, coverPhoto, hasCoverPhoto)
+          : _ownerTools
           ? RefreshIndicator(
               color: theme.primaryColor,
               onRefresh: _refreshOwnerView,
@@ -3272,17 +3643,27 @@ class _HeroStat extends StatelessWidget {
   final String unit;
   final Color accent;
 
+  /// Centred in its column rather than left in it.
+  ///
+  /// The dream page's three figures sit under a centred name and a
+  /// centred badge, and three left-aligned columns under that read as
+  /// a different page's furniture.
+  final bool centred;
+
   const _HeroStat({
     required this.label,
     required this.value,
     required this.unit,
     required this.accent,
+    this.centred = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: centred
+          ? CrossAxisAlignment.center
+          : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
@@ -3298,6 +3679,9 @@ class _HeroStat extends StatelessWidget {
         // Baseline-aligned, so the unit sits on the number's feet rather
         // than floating beside its middle.
         Row(
+          mainAxisAlignment: centred
+              ? MainAxisAlignment.center
+              : MainAxisAlignment.start,
           crossAxisAlignment: CrossAxisAlignment.baseline,
           textBaseline: TextBaseline.alphabetic,
           children: [

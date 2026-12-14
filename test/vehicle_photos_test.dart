@@ -37,37 +37,13 @@ void main() {
       MaterialApp(
         home: MediaQuery(
           data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
-          child: PhotosScreen(
-            garageId: '1',
-            photos: photos,
-            vehicleName: 'Ford Mustang Mach 1',
-          ),
+          child: PhotosScreen(garageId: '1', photos: photos),
         ),
       ),
     );
 
     await tester.pump();
   }
-
-  group('the count', () {
-    testWidgets('one is a photo, not 1 photos', (tester) async {
-      await draw(tester, photos: gallery(1));
-
-      expect(find.text('1 photo'), findsOneWidget);
-    });
-
-    testWidgets('three are photos', (tester) async {
-      await draw(tester, photos: gallery(3));
-
-      expect(find.text('3 photos'), findsOneWidget);
-    });
-
-    testWidgets('the car is named beside it', (tester) async {
-      await draw(tester, photos: gallery(3));
-
-      expect(find.text('Ford Mustang Mach 1'), findsOneWidget);
-    });
-  });
 
   group('the cover', () {
     testWidgets('is badged, and only the first one is', (tester) async {

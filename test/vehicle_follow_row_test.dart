@@ -192,13 +192,15 @@ void main() {
 
     testWidgets('the owner gets their own panel, not this row', (tester) async {
       // The owner's view is not this row at all now - it is what is
-      // due, four tiles, and Edit, Add photo and Public. Following
-      // yourself is still not a thing.
+      // due, four tiles, and Edit and Public. Following yourself is
+      // still not a thing.
       await open(tester, me: person(42));
 
       expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
-      expect(find.text('Add photo'), findsOneWidget);
       expect(find.text('Public'), findsOneWidget);
+      // Adding a photograph is the camera on the cover now, not a
+      // button in this row.
+      expect(find.text('Add photo'), findsNothing);
       expect(find.text('Follow'), findsNothing);
       // The like button belongs to the public page, which is what
       // Public shows them.
@@ -409,6 +411,94 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(users.user?.following ?? const [], isNot(contains('42')));
+    });
+  });
+
+  group('a dream car', () {
+    // A car nobody owns gets a page of its own: the photograph in the
+    // middle, 0-62 where an owned car counts upgrades, and one grid of
+    // photographs instead of two tabs. Nothing on it can be due,
+    // fitted or filed.
+    Map<String, dynamic> dream({int ownerId = 42}) => {
+      ...vehicle(ownerId: ownerId),
+      'primary_car': '2',
+      'vehicle_062': 3.4,
+    };
+
+    /// A window tall enough for the whole page.
+    ///
+    /// The default 800x600 test window puts a 4:3 photograph across
+    /// most of it, so the card below the hero is never laid out - a
+    /// sliver off the bottom of the viewport is not built, and a
+    /// finder then reports it missing rather than off screen.
+    Future<void> openTall(
+      WidgetTester tester, {
+      required User? me,
+      required Map<String, dynamic> car,
+    }) async {
+      tester.view.physicalSize = const Size(420, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await open(tester, me: me, car: car);
+    }
+
+    testWidgets('says what it is, and counts 0-62 rather than upgrades', (
+      tester,
+    ) async {
+      await open(tester, me: person(7), car: dream());
+
+      expect(find.byKey(const ValueKey('dream-badge')), findsOneWidget);
+      expect(find.text('0-62 MPH'), findsOneWidget);
+      expect(find.text('UPGRADES'), findsNothing);
+    });
+
+    testWidgets('has no tabs, because there is one thing to show', (
+      tester,
+    ) async {
+      await open(tester, me: person(7), car: dream());
+
+      expect(find.byType(TabBar), findsNothing);
+      expect(find.text('Upgrades'), findsNothing);
+    });
+
+    testWidgets('the card says whose dream it is', (tester) async {
+      await openTall(tester, me: person(7), car: dream());
+
+      expect(find.text('@driver'), findsOneWidget);
+      expect(find.text('Dream garage'), findsOneWidget);
+      expect(find.text('Owner'), findsNothing);
+    });
+
+    testWidgets('a visitor gets Follow, the owner gets Edit', (tester) async {
+      await openTall(tester, me: person(7), car: dream());
+
+      expect(find.text('Follow'), findsOneWidget);
+      expect(find.text('Edit'), findsNothing);
+      // Two buttons, not three. A visitor's Photos button pointed at
+      // the grid directly below the card it sat in.
+      expect(find.text('Photos'), findsNothing);
+    });
+
+    testWidgets('the owner gets Edit, not Follow', (tester) async {
+      await openTall(tester, me: person(42), car: dream());
+
+      expect(find.text('Edit'), findsOneWidget);
+      expect(find.text('Follow'), findsNothing);
+      // Theirs opens the screen where the cover is chosen, which is
+      // not something a visitor has any use for.
+      expect(find.text('Photos'), findsOneWidget);
+      // The owner's tiles and checklist are not on this page: a car
+      // nobody owns has nothing due and no paperwork.
+      expect(find.text('Documents'), findsNothing);
+      expect(find.text('Reminders'), findsNothing);
+    });
+
+    testWidgets('an owned car is still the owned page', (tester) async {
+      await open(tester, me: person(7));
+
+      expect(find.byKey(const ValueKey('dream-badge')), findsNothing);
+      expect(find.text('UPGRADES'), findsOneWidget);
     });
   });
 }

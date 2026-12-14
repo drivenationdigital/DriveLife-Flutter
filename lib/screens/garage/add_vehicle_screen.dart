@@ -1139,6 +1139,91 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   Widget _divider() =>
       const Divider(height: 1, thickness: 1, color: Color(0xFFEFEFEF));
 
+  /// Current, Past or Dream, as three buttons rather than a menu.
+  ///
+  /// A dropdown made somebody open a menu to find out what the three
+  /// choices were, and then closed again over the answer. Three of
+  /// anything fits on a row, and which one is on is readable without
+  /// tapping.
+  Widget _ownershipPicker(ThemeProvider theme) {
+    Widget tile(String value, IconData icon, String label) {
+      final on = _ownership == value;
+
+      // Dream is still shown when the allowance is used up, and says
+      // why when it is tapped. Taking the option away would only
+      // raise the question of where it went.
+      final allowed = value != 'dream_car' || _canAddDream;
+
+      final accent = !allowed
+          ? Colors.grey.shade400
+          : (on ? theme.primaryColor : const Color(0xFF6B6B6B));
+
+      return Expanded(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            if (!allowed) {
+              _toast('$_dreamLimit dream vehicles is the limit.');
+              return;
+            }
+
+            setState(() {
+              _ownership = value;
+              if (_ownership != 'past') _ownedTo = null;
+            });
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+            decoration: BoxDecoration(
+              color: on
+                  ? theme.primaryColor.withValues(alpha: 0.10)
+                  : Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: on ? theme.primaryColor : const Color(0xFFE2E2E2),
+                width: on ? 1.6 : 1,
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 21, color: accent),
+                const SizedBox(height: 6),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: on ? FontWeight.w800 : FontWeight.w600,
+                      color: !allowed
+                          ? Colors.grey.shade400
+                          : const Color(0xFF101010),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+      child: Row(
+        children: [
+          tile('current', Icons.directions_car_filled_rounded, 'Current'),
+          const SizedBox(width: 10),
+          tile('past', Icons.history_rounded, 'Past'),
+          const SizedBox(width: 10),
+          tile('dream_car', Icons.auto_awesome_rounded, 'Dream'),
+        ],
+      ),
+    );
+  }
+
   /// Dropdowns get the field decoration's own padding rather than a wrapper of
   /// their own, so their caret lines up with the rows above and below.
   static const Widget _caret = Icon(
@@ -1663,12 +1748,10 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
     final guess = mediaIds.isEmpty
         // Only the bytes are needed here; the keys existed to match
         // uploads to files, and there are no uploads.
-        ? await GarageAPI.identifyVehicle(
-            [for (final photo in photos) photo.bytes],
-          )
-        : await GarageAPI.identifyVehicleFromMedia(
-            mediaIds.values.toList(),
-          );
+        ? await GarageAPI.identifyVehicle([
+            for (final photo in photos) photo.bytes,
+          ])
+        : await GarageAPI.identifyVehicleFromMedia(mediaIds.values.toList());
 
     if (!mounted) return;
 
@@ -1846,7 +1929,11 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
     fill(_modelCtrl, guess.model);
     fill(_variantCtrl, guess.variant);
     fill(_colourCtrl, guess.colour);
-    fill(_yearCtrl, guess.yearForField);
+
+    // Not the year. A photograph shows a shape, and a shape covers a
+    // whole generation - so the scan's year was right to within a few
+    // either way, which is wrong in a box that holds one. The owner
+    // types it.
 
     // ── THE PLATE, WHICH IS NOT JUST ANOTHER FIELD ────────────────
     //
@@ -1902,7 +1989,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
       clear(_modelCtrl, guess.model);
       clear(_variantCtrl, guess.variant);
       clear(_colourCtrl, guess.colour);
-      clear(_yearCtrl, guess.yearForField);
       clear(_regCtrl, guess.registration);
 
       // The figures came from the variant. Saying the variant is wrong
@@ -2725,8 +2811,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   /// dl_temp_images, so there is nothing to lose and nothing to ask
   /// about.
   bool get _popsFreely =>
-      (_vehicleCreated || _scanMediaIds.isEmpty) &&
-      (_isEditMode || _step != 2);
+      (_vehicleCreated || _scanMediaIds.isEmpty) && (_isEditMode || _step != 2);
 
   /// Leaves the add, asking first when there is something to lose.
   ///
@@ -2955,67 +3040,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
                 _card(
                   child: Column(
                     children: [
-                      DropdownButtonFormField<String>(
-                        initialValue: _ownership,
-                        dropdownColor: Colors.white,
-                        isExpanded: true,
-                        icon: _caret,
-                        decoration: _dec('Ownership *'),
-                        items: [
-                          const DropdownMenuItem(
-                            value: 'current',
-                            child: Text('Current Vehicle'),
-                          ),
-                          const DropdownMenuItem(
-                            value: 'past',
-                            child: Text('Past Vehicle'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'dream_car',
-                            // Still listed when the allowance is used
-                            // up, greyed with the reason beside it.
-                            // Removing the option entirely would just
-                            // raise the question of where it went.
-                            enabled: _canAddDream,
-                            child: Row(
-                              children: [
-                                Text(
-                                  'Dream Vehicle',
-                                  style: TextStyle(
-                                    color: _canAddDream
-                                        ? null
-                                        : Colors.grey.shade400,
-                                  ),
-                                ),
-                                if (!_canAddDream) ...[
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '$_dreamLimit max reached',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      color: Colors.grey.shade400,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ],
-                        onChanged: (v) {
-                          if (v == null) return;
-
-                          // A disabled DropdownMenuItem cannot be
-                          // tapped, so this is belt and braces for
-                          // the case where the allowance runs out
-                          // while the form is already open.
-                          if (v == 'dream_car' && !_canAddDream) return;
-
-                          setState(() {
-                            _ownership = v;
-                            if (_ownership != 'past') _ownedTo = null;
-                          });
-                        },
-                      ),
+                      _ownershipPicker(theme),
                       if (_ownership != 'dream_car') ...[
                         _divider(),
                         _dateRow(

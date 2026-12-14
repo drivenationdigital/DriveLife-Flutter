@@ -115,6 +115,14 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   /// is in progress.
   bool _unlocking = false;
 
+  /// True while the Files sheet is up.
+  ///
+  /// iOS hands the whole app over to the document picker, so the app
+  /// is backgrounded by the very act of choosing a file -- and
+  /// re-locking for that put a lock screen in front of somebody who
+  /// had not gone anywhere, in the middle of adding a document.
+  bool _picking = false;
+
   @override
   void initState() {
     super.initState();
@@ -149,7 +157,7 @@ class _DocumentsScreenState extends State<DocumentsScreen>
   /// means the phone left its owner's hand.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_unlocking) return;
+    if (_unlocking || _picking) return;
 
     final gone =
         state == AppLifecycleState.paused || state == AppLifecycleState.hidden;
@@ -252,18 +260,45 @@ class _DocumentsScreenState extends State<DocumentsScreen>
       return;
     }
 
-    final picked = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png', 'heic'],
-      // The bytes, not a path: on Android a content:// URI from the
-      // Downloads provider has no readable file path at all.
-      withData: true,
-    );
+    _picking = true;
+
+    FilePickerResult? picked;
+
+    try {
+      picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png', 'heic'],
+        // The bytes, not a path: on Android a content:// URI from the
+        // Downloads provider has no readable file path at all.
+        withData: true,
+      );
+    } catch (e) {
+      debugPrint('[Documents] picker failed: $e');
+    } finally {
+      _picking = false;
+    }
+
+    if (!mounted) return;
 
     final file = picked?.files.firstOrNull;
-    final raw = file?.bytes;
 
-    if (file == null || raw == null || !mounted) return;
+    // Backed out. Not a failure and not worth a word.
+    if (file == null) return;
+
+    final raw = file.bytes;
+
+    // Picked, but nothing came back with it. On iOS that is almost
+    // always a file that lives in iCloud and has never been
+    // downloaded to the phone: the picker hands over a name and no
+    // bytes. Silence here was being read as "adding a document does
+    // not work".
+    if (raw == null || raw.isEmpty) {
+      _toast(
+        'Could not read that file. If it is in iCloud, open it once in '
+        'Files to download it, then try again.',
+      );
+      return;
+    }
 
     var bytes = raw;
 
@@ -285,6 +320,12 @@ class _DocumentsScreenState extends State<DocumentsScreen>
         // document that is awkward to view beats one that is refused.
         debugPrint('[Documents] HEIC convert failed: $e');
       }
+
+      // The conversion is a round trip through the platform, and the
+      // sheet below wants a context: without this, backing out of the
+      // screen while a photograph converts throws "this widget has
+      // been unmounted" instead of simply stopping.
+      if (!mounted) return;
     }
 
     // The same ceiling the endpoint enforces, checked here so an 11MB

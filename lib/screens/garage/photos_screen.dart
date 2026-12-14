@@ -160,15 +160,10 @@ class PhotosScreen extends StatefulWidget {
   /// cover first.
   final List<Map<String, dynamic>> photos;
 
-  /// Shown at the top right, so a screen reached from a notification
-  /// still says which car it belongs to.
-  final String vehicleName;
-
   const PhotosScreen({
     super.key,
     required this.garageId,
     required this.photos,
-    this.vehicleName = '',
   });
 
   @override
@@ -415,30 +410,6 @@ class _PhotosScreenState extends State<PhotosScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
           children: [
-            Row(
-              children: [
-                Text(
-                  _photos.length == 1 ? '1 photo' : '${_photos.length} photos',
-                  style: const TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    color: _ink,
-                  ),
-                ),
-                const Spacer(),
-                Flexible(
-                  child: Text(
-                    widget.vehicleName,
-                    textAlign: TextAlign.right,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14.5, color: _muted),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-
             if (cover == null)
               _emptyCover()
             else

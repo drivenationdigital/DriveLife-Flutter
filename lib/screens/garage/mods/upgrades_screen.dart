@@ -250,33 +250,25 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
     if (result != null) await _refresh();
   }
 
+  /// Shares the vehicle, not a list of its parts.
+  ///
+  /// A pasted build sheet is a wall of text to everybody but its
+  /// owner. The link is the car - upgrades included, because the page
+  /// it opens has them on it - and it is the same `/vehicle/:id` the
+  /// rest of the app sends, which DeepLinkHandler routes back into the
+  /// app for anybody who has it.
   Future<void> _share() async {
     final name = (widget.vehicleName ?? '').trim();
-    final lines = <String>[];
+    final where = name.isEmpty ? 'A car on DriveLife' : '$name on DriveLife';
 
-    lines.add(name.isEmpty ? 'Build sheet' : '$name - build sheet');
-    lines.add('');
-
-    for (final entry in _byArea) {
-      for (final mod in entry.value) {
-        final bhp = _bhp(mod);
-        final suffix = bhp == null ? '' : '  (${_bhpLabel(bhp)})';
-
-        lines.add('${entry.key}: ${_title(mod)}$suffix');
-      }
-    }
-
-    final gained = _gained;
-
-    if (gained != null) {
-      lines.add('');
-      lines.add('Total claimed: ${_bhpLabel(gained)}');
-    }
-
-    lines.add('');
-    lines.add('Built with DriveLife');
-
-    await SharePlus.instance.share(ShareParams(text: lines.join('\n')));
+    await SharePlus.instance.share(
+      ShareParams(
+        text:
+            '$where\n'
+            'https://app.mydrivelife.com/vehicle/${widget.garageId}?ref=share',
+        subject: name.isEmpty ? 'DriveLife' : name,
+      ),
+    );
   }
 
   // ── Formatting ─────────────────────────────────────────────────────────────
@@ -355,34 +347,12 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
           // list of areas, which is not a standard - and the Still
           // stock section further down already names the areas that
           // have nothing against them, without the arithmetic.
-          if (_mods.isNotEmpty) ...[
-            const SizedBox(height: 18),
-            SizedBox(
-              height: 48,
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: _share,
-                icon: const Icon(Icons.ios_share, size: 18),
-                label: const FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    'Share build sheet',
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: _gold,
-                  side: const BorderSide(color: _gold),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-              ),
-            ),
-          ],
+          // No Share build sheet button here any more. The share
+          // icon in the bar above does the sharing, and what it sends
+          // is the vehicle - two share controls a thumb apart, one of
+          // them sending a wall of text, was one too many.
+          // shortcut: hidden rather than deleted at the user's
+          // request. The build sheet text itself has gone with it.
         ],
       ),
     );
@@ -766,7 +736,7 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
           if (_mods.isNotEmpty)
             IconButton(
               icon: const Icon(Icons.ios_share, color: _ink, size: 21),
-              tooltip: 'Share build sheet',
+              tooltip: 'Share this vehicle',
               onPressed: _share,
             ),
         ],

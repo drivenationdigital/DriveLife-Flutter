@@ -50,6 +50,19 @@ void main() {
     'vehicle_top_speed': 163,
   };
 
+  /// A car somebody wants. primary_car '2' is what says so.
+  Map<String, dynamic> dream() => {
+    ...vehicle(likes: 84),
+    'make': 'Bugatti',
+    'model': 'Chiron',
+    'variant': '',
+    'vehicle_bhp': 1479,
+    'vehicle_top_speed': 261,
+    'vehicle_062': 2.4,
+    'primary_car': '2',
+    'owned_since': '',
+  };
+
   User person(int id, {List<String> following = const []}) =>
       User.fromJson({'id': id, 'username': 'me', 'following': following});
 
@@ -148,6 +161,25 @@ void main() {
       me: person(7),
       size: const Size(320, 568),
       scroll: 320,
+    );
+  });
+
+  testWidgets('the owner of a dream car', (tester) async {
+    await shoot(tester, 'vehicle-dream-owner', me: person(42), car: dream());
+  });
+
+  testWidgets('a visitor on a dream car', (tester) async {
+    await shoot(tester, 'vehicle-dream-visitor', me: person(7), car: dream());
+  });
+
+  testWidgets('a dream car on a small phone, big text', (tester) async {
+    await shoot(
+      tester,
+      'vehicle-dream-320',
+      me: person(42),
+      car: dream(),
+      size: const Size(320, 568),
+      textScale: 1.3,
     );
   });
 
