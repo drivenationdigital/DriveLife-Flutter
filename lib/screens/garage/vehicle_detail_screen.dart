@@ -166,6 +166,10 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
   /// button — and not only how many there are.
   List<Map<String, dynamic>> _reminders = const [];
 
+  /// Set while the DVLA lookup is in flight, so the prompt's button
+  /// can say so and cannot be tapped twice.
+  bool _fillingDvla = false;
+
   /// True while a Done tap is with the server.
   bool _reminderBusy = false;
 
@@ -1851,6 +1855,13 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // Under the reminder card, because it is about the same
+              // thing: the card says what is due, and this says two of
+              // the dates are missing and offers to find them.
+              if (_dvlaPromptWanted) ...[
+                _buildDvlaPrompt(theme),
+                const SizedBox(height: 12),
+              ],
               _buildOwnerTiles(theme),
               const SizedBox(height: 12),
               _buildOwnerActions(theme),
@@ -2221,6 +2232,158 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
     final today = DateTime(now.year, now.month, now.day);
 
     return DateTime(date.year, date.month, date.day).difference(today).inDays;
+  }
+
+  /// Is this car missing a date the DVLA could fill in?
+  ///
+  /// All four have to be true: it is a British-registered car, we know
+  /// its plate, and at least one of its MOT and tax reminders is not
+  /// there. A car with both already in needs no prompt, and a car
+  /// somewhere the DVLA has never heard of must not be offered one.
+  ///
+  /// Matched on the same words ReminderTerms matches on, because
+  /// reminder_type is free text: a car whose MOT reminder is stored as
+  /// "Inspection" has one, and must not be offered a second.
+  bool get _dvlaPromptWanted {
+    if (!_terms.uk) return false;
+    if (_isDream) return false;
+
+    final reg = '${_vehicle?['registration'] ?? ''}'.trim();
+    if (reg.isEmpty) return false;
+
+    var hasMot = false;
+    var hasTax = false;
+
+    for (final r in _reminders) {
+      final type = '${r['reminder_type'] ?? ''}';
+
+      if (ReminderTerms.isInspection(type)) hasMot = true;
+      if (ReminderTerms.isTax(type)) hasTax = true;
+    }
+
+    return !hasMot || !hasTax;
+  }
+
+  /// Fill the two dates in from DVLA records.
+  ///
+  /// Every refusal comes back from the server as a sentence rather
+  /// than an error -- no key, not a British plate, no record of it --
+  /// so there is one path here and the toast says whichever happened.
+  Future<void> _fillFromDvla() async {
+    if (_fillingDvla) return;
+
+    setState(() => _fillingDvla = true);
+
+    final result = await ReminderApiService.fillFromDvla(widget.garageId);
+
+    if (!mounted) return;
+
+    setState(() {
+      _fillingDvla = false;
+
+      // The server sends the vehicle's reminders back with the answer,
+      // so the card and the checklist redraw without a second request.
+      if (result.ok && result.reminders.isNotEmpty) {
+        _reminders = result.reminders
+            .whereType<Map>()
+            .map((r) => Map<String, dynamic>.from(r))
+            .toList();
+      }
+    });
+
+    _toast(result.message);
+  }
+
+  /// The box that offers to look the two dates up.
+  ///
+  /// Quiet rather than gold: the card above it is the one that costs
+  /// money if it is ignored, and this is an offer to save typing. It
+  /// disappears the moment both dates are in, by its own condition and
+  /// not by being dismissed -- there is nothing to dismiss once the
+  /// job it describes is done.
+  Widget _buildDvlaPrompt(ThemeProvider theme) {
+    return Container(
+      key: const ValueKey('dvla-prompt'),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: _lightHairline),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: theme.primaryColor.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(
+              Icons.event_available_rounded,
+              size: 20,
+              color: theme.primaryColor,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Add your MOT and tax dates',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF111111),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'We can read them from DVLA records.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Colors.black.withValues(alpha: 0.55),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            height: 34,
+            child: TextButton(
+              onPressed: _fillingDvla ? null : _fillFromDvla,
+              style: TextButton.styleFrom(
+                backgroundColor: theme.primaryColor,
+                foregroundColor: Colors.black,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              child: _fillingDvla
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.black,
+                      ),
+                    )
+                  : const Text(
+                      'Add',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// What is due next, or an invitation to say what is.

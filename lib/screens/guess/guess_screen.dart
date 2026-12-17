@@ -449,66 +449,6 @@ class _GuessScreenState extends State<GuessScreen>
     }
   }
 
-  /// Spend points to buy back the day that broke the streak.
-  ///
-  /// The server picks the day - only yesterday is ever for sale - and
-  /// rebuilds the streak afterwards rather than adding one to it,
-  /// because the streak is derived from the games played and the
-  /// rebuild is the only thing that decides what it is.
-  Future<void> _repairStreak(ThemeProvider theme) async {
-    if (_buying) return;
-
-    final allowance = _streak.repair;
-    final day = _streak.repairDate;
-
-    if (allowance == null || day == null || !allowance.available) return;
-
-    final points = context.read<PointsProvider>();
-
-    final yes = await confirmBoost(
-      context,
-      theme: theme,
-      title: 'Buy back ${_prettyDate(day)}?',
-      body:
-          'Your streak carries on as if you had played that day. It '
-          'costs ${allowance.cost} points, and you get '
-          '${allowance.perWeek} a week.',
-      confirmLabel: 'Spend ${allowance.cost} points',
-      balance: points.loaded ? points.current : null,
-    );
-
-    if (!yes || !mounted) return;
-
-    setState(() => _buying = true);
-
-    final bought = await GuessAPI.repairStreak();
-    if (!mounted) return;
-
-    setState(() {
-      _buying = false;
-      if (bought.result.ok) _streak = bought.streak;
-    });
-
-    if (!bought.result.ok) {
-      _boostRefused(bought.result, 'Could not buy that day back.');
-      return;
-    }
-
-    if (bought.result.charged) {
-      points.refresh();
-    }
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          bought.streak.current >= 2
-              ? 'Bought back - day ${bought.streak.current} of your streak.'
-              : 'Bought back. Play today to keep it going.',
-        ),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-  }
 
   /// Say what the server said.
   ///
@@ -919,25 +859,6 @@ class _GuessScreenState extends State<GuessScreen>
             ],
           ),
 
-          // Only when the server has a day for sale. It sells
-          // yesterday and nothing older, and it refuses once a streak
-          // has been broken long enough to be gone - so there is no
-          // version of this that offers to resurrect a run from
-          // last month.
-          if (_streak.canRepair) ...[
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.only(left: 50),
-              child: BoostButton(
-                theme: theme,
-                icon: Icons.restore_rounded,
-                label: 'Buy back ${_prettyDate(_streak.repairDate!)}',
-                allowance: _streak.repair!,
-                busy: _buying,
-                onPressed: () => _repairStreak(theme),
-              ),
-            ),
-          ],
         ],
       ),
     );

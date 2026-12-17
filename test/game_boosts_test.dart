@@ -336,7 +336,14 @@ void main() {
   });
 
   group('A streak repair', () {
-    test('reads the day on offer and what it costs', () {
+    test('is not read at all any more', () {
+      // The feature was removed: a day of a streak was for sale for
+      // points, and a streak is meant to measure turning up.
+      //
+      // The server no longer sends a 'repair' block, but an app can
+      // meet an older server that still does - so this checks the
+      // block is IGNORED rather than that it is absent. Parsing it
+      // into a field is what would put the button back.
       final streak = GuessStreak.fromMap({
         'current': 0,
         'best': 6,
@@ -351,60 +358,8 @@ void main() {
         },
       });
 
-      expect(streak.repairDate, '2026-12-03');
-      expect(streak.repair?.cost, 50);
-      expect(streak.canRepair, isTrue);
-    });
-
-    test('is not offered when there is no day to buy back', () {
-      // The ordinary case, and the one the button must get right: an
-      // unbroken streak has nothing to repair, and so does one broken
-      // too long ago for the server to sell.
-      final streak = GuessStreak.fromMap({
-        'current': 4,
-        'best': 6,
-        'repair': {
-          'date': null,
-          'allowance': {
-            'cost': 50,
-            'per_week': 1,
-            'used_this_week': 0,
-            'left_this_week': 1,
-          },
-        },
-      });
-
-      expect(streak.repairDate, isNull);
-      expect(streak.canRepair, isFalse);
-    });
-
-    test('is not offered when the week is already spent', () {
-      // Both halves have to hold. The server refuses on either, and an
-      // offer that gets refused is worse than no offer.
-      final streak = GuessStreak.fromMap({
-        'current': 0,
-        'best': 6,
-        'repair': {
-          'date': '2026-12-03',
-          'allowance': {
-            'cost': 50,
-            'per_week': 1,
-            'used_this_week': 1,
-            'left_this_week': 0,
-          },
-        },
-      });
-
-      expect(streak.repairDate, '2026-12-03');
-      expect(streak.canRepair, isFalse);
-    });
-
-    test('is not offered against a server without the module', () {
-      final streak = GuessStreak.fromMap({'current': 0, 'best': 6});
-
-      expect(streak.repair, isNull);
-      expect(streak.canRepair, isFalse);
-      expect(GuessStreak.none.canRepair, isFalse);
+      expect(streak.current, 0);
+      expect(streak.best, 6);
     });
   });
 

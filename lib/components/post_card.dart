@@ -101,6 +101,26 @@ class _PostCardState extends State<PostCard>
   int _currentPage = 0;
   bool _liked = false;
   int _likesCount = 0;
+
+  /// Reposts: the same shape as likes, because a repost IS the same
+  /// shape of thing - a mark against this post, not a copy of it. So
+  /// the count below is the post's own and the faces are people the
+  /// reader follows who reposted it.
+  bool _reposted = false;
+  int _repostsCount = 0;
+  List<Map<String, dynamic>> _repostFaces = const [];
+
+  /// Whole turns the repost icon has made.
+  ///
+  /// Always counts UP, including when the repost is taken back, so the
+  /// icon completes a spin in the same direction every time rather
+  /// than unwinding - a reversal reads as an undo of the animation
+  /// rather than as an action of its own.
+  ///
+  /// A counter and not an AnimationController: this State is a
+  /// SingleTickerProvider and the heart already has that ticker, and
+  /// AnimatedRotation needs no ticker of its own.
+  int _repostTurns = 0;
   bool _allowSwipe = true;
   bool _showHeart = false;
 
@@ -110,6 +130,9 @@ class _PostCardState extends State<PostCard>
 
     _liked = widget.post['is_liked'] ?? false;
     _likesCount = _asCount(widget.post['likes_count']) ?? 0;
+    _reposted = widget.post['is_reposted'] ?? false;
+    _repostsCount = _asCount(widget.post['reposts_count']) ?? 0;
+    _repostFaces = _facesFrom(widget.post['repost_faces']);
 
     // Curated posts show "Featured" in place of the timestamp, so a post the
     // team picked weeks ago doesn't read as stale in the For You tab.
@@ -196,6 +219,25 @@ class _PostCardState extends State<PostCard>
     // widget immediately after this returns.
     _liked = widget.post['is_liked'] ?? _liked;
     _likesCount = _asCount(widget.post['likes_count']) ?? _likesCount;
+    _reposted = widget.post['is_reposted'] ?? _reposted;
+    _repostsCount = _asCount(widget.post['reposts_count']) ?? _repostsCount;
+
+    final faces = _facesFrom(widget.post['repost_faces']);
+    if (faces.isNotEmpty) _repostFaces = faces;
+  }
+
+  /// The faces on a repost row, as the server sends them.
+  ///
+  /// Anything that is not a list of maps is nothing: a feed that
+  /// predates this field, or a response that failed halfway, draws the
+  /// count alone rather than throwing inside a build.
+  static List<Map<String, dynamic>> _facesFrom(dynamic raw) {
+    if (raw is! List) return const [];
+
+    return raw
+        .whereType<Map>()
+        .map((f) => Map<String, dynamic>.from(f))
+        .toList();
   }
 
   /// A string from JSON, or null when there is nothing in it.
@@ -330,6 +372,79 @@ class _PostCardState extends State<PostCard>
       });
       widget.onLikeChanged?.call(false);
     }
+  }
+
+  /// Repost, or take it back. Drawn first, asked second.
+  ///
+  /// One method for both directions, unlike the like above - there is
+  /// no double-tap-the-photo shortcut to a repost, so there is no
+  /// second entry point that needs to know which way it is going.
+  ///
+  /// The server answers with the figures it ended on, so a card whose
+  /// count had drifted lands on the true one instead of on its own
+  /// guess. A call that never landed puts the guess back.
+  ///
+  /// ── IT WRITES BACK INTO widget.post ────────────────────────────
+  ///
+  /// Not only into this State. The map handed to this card is somebody
+  /// else's: the feed's list, the profile screen's row, and - the one
+  /// that bit - the entry PostCache is holding for this post id, which
+  /// is the same object and is served to the next screen that asks for
+  /// it within ten minutes.
+  ///
+  /// Without this, reposting on a post opened from a profile looked
+  /// like it had worked and then came back as nought, because the next
+  /// read was that stale map rather than the server. The like path has
+  /// always done the same thing through its onLikeChanged callback;
+  /// this does it here instead of asking every screen to.
+  Future<void> _toggleRepost() async {
+    if (!mounted) return;
+
+    final wasReposted = _reposted;
+    final wasCount = _repostsCount;
+
+    setState(() {
+      _reposted = !wasReposted;
+      _repostTurns += 1;
+      _repostsCount = wasReposted
+          ? (wasCount - 1).clamp(0, 9999999)
+          : wasCount + 1;
+      _writeBack();
+    });
+
+    final res = await InteractionsAPI.maybeRepostPost('${widget.post['id']}');
+
+    if (!mounted) return;
+
+    if (res == null) {
+      setState(() {
+        _reposted = wasReposted;
+        _repostsCount = wasCount;
+        _writeBack();
+      });
+      return;
+    }
+
+    setState(() {
+      _reposted = res['is_reposted'] == true;
+      _repostsCount = _asCount(res['reposts_count']) ?? _repostsCount;
+
+      // The faces are the reader's own following list crossed with the
+      // reposters, which only the server knows. Their own face is not
+      // in it either way - a row that said "reposted by you" beside a
+      // button that already says so is the same fact twice - so the
+      // list it was drawn with stays until the feed reloads.
+      _writeBack();
+    });
+  }
+
+  /// Put the repost figures back into the map this card was given.
+  ///
+  /// See the note on _toggleRepost: that map is shared, and one copy of
+  /// it is in PostCache.
+  void _writeBack() {
+    widget.post['is_reposted'] = _reposted;
+    widget.post['reposts_count'] = _repostsCount;
   }
 
   Future<void> _toggleUnlike() async {
@@ -899,6 +1014,12 @@ class _PostCardState extends State<PostCard>
                 },
                 onCommentTap: () => _openComments(context),
                 onShareTap: _sharePost,
+                reposted: _reposted,
+                repostTurns: _repostTurns,
+                onRepostTap: () {
+                  HapticFeedback.selectionClick();
+                  _toggleRepost();
+                },
                 isNews: false,
                 isEvent: false,
                 eventId: null,
@@ -910,33 +1031,20 @@ class _PostCardState extends State<PostCard>
               ),
             ),
 
-            // No like count on an external post. DriveLife news lives on
-            // another site and has no row to like, so the only number it
-            // could ever show is nought — which reads as "nobody liked
-            // this" rather than "this cannot be liked".
+            // No counts on an external post. DriveLife news lives on
+            // another site and has no row to like, so the only number
+            // it could ever show is nought — which reads as "nobody
+            // liked this" rather than "this cannot be liked".
             if (!_isExternal)
-              GestureDetector(
-                onTap: (_likesCount > 0 && widget.post['is_event'] != true)
-                    ? () {
-                        showModalBottomSheet(
-                          context: context,
-                          isScrollControlled: true,
-                          backgroundColor: Colors.transparent,
-                          builder: (_) => LikesModal(postId: widget.post['id']),
-                        );
-                      }
-                    : null,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Text(
-                    '$_likesCount likes',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: Colors.black,
-                    ),
-                  ),
-                ),
+              _CountsRow(
+                postId: '${widget.post['id']}',
+                likes: _likesCount,
+                reposts: _repostsCount,
+                isEvent: widget.post['is_event'] == true,
               ),
+
+            if (!_isExternal)
+              _RepostFaces(count: _repostsCount, faces: _repostFaces),
 
             // A poll on this post, directly under the likes. Without it the
             // only sign that a post asked you something was opening the
@@ -985,6 +1093,12 @@ class _PostCardState extends State<PostCard>
                 },
                 onCommentTap: () => _openComments(context),
                 onShareTap: _sharePost,
+                reposted: _reposted,
+                repostTurns: _repostTurns,
+                onRepostTap: () {
+                  HapticFeedback.selectionClick();
+                  _toggleRepost();
+                },
                 isNews: widget.post['is_news'] == true,
                 isExternal: widget.post['is_external'] == true,
                 isEvent: widget.post['is_event'] == true,
@@ -999,33 +1113,20 @@ class _PostCardState extends State<PostCard>
               ),
             ),
 
-            // No like count on an external post. DriveLife news lives on
-            // another site and has no row to like, so the only number it
-            // could ever show is nought — which reads as "nobody liked
-            // this" rather than "this cannot be liked".
+            // No counts on an external post. DriveLife news lives on
+            // another site and has no row to like, so the only number
+            // it could ever show is nought — which reads as "nobody
+            // liked this" rather than "this cannot be liked".
             if (!_isExternal)
-              GestureDetector(
-                onTap: (_likesCount > 0 && widget.post['is_event'] != true)
-                    ? () {
-                        showModalBottomSheet(
-                          context: context,
-                          isScrollControlled: true,
-                          backgroundColor: Colors.transparent,
-                          builder: (_) => LikesModal(postId: widget.post['id']),
-                        );
-                      }
-                    : null,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Text(
-                    '$_likesCount likes',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: Colors.black,
-                    ),
-                  ),
-                ),
+              _CountsRow(
+                postId: '${widget.post['id']}',
+                likes: _likesCount,
+                reposts: _repostsCount,
+                isEvent: widget.post['is_event'] == true,
               ),
+
+            if (!_isExternal)
+              _RepostFaces(count: _repostsCount, faces: _repostFaces),
 
             // A poll on this post, directly under the likes. Without it the
             // only sign that a post asked you something was opening the
@@ -2241,6 +2342,17 @@ class _PostActions extends StatelessWidget {
   final VoidCallback onLikeTap;
   final VoidCallback onCommentTap;
   final VoidCallback onShareTap;
+
+  /// Whether the reader has reposted this one. Fills the icon, the
+  /// same way a liked post fills the heart.
+  final bool reposted;
+
+  /// Whole turns the icon has made. Bumped by the card on every tap,
+  /// which is what drives the spin.
+  final int repostTurns;
+
+  final VoidCallback onRepostTap;
+
   final bool isNews;
 
   /// True for a post that lives on another site and only passes through this
@@ -2261,6 +2373,9 @@ class _PostActions extends StatelessWidget {
     required this.onLikeTap,
     required this.onCommentTap,
     required this.onShareTap,
+    required this.reposted,
+    required this.repostTurns,
+    required this.onRepostTap,
     this.isNews = false,
     this.isExternal = false,
     this.isEvent = false,
@@ -2309,6 +2424,36 @@ class _PostActions extends StatelessWidget {
               ),
             ),
           ],
+          // Between the comment and the share, which is the order of
+          // how far each one goes: a comment is yours, a repost puts
+          // it in front of the people who follow you, a share sends it
+          // off DriveLife altogether.
+          //
+          // Not on news, an event or an external post, for the same
+          // reason none of them can be liked: there is no row to mark.
+          if (!isExternal && !isNews && !isEvent) ...[
+            const SizedBox(width: 16),
+            GestureDetector(
+              onTap: onRepostTap,
+              child: AnimatedRotation(
+                // One whole turn per tap. 420ms is long enough to read
+                // as a deliberate spin and short enough that a second
+                // tap is not queued behind it.
+                turns: repostTurns.toDouble(),
+                duration: const Duration(milliseconds: 420),
+                curve: Curves.easeOutBack,
+                // The colour snaps rather than fades, and on purpose:
+                // the spin is the feedback, and a 420ms crossfade
+                // underneath it only makes the gold arrive late.
+                child: Icon(
+                  Icons.repeat_rounded,
+                  size: 25,
+                  color: reposted ? const Color(0xFFC9A352) : Colors.black,
+                ),
+              ),
+            ),
+          ],
+
           // Not on an external post. Sharing builds an
           // app.mydrivelife.com/post/<id> deep link, and a DriveLife news
           // article has no post of that kind to open — the link resolves to
@@ -2879,6 +3024,220 @@ class _MediaTags extends StatelessWidget {
 /// existed before polls did. The summary comes from the feed (see
 /// dl_poll_attach); tapping opens the comments, which is where the poll is
 /// actually answered.
+/// The two numbers under a post, and the way into who is behind them.
+///
+/// One row rather than two lines: they are the same kind of fact and a
+/// reader takes them in together. Each half opens its own sheet.
+///
+/// A count of nought is drawn for likes and hidden for reposts, which
+/// looks inconsistent and is deliberate. "0 likes" is how every post
+/// here has always read and changing it would change every card; a
+/// post nobody has reposted saying "0 reposts" is a new line of text
+/// on every card in the app for no information at all.
+class _CountsRow extends StatelessWidget {
+  final String postId;
+  final int likes;
+  final int reposts;
+
+  /// An event's likes live in another table and its list cannot be
+  /// read back, so the number is shown and the tap is not offered.
+  final bool isEvent;
+
+  const _CountsRow({
+    required this.postId,
+    required this.likes,
+    required this.reposts,
+    required this.isEvent,
+  });
+
+  static const TextStyle _style = TextStyle(
+    fontWeight: FontWeight.w600,
+    color: Colors.black,
+  );
+
+  void _open(BuildContext context, Widget sheet) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => sheet,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          GestureDetector(
+            onTap: (likes > 0 && !isEvent)
+                ? () => _open(context, PostPeopleModal.likes(postId))
+                : null,
+            child: Text('$likes likes', style: _style),
+          ),
+          if (reposts > 0) ...[
+            Text('  \u00b7  ', style: _style),
+            GestureDetector(
+              onTap: () => _open(context, PostPeopleModal.reposts(postId)),
+              child: Text(
+                reposts == 1 ? '1 repost' : '$reposts reposts',
+                style: _style,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Who, of the people you follow, reposted this.
+///
+/// Instagram's row: three overlapping faces and a sentence. The faces
+/// are the point - a count says how many strangers, a face says which
+/// of your people - so the row draws nothing at all when none of them
+/// did, rather than a bare number nobody asked for.
+///
+/// It does NOT include the reader's own face. The button above already
+/// says whether they reposted it, and saying it twice reads as a bug.
+class _RepostFaces extends StatelessWidget {
+  final int count;
+  final List<Map<String, dynamic>> faces;
+
+  const _RepostFaces({required this.count, required this.faces});
+
+  /// The gold the app accents with, and the colour of a filled repost
+  /// icon. Repeated rather than read from ThemeProvider because this
+  /// widget is built for every card in a scrolling feed.
+  static const Color _gold = Color(0xFFC9A352);
+
+  /// How far each face is inset from the one before it.
+  ///
+  /// 18 against a 26-wide circle, so a third of each face is hidden by
+  /// its neighbour - enough overlap to read as a stack and not enough
+  /// to hide whose it is.
+  static const double _step = 18;
+  static const double _size = 26;
+
+  @override
+  Widget build(BuildContext context) {
+    if (faces.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final shown = faces.length > 3 ? faces.sublist(0, 3) : faces;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+      child: Row(
+        children: [
+          SizedBox(
+            width: _size + _step * (shown.length - 1),
+            height: _size,
+            child: Stack(
+              children: [
+                // Last first, so the earlier faces sit on top of the
+                // later ones and the stack reads left to right.
+                for (final entry in shown.asMap().entries.toList().reversed)
+                  Positioned(
+                    left: entry.key * _step,
+                    child: _Face(face: entry.value),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _sentence(shown),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.5, color: Colors.black87),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// "Reposted by @ellie", "@ellie and @sam", "@ellie and 4 others".
+  ///
+  /// Counted off the post's own total rather than off the faces, so a
+  /// post reposted by one person you follow and forty you do not says
+  /// forty - the faces say which one of them you know.
+  String _sentence(List<Map<String, dynamic>> shown) {
+    final names = shown
+        .map((f) => '${f['username'] ?? ''}'.trim())
+        .where((n) => n.isNotEmpty)
+        .map((n) => '@$n')
+        .toList();
+
+    if (names.isEmpty) {
+      return count == 1 ? 'Reposted once' : 'Reposted $count times';
+    }
+
+    final others = count - names.length;
+
+    if (others > 0) {
+      return 'Reposted by ${names.first} and '
+          '$others ${others == 1 ? 'other' : 'others'}';
+    }
+
+    if (names.length == 1) {
+      return 'Reposted by ${names.first}';
+    }
+
+    return 'Reposted by ${names.sublist(0, names.length - 1).join(', ')} '
+        'and ${names.last}';
+  }
+}
+
+/// One circle in the stack.
+class _Face extends StatelessWidget {
+  final Map<String, dynamic> face;
+
+  const _Face({required this.face});
+
+  @override
+  Widget build(BuildContext context) {
+    final url = '${face['profile_image'] ?? ''}'.trim();
+    final name = '${face['username'] ?? ''}'.trim();
+
+    return Container(
+      width: _RepostFaces._size,
+      height: _RepostFaces._size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        // The ring is what separates one face from the one under it.
+        // Without it the overlap reads as a single smudged shape.
+        border: Border.all(color: Colors.white, width: 2),
+        color: Colors.grey.shade200,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: url.isEmpty
+          ? Center(
+              child: Text(
+                name.isEmpty ? '?' : name[0].toUpperCase(),
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: _RepostFaces._gold,
+                ),
+              ),
+            )
+          : CachedNetworkImage(
+              imageUrl: url,
+              fit: BoxFit.cover,
+              // No placeholder and no spinner: the circle's own grey is
+              // the placeholder, and a spinner this size in a scrolling
+              // feed is noise.
+              errorWidget: (_, _, _) => const SizedBox.shrink(),
+            ),
+    );
+  }
+}
+
 class _PollPrompt extends StatelessWidget {
   static const Color _gold = Color(0xFFAE9159);
 

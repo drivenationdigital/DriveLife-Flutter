@@ -288,6 +288,41 @@ class PostsAPI {
     return [];
   }
 
+  /// Everybody who reposted a post, newest first.
+  ///
+  /// The whole list, not only the people the reader follows - that
+  /// shorter list is the row of faces on the card, and comes down with
+  /// the post itself.
+  static Future<List<Map<String, dynamic>>> loadReposts({
+    required String postId,
+  }) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$_baseUrl/wp-json/app/v1/post-reposts/$postId'),
+        headers: {'Content-Type': 'application/json'},
+      );
+
+      if (response.statusCode != 200) {
+        debugPrint('Failed to fetch reposts: ${response.statusCode}');
+        return [];
+      }
+
+      final data = jsonDecode(response.body);
+
+      // A list, or nothing. An error shape drawn as an empty list is
+      // "no reposts yet", which is not what happened.
+      return data is List
+          ? data
+                .whereType<Map>()
+                .map((r) => Map<String, dynamic>.from(r))
+                .toList()
+          : [];
+    } catch (e) {
+      debugPrint('Error fetching reposts: $e');
+      return [];
+    }
+  }
+
   /// The poll on a post, or null when it has none.
   ///
   /// Asked for by the comments sheet rather than carried on the post: the feed

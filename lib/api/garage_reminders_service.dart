@@ -210,6 +210,45 @@ class ReminderApiService {
       rethrow;
     }
   }
+
+  // ── Fill the MOT and tax dates in from DVLA records ──────────────
+
+  /// Ask the server to read this vehicle's MOT and tax dates from the
+  /// DVLA and make the two reminders.
+  ///
+  /// Returns the server's own sentence either way, so the screen has
+  /// something to show whether it worked, the plate is not British, or
+  /// the lookup is not switched on. Only throws when the request
+  /// itself fails -- a refusal with a reason comes back as
+  /// `(ok: false, message: ...)`, because every one of those is for
+  /// the owner to read rather than for the app to handle.
+  static Future<({bool ok, String message, List<dynamic> reminders})>
+  fillFromDvla(String garageId) async {
+    try {
+      final headers = await _getHeaders();
+
+      final response = await http.post(
+        Uri.parse('${ApiConfig.baseUrl}/wp-json/app/v2/garage/reminders/dvla'),
+        headers: headers,
+        body: json.encode({'garage_id': garageId}),
+      );
+
+      final data = json.decode(response.body);
+
+      return (
+        ok: response.statusCode == 200 && data['success'] == true,
+        message: '${data['message'] ?? 'Could not reach DVLA'}',
+        reminders: (data['reminders'] as List<dynamic>?) ?? const [],
+      );
+    } catch (e) {
+      print('Error filling reminders from DVLA: $e');
+      return (
+        ok: false,
+        message: 'Could not reach DVLA. Try again shortly.',
+        reminders: const [],
+      );
+    }
+  }
 }
 
 /// A vehicle, only as much of it as the reminders header shows.

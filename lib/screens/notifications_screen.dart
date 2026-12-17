@@ -1070,6 +1070,11 @@ class _NotificationTile extends StatelessWidget {
             ? '$base: "$comment"'
             : base;
 
+      // Reads the same post branch as a like on the server, because
+      // it is the same shape of thing: a mark against the post.
+      case 'repost':
+        return '$name reposted your ${typeLabel(entityType)}';
+
       case 'comment':
         if (entityType == 'gallery_photo') {
           final gallery = entityData['gallery_name']?.toString().trim() ?? '';
