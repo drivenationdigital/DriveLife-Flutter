@@ -229,6 +229,35 @@ class WpSync {
 
   final String host;
   final String sshExe;
+
+  /// The ssh program actually started, resolved once from PATH and logged,
+  /// because Windows can have several (Git's and its own).
+  String? _sshPath;
+
+  /// Silence after which an ssh step is killed instead of waiting forever.
+  static const stallLimit = Duration(seconds: 60);
+
+  Future<String> _resolveSsh(Progress p) async {
+    if (_sshPath != null) return _sshPath!;
+    var path = sshExe;
+    if (!sshExe.contains('/') && !sshExe.contains(r'\')) {
+      try {
+        final r = await Process.run(Platform.isWindows ? 'where' : 'which', [
+          sshExe,
+        ]);
+        final first = const LineSplitter()
+            .convert('${r.stdout}')
+            .map((l) => l.trim())
+            .firstWhere((l) => l.isNotEmpty, orElse: () => '');
+        if (r.exitCode == 0 && first.isNotEmpty) path = first;
+      } on Object {
+        // Fall back to the bare name.
+      }
+    }
+    p.say('  using ssh: $path');
+    return _sshPath = path;
+  }
+
   late Map<String, dynamic> _state;
 
   /// Server listings from the last `check`, per mapping id.
@@ -401,7 +430,11 @@ class WpSync {
     bool compress = false,
   }) async {
     p.checkCancelled();
-    final proc = await Process.start(sshExe, [
+    final exe = await _resolveSsh(p);
+    final proc = await Process.start(exe, [
+      // No input needed: give ssh no stdin pipe at all. Windows' own ssh
+      // can hang waiting on one.
+      if (input == null) '-n',
       '-o',
       'BatchMode=yes',
       '-o',
@@ -416,6 +449,14 @@ class WpSync {
       command,
     ]);
     p.process = proc;
+    var stalled = false;
+    p.touch();
+    final watchdog = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (DateTime.now().difference(p.lastActivity) > stallLimit) {
+        stalled = true;
+        proc.kill();
+      }
+    });
     final out = proc.stdout.fold<BytesBuilder>(BytesBuilder(copy: false), (
       b,
       d,
@@ -455,6 +496,17 @@ class WpSync {
       // The process ended early; its exit code and stderr say why.
     }
     final code = await proc.exitCode;
+    watchdog.cancel();
+    if (stalled) {
+      p.process = null;
+      throw WpSyncException(
+        'No response from ssh for ${stallLimit.inSeconds} s, so it was '
+        'stopped. ssh used: $exe. In Git Bash, check that '
+        '`ssh $host "echo ok"` answers at once. If it does, start this tool '
+        'from Git Bash, or set WP_SYNC_SSH to the ssh that works there '
+        '(`which ssh`).',
+      );
+    }
     p.process = null;
     // A killed ssh can leave its output pipes open for a moment: do not
     // wait for them when the user cancelled.
@@ -1021,6 +1073,9 @@ Future<void> main(List<String> args) async {
     stderr.writeln(e.message);
     exitCode = 1;
   }
+  // A killed ssh's children can keep its pipes, and so this process, alive.
+  await stdout.flush();
+  exit(exitCode);
 }
 
 const _page = r'''<!DOCTYPE html>
