@@ -449,18 +449,19 @@ class WpSync {
   }) async {
     p.checkCancelled();
     final exe = await _resolveSsh(p);
+    // The command goes to the server on ssh's stdin, read by `bash -s`,
+    // never on ssh's command line: on Windows a command line is re-parsed
+    // by each program it passes through, and Git's ssh hung on ours. bash
+    // reads a script from a pipe one byte at a time, so whatever follows
+    // the script's single line is left for the command (tar, read) to read.
+    if (command.contains('\n')) {
+      throw ArgumentError('Remote commands must be one line: $command');
+    }
+    final script = utf8.encode('$command\n');
     final r = await _spawn(
       exe,
-      [
-        // No input needed: give ssh no stdin pipe at all. Windows' own ssh
-        // can hang waiting on one.
-        if (input == null) '-n',
-        ..._sshOptions,
-        if (compress) '-C',
-        host,
-        command,
-      ],
-      input: input,
+      [..._sshOptions, if (compress) '-C', host, 'bash -s'],
+      input: input == null ? script : [...script, ...input],
       stallAfter: stallLimit,
       onStart: (proc) => p.process = proc,
       onOut: (n) => countOut ? p.advance(n) : p.touch(),
@@ -489,17 +490,10 @@ class WpSync {
     return r.out;
   }
 
-  static const _sshOptions = [
-    '-o',
-    'BatchMode=yes',
-    '-o',
-    'ConnectTimeout=20',
-    // Fail instead of hanging forever if the connection silently dies.
-    '-o',
-    'ServerAliveInterval=15',
-    '-o',
-    'ServerAliveCountMax=4',
-  ];
+  // A connection that dies mid-transfer is caught by the stall watchdog
+  // in _spawn, so no ServerAlive options (one less difference from a
+  // plain ssh call that is known to work).
+  static const _sshOptions = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20'];
 
   /// Starts [exe] and collects its output, without ever waiting forever:
   /// the process is killed after [stallAfter] with no activity, and once it
@@ -636,38 +630,77 @@ class WpSync {
     final seen = <String>{};
     for (final exe in candidates.where((c) => seen.add(c.toLowerCase()))) {
       say('\n$exe');
-      final tests = <(String, bool, String, List<int>?, String)>[
-        ('no input, simple   ', true, 'echo ok', null, 'ok'),
+      final (parent, base) = _split(mappings.first.remote);
+      final listing =
+          'if [ -d ${_q(mappings.first.remote)} ]; then cd ${_q(parent)} && '
+          "find ${_q(base)} -printf '%y %s %p\\n' | wc -l; fi";
+      const old = [
+        '-n',
+        '-o',
+        'BatchMode=yes',
+        '-o',
+        'ConnectTimeout=15',
+        '-o',
+        'ServerAliveInterval=15',
+        '-o',
+        'ServerAliveCountMax=4',
+      ];
+      const plain = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15'];
+      List<int> viaStdin(String cmd, [List<int> rest = const []]) => [
+        ...utf8.encode('$cmd\n'),
+        ...rest,
+      ];
+      // (label, ssh args before the host, remote command argument, stdin,
+      // expected output; null = any single number).
+      final tests = <(String, List<String>, String, List<int>?, String?)>[
+        ('simple, on cmd line     ', ['-n', ...plain], 'echo ok', null, 'ok'),
         (
-          'no input, quotes   ',
-          true,
+          'quotes, on cmd line     ',
+          ['-n', ...plain],
           "printf '%s|%s\\n' 'a b' \"c\"",
           null,
           'a b|c',
         ),
-        ('sending 5 bytes    ', false, 'wc -c', utf8.encode('hello'), '5'),
+        ('sending 5 bytes         ', plain, 'wc -c', utf8.encode('hello'), '5'),
+        ('listing, old way        ', old, listing, null, null),
+        ('listing, old way, no -n ', old.sublist(1), listing, <int>[], null),
+        ('listing, no keepalives  ', ['-n', ...plain], listing, null, null),
+        ('listing, via bash -s    ', plain, 'bash -s', viaStdin(listing), null),
+        (
+          'script + data, bash -s  ',
+          plain,
+          'bash -s',
+          viaStdin('wc -c', utf8.encode('hello')),
+          '5',
+        ),
+        (
+          '1 MB output, bash -s    ',
+          plain,
+          'bash -s',
+          viaStdin('seq 1 200000 | tail -c 1000000'),
+          null,
+        ),
       ];
-      for (final (name, noInput, cmd, input, expect) in tests) {
+      for (final (name, opts, cmd, input, expect) in tests) {
         final r = await _spawn(
           exe,
-          [
-            if (noInput) '-n',
-            '-o',
-            'BatchMode=yes',
-            '-o',
-            'ConnectTimeout=15',
-            host,
-            cmd,
-          ],
+          [...opts, host, cmd],
           input: input,
           stallAfter: const Duration(seconds: 20),
         );
         final text = utf8.decode(r.out, allowMalformed: true).trim();
+        final ok =
+            r.code == 0 &&
+            (name.startsWith('1 MB')
+                ? r.out.length == 1000000
+                : expect == null
+                ? int.tryParse(text) != null
+                : text == expect);
+        final shown = text.length > 20 ? '${r.out.length} bytes' : '"$text"';
         final verdict = r.stalled
             ? 'HUNG: killed after 20 s'
-            : 'exit ${r.code} in ${r.took.inMilliseconds} ms, '
-                  'output "$text" '
-                  '${r.code == 0 && text == expect ? 'OK' : 'WRONG (expected "$expect")'}'
+            : 'exit ${r.code} in ${r.took.inMilliseconds} ms, output $shown '
+                  '${ok ? 'OK' : 'WRONG${expect == null ? '' : ' (expected "$expect")'}'}'
                   '${r.pipeLeftOpen ? ', LEFT ITS OUTPUT OPEN after exiting' : ''}';
         say('  $name $verdict');
         if (r.err.isNotEmpty) say('      stderr: ${r.err.take(3).join(' / ')}');
