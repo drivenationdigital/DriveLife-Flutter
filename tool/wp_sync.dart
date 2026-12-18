@@ -110,6 +110,77 @@ class RemoteFile {
   final int size;
 }
 
+/// What a running operation is doing: feeds the GUI's progress bar and
+/// the CLI's progress line, and lets the GUI cancel it.
+class Progress {
+  Progress(this.name, {this.onLog, this.onChange});
+
+  final String name;
+  final void Function(String line)? onLog;
+  final void Function(Progress p)? onChange;
+  final DateTime started = DateTime.now();
+  DateTime lastActivity = DateTime.now();
+  final List<String> log = [];
+  String phase = 'Starting';
+  int done = 0;
+
+  /// Expected bytes for the current step, when known.
+  int? total;
+  bool running = true;
+  DateTime? ended;
+  bool cancelled = false;
+  String? error;
+
+  /// The ssh process of the current step, killed by [cancel].
+  Process? process;
+
+  void say(String line) {
+    log.add(line);
+    touch();
+    onLog?.call(line);
+  }
+
+  void step(String phase, {int? total}) {
+    this.phase = phase;
+    this.total = total;
+    done = 0;
+    say('$phase ...');
+  }
+
+  void touch() => lastActivity = DateTime.now();
+
+  void advance(int bytes) {
+    done += bytes;
+    touch();
+    onChange?.call(this);
+  }
+
+  void cancel() {
+    cancelled = true;
+    process?.kill();
+  }
+
+  void checkCancelled() {
+    if (cancelled) throw WpSyncException('Cancelled.');
+  }
+
+  Map<String, dynamic> toJson() {
+    final now = ended ?? DateTime.now();
+    return {
+      'name': name,
+      'phase': phase,
+      'done': done,
+      'total': total,
+      'running': running,
+      'cancelled': cancelled,
+      'error': error,
+      'elapsedMs': now.difference(started).inMilliseconds,
+      'idleMs': DateTime.now().difference(lastActivity).inMilliseconds,
+      'log': log,
+    };
+  }
+}
+
 /// One file's row in the status table.
 class Row {
   Row(this.mapping, this.rel);
@@ -318,32 +389,82 @@ class WpSync {
 
   // ---------------------------------------------------------------- server
 
-  Future<Uint8List> _ssh(String command, {List<int>? input}) async {
-    final p = await Process.start(sshExe, [
+  /// Runs [command] on the server. [countOut] / [countIn] report the bytes
+  /// received / sent to [p] as progress; [compress] turns on ssh's own
+  /// compression (used for plain tar streams).
+  Future<Uint8List> _ssh(
+    String command, {
+    required Progress p,
+    List<int>? input,
+    bool countOut = false,
+    bool countIn = false,
+    bool compress = false,
+  }) async {
+    p.checkCancelled();
+    final proc = await Process.start(sshExe, [
       '-o',
       'BatchMode=yes',
+      '-o',
+      'ConnectTimeout=20',
+      // Fail instead of hanging forever if the connection silently dies.
+      '-o',
+      'ServerAliveInterval=15',
+      '-o',
+      'ServerAliveCountMax=4',
+      if (compress) '-C',
       host,
       command,
     ]);
-    final out = p.stdout.fold<BytesBuilder>(
-      BytesBuilder(copy: false),
-      (b, d) => b..add(d),
-    );
-    final err = p.stderr
+    p.process = proc;
+    final out = proc.stdout.fold<BytesBuilder>(BytesBuilder(copy: false), (
+      b,
+      d,
+    ) {
+      b.add(d);
+      if (countOut) {
+        p.advance(d.length);
+      } else {
+        p.touch();
+      }
+      return b;
+    });
+    final errLines = <String>[];
+    final errDone = proc.stderr
         .transform(const Utf8Decoder(allowMalformed: true))
-        .join();
+        .transform(const LineSplitter())
+        .forEach((line) {
+          if (line.trim().isEmpty) return;
+          errLines.add(line);
+          p.say('  ssh: $line');
+        });
     try {
-      if (input != null) p.stdin.add(input);
-      await p.stdin.close();
+      if (input != null) {
+        const chunk = 64 * 1024;
+        for (var i = 0; i < input.length; i += chunk) {
+          final end = min(i + chunk, input.length);
+          proc.stdin.add(input.sublist(i, end));
+          await proc.stdin.flush();
+          if (countIn) p.advance(end - i);
+          p.checkCancelled();
+        }
+      }
+      await proc.stdin.close();
+    } on WpSyncException {
+      proc.kill();
     } on Object {
       // The process ended early; its exit code and stderr say why.
     }
-    final code = await p.exitCode;
+    final code = await proc.exitCode;
+    p.process = null;
+    // A killed ssh can leave its output pipes open for a moment: do not
+    // wait for them when the user cancelled.
+    p.checkCancelled();
     final bytes = (await out).takeBytes();
-    final message = (await err).trim();
+    await errDone;
     if (code != 0) {
       throw WpSyncException(
-        'ssh $host failed (exit $code)${message.isEmpty ? '' : ': $message'}',
+        'ssh $host failed (exit $code)'
+        '${errLines.isEmpty ? '' : ': ${errLines.join(' / ')}'}',
       );
     }
     return bytes;
@@ -366,49 +487,95 @@ class WpSync {
   }
 
   /// Fetches the server's modified dates for every mapped folder.
-  Future<void> check(void Function(String) log) async {
+  Future<void> check(Progress p) async {
     for (final m in mappings) {
-      log('Reading server dates in ${m.remote} ...');
+      p.step('Reading server dates in ${m.remote}');
       final bytes = await _ssh(
         'if [ -d ${_q(m.remote)} ]; then cd ${_q(m.remote)} && $_listCmd; fi',
+        p: p,
       );
       _checked[m.id] = _parseListing(bytes);
-      log('  ${_checked[m.id]!.length} files on server');
+      p.say('  ${_checked[m.id]!.length} files on server');
     }
     _checkedAt = DateTime.now();
   }
 
   /// Downloads a full copy of every mapped server folder.
-  Future<void> backupFull(void Function(String) log) async {
-    final dir = Directory('$_stateDir/backups/${_stamp()}-full')
-      ..createSync(recursive: true);
+  Future<void> backupFull(Progress p) async {
+    // Measure first, so the download can show a real progress bar.
+    final sizes = <Mapping, int>{};
     for (final m in mappings) {
-      final slash = m.remote.lastIndexOf('/');
-      final parent = m.remote.substring(0, slash);
-      final base = m.remote.substring(slash + 1);
-      log('Backing up ${m.remote} ...');
-      final bytes = await _ssh(
-        'if [ -d ${_q(m.remote)} ]; then '
-        'tar -czf - -C ${_q(parent)} ${_q(base)}; fi',
+      final (parent, base) = _split(m.remote);
+      p.step('Measuring ${m.remote}');
+      final listing = await _ssh(
+        'if [ -d ${_q(m.remote)} ]; then cd ${_q(parent)} && '
+        "find ${_q(base)} -printf '%y %s %p\\n'; fi",
+        p: p,
       );
-      if (bytes.isEmpty) {
-        log('  not on the server yet, nothing to back up');
+      final text = utf8.decode(listing, allowMalformed: true);
+      if (text.trim().isEmpty) {
+        p.say('  not on the server yet, nothing to back up');
         continue;
       }
-      final f = File('${dir.path}/${m.id}.tar.gz')..writeAsBytesSync(bytes);
-      log('  saved ${f.path} (${_kb(bytes.length)})');
+      final (count, tarSize) = _expectedTarSize(text);
+      sizes[m] = tarSize;
+      p.say('  $count entries, about ${_mb(tarSize)}');
+    }
+    // Created on the first save, so a cancelled backup leaves nothing.
+    final dir = Directory('$_stateDir/backups/${_stamp()}-full');
+    for (final MapEntry(key: m, value: size) in sizes.entries) {
+      final (parent, base) = _split(m.remote);
+      p.step('Downloading ${m.remote}', total: size);
+      // Plain tar over a compressed ssh link: the bytes counted here are
+      // the tar's own, so they line up with the measured size.
+      final tar = await _ssh(
+        'tar -cf - -C ${_q(parent)} ${_q(base)}',
+        p: p,
+        countOut: true,
+        compress: true,
+      );
+      p.step('Saving ${m.id}.tar.gz');
+      dir.createSync(recursive: true);
+      final f = File('${dir.path}/${m.id}.tar.gz')
+        ..writeAsBytesSync(gzip.encode(tar));
+      p.say('  saved ${f.path} (${_mb(f.lengthSync())})');
     }
     _state['lastFullBackup'] = DateTime.now().toIso8601String();
     _state['lastFullBackupPath'] = dir.path;
     _saveState();
   }
 
+  static (String, String) _split(String remote) {
+    final slash = remote.lastIndexOf('/');
+    return (remote.substring(0, slash), remote.substring(slash + 1));
+  }
+
+  /// Estimates the size of the GNU tar stream for a `find -printf
+  /// '%y %s %p\n'` listing: (entry count, bytes).
+  static (int, int) _expectedTarSize(String listing) {
+    int pad(int n) => (n + 511) ~/ 512 * 512;
+    var total = 0;
+    var count = 0;
+    for (final line in const LineSplitter().convert(listing)) {
+      final a = line.indexOf(' ');
+      final b = a < 0 ? -1 : line.indexOf(' ', a + 1);
+      if (b < 0) continue;
+      final type = line.substring(0, a);
+      final size = int.tryParse(line.substring(a + 1, b)) ?? 0;
+      final nameLen =
+          utf8.encode(line.substring(b + 1)).length + (type == 'd' ? 1 : 0);
+      if (nameLen >= 100) total += 512 + pad(nameLen + 1); // long-name block
+      total += 512;
+      if (type == 'f') total += pad(size);
+      count++;
+    }
+    total += 1024;
+    return (count, (total + 10239) ~/ 10240 * 10240);
+  }
+
   /// Backs up, then uploads, the given files. [selection] maps a mapping id
   /// to paths relative to that mapping's local folder.
-  Future<int> push(
-    Map<String, Set<String>> selection,
-    void Function(String) log,
-  ) async {
+  Future<int> push(Map<String, Set<String>> selection, Progress p) async {
     var total = 0;
     final stamp = _stamp();
     for (final m in mappings) {
@@ -428,22 +595,24 @@ class WpSync {
       final files = wanted.toList()..sort();
 
       // 1. Save the server's copies of the files about to be replaced.
-      log('Backing up ${files.length} server file(s) in ${m.remote} ...');
+      p.step('Backing up ${files.length} server file(s) in ${m.remote}');
       final backup = await _ssh(
         'd=${_q(m.remote)}; [ -d "\$d" ] || exit 0; cd "\$d" || exit 1; '
         r'l=$(mktemp) || exit 1; '
         r'while IFS= read -r f; do [ -f "$f" ] && printf "%s\n" "$f"; done > "$l"; '
         r'if [ -s "$l" ]; then tar -czf - -T "$l"; s=$?; else s=0; fi; '
         r'rm -f "$l"; exit $s',
+        p: p,
         input: utf8.encode('${files.join('\n')}\n'),
+        countOut: true,
       );
       if (backup.isNotEmpty) {
         final dir = Directory('$_stateDir/backups/$stamp-push')
           ..createSync(recursive: true);
         final f = File('${dir.path}/${m.id}.tar.gz')..writeAsBytesSync(backup);
-        log('  saved ${f.path}');
+        p.say('  saved ${f.path}');
       } else {
-        log('  none of them exist on the server yet');
+        p.say('  none of them exist on the server yet');
       }
 
       // 2. Upload. -m stamps each file with the upload time on the server.
@@ -454,12 +623,18 @@ class WpSync {
         entries.add((rel, bytes));
         hashes[rel] = _hash(bytes);
       }
-      log('Uploading ${files.length} file(s) to ${m.remote} ...');
+      final payload = gzip.encode(_tar(entries));
+      p.step(
+        'Uploading ${files.length} file(s) to ${m.remote}',
+        total: payload.length,
+      );
       final listing = _parseListing(
         await _ssh(
           'mkdir -p ${_q(m.remote)} && cd ${_q(m.remote)} && '
           'tar -xzmf - && $_listCmd',
-          input: gzip.encode(_tar(entries)),
+          p: p,
+          input: payload,
+          countIn: true,
         ),
       );
 
@@ -473,7 +648,7 @@ class WpSync {
           'uploadedAt': now,
           'remoteMtime': listing[rel]?.mtime,
         };
-        log('  uploaded $rel');
+        p.say('  uploaded $rel');
       }
       _saveState();
       // The old listing is stale now; the user can check again.
@@ -492,7 +667,9 @@ class WpSync {
         '${two(n.hour)}${two(n.minute)}${two(n.second)}';
   }
 
-  static String _kb(int bytes) => '${(bytes / 1024).toStringAsFixed(1)} KB';
+  static String _mb(int bytes) => bytes < 1048576
+      ? '${(bytes / 1024).toStringAsFixed(0)} KB'
+      : '${(bytes / 1048576).toStringAsFixed(1)} MB';
 
   /// 64-bit FNV-1a: enough to tell whether a file's bytes changed.
   static String _hash(List<int> bytes) {
@@ -563,6 +740,40 @@ class WpSync {
 
 void _out(String s) => stdout.writeln(s);
 
+/// Progress for the terminal: log lines as they come, plus a live
+/// "x of y" line during downloads and uploads.
+Progress _cliProgress() {
+  var lastDraw = DateTime(0);
+  var drawn = false;
+  void clear() {
+    if (drawn) stdout.write('\r\x1b[2K');
+    drawn = false;
+  }
+
+  return Progress(
+    'cli',
+    onLog: (line) {
+      clear();
+      _out(line);
+    },
+    onChange: (p) {
+      if (!stdout.hasTerminal) return;
+      final now = DateTime.now();
+      if (now.difference(lastDraw).inMilliseconds < 200) return;
+      lastDraw = now;
+      final mb = (p.done / 1048576).toStringAsFixed(1);
+      final t = p.total;
+      stdout.write(
+        t == null
+            ? '\r\x1b[2K  $mb MB'
+            : '\r\x1b[2K  $mb of ~${(t / 1048576).toStringAsFixed(1)} MB '
+                  '(${min(99, p.done * 100 ~/ t)}%)',
+      );
+      drawn = true;
+    },
+  );
+}
+
 String _fmt(DateTime? d) =>
     d == null ? '-' : d.toLocal().toString().substring(0, 19);
 
@@ -604,7 +815,7 @@ Future<int> _cli(List<String> args) async {
     case 'status':
       _printRows(await sync.rows(), withServer: false);
     case 'check':
-      await sync.check(_out);
+      await sync.check(_cliProgress());
       final rows = await sync.rows();
       _printRows(rows, withServer: true);
       final only = sync.serverOnly(rows);
@@ -617,7 +828,7 @@ Future<int> _cli(List<String> args) async {
         }
       }
     case 'backup':
-      await sync.backupFull(_out);
+      await sync.backupFull(_cliProgress());
     case 'push':
       final rows = (await sync.rows()).where((r) => r.uploadable).toList();
       if (rows.isEmpty) {
@@ -641,7 +852,7 @@ Future<int> _cli(List<String> args) async {
       for (final r in rows) {
         sel.putIfAbsent(r.mapping.id, () => {}).add(r.rel);
       }
-      final n = await sync.push(sel, _out);
+      final n = await sync.push(sel, _cliProgress());
       _out('Done: $n file(s) uploaded.');
     default:
       _out('Unknown command "$cmd". Use: status | check | backup | push');
@@ -651,6 +862,37 @@ Future<int> _cli(List<String> args) async {
 }
 
 // ------------------------------------------------------------------- GUI
+
+/// The one operation the GUI allows at a time.
+class _Gui {
+  Progress? job;
+
+  void start(String name, Future<void> Function(Progress) body) {
+    if (job?.running ?? false) {
+      throw WpSyncException('"${job!.name}" is still running.');
+    }
+    final p = Progress(name, onLog: _out);
+    job = p;
+    unawaited(_run(p, body));
+  }
+
+  static Future<void> _run(
+    Progress p,
+    Future<void> Function(Progress) body,
+  ) async {
+    try {
+      await body(p);
+      p.phase = 'Finished';
+    } on Object catch (e) {
+      p.error = e.toString();
+      p.phase = p.cancelled ? 'Cancelled' : 'Failed';
+      p.say(p.cancelled ? 'Cancelled.' : 'ERROR: $e');
+    } finally {
+      p.ended = DateTime.now();
+      p.running = false;
+    }
+  }
+}
 
 Future<void> _gui() async {
   final sync = WpSync();
@@ -673,18 +915,27 @@ Future<void> _gui() async {
     }
   }
 
-  // Requests are handled one at a time, so two uploads can never overlap.
-  await for (final req in server) {
-    final quit = await _handle(req, sync, token);
-    if (quit) break;
-  }
+  // Requests are served concurrently so the page can poll progress while
+  // an operation runs; _Gui.start allows only one operation at a time.
+  final gui = _Gui();
+  final quit = Completer<void>();
+  server.listen((req) async {
+    if (await _handle(req, sync, token, gui) && !quit.isCompleted) {
+      quit.complete();
+    }
+  });
+  await quit.future;
   await server.close(force: true);
 }
 
-Future<bool> _handle(HttpRequest req, WpSync sync, String token) async {
+Future<bool> _handle(
+  HttpRequest req,
+  WpSync sync,
+  String token,
+  _Gui gui,
+) async {
   final res = req.response;
   var quit = false;
-  final log = <String>[];
   try {
     final path = req.uri.path;
     if (req.method == 'GET' && path == '/') {
@@ -697,6 +948,10 @@ Future<bool> _handle(HttpRequest req, WpSync sync, String token) async {
       res.write(_page.replaceAll('__TOKEN__', token));
       return false;
     }
+    if (path == '/favicon.ico') {
+      res.statusCode = HttpStatus.noContent;
+      return false;
+    }
     if (!path.startsWith('/api/') || req.headers.value('x-token') != token) {
       res.statusCode = HttpStatus.forbidden;
       return false;
@@ -706,11 +961,17 @@ Future<bool> _handle(HttpRequest req, WpSync sync, String token) async {
         : '';
     switch ((req.method, path)) {
       case ('GET', '/api/status'):
+        _json(res, {
+          'status': await sync.statusJson(),
+          'job': gui.job?.toJson(),
+        });
+        return false;
+      case ('GET', '/api/job'):
         break;
       case ('POST', '/api/check'):
-        await sync.check(log.add);
+        gui.start('Check server dates', sync.check);
       case ('POST', '/api/backup'):
-        await sync.backupFull(log.add);
+        gui.start('Back up server folders', sync.backupFull);
       case ('POST', '/api/push'):
         final files =
             (jsonDecode(body) as Map<String, dynamic>)['files'] as List;
@@ -720,30 +981,31 @@ Future<bool> _handle(HttpRequest req, WpSync sync, String token) async {
               .putIfAbsent(f['mapping'] as String, () => {})
               .add(f['rel'] as String);
         }
-        final n = await sync.push(sel, log.add);
-        log.add('Done: $n file(s) uploaded.');
-      case ('POST', '/api/quit'):
-        quit = true;
-        _json(res, {
-          'log': ['Stopped. You can close this tab.'],
+        gui.start('Upload', (p) async {
+          final n = await sync.push(sel, p);
+          p.say('Done: $n file(s) uploaded.');
         });
-        return true;
+      case ('POST', '/api/cancel'):
+        gui.job?.cancel();
+      case ('POST', '/api/quit'):
+        gui.job?.cancel();
+        quit = true;
       default:
         res.statusCode = HttpStatus.notFound;
         _json(res, {'error': 'Not found'});
         return false;
     }
-    _json(res, {'log': log, 'status': await sync.statusJson()});
+    _json(res, {'job': gui.job?.toJson()});
   } on Object catch (e) {
     res.statusCode = e is WpSyncException ? 400 : 500;
-    _json(res, {'error': e.toString(), 'log': log});
+    _json(res, {'error': e.toString()});
   } finally {
     await res.close();
   }
   return quit;
 }
 
-void _json(HttpResponse res, Object value) {
+void _json(HttpResponse res, Object? value) {
   res.headers.contentType = ContentType.json;
   res.write(jsonEncode(value));
 }
@@ -767,15 +1029,15 @@ const _page = r'''<!DOCTYPE html>
 <meta charset="utf-8">
 <title>DriveLife WP sync</title>
 <style>
-  :root { color-scheme: light dark; --muted:#6b7280; --line:#e5e7eb; --warn:#b45309; --bad:#b91c1c; --ok:#047857; }
-  @media (prefers-color-scheme: dark) { :root { --line:#374151; --muted:#9ca3af; --warn:#f59e0b; --bad:#f87171; --ok:#34d399; } }
+  :root { color-scheme: light dark; --muted:#6b7280; --line:#e5e7eb; --warn:#b45309; --bad:#b91c1c; --ok:#047857; --accent:#2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --line:#374151; --muted:#9ca3af; --warn:#f59e0b; --bad:#f87171; --ok:#34d399; --accent:#3b82f6; } }
   body { font: 14px/1.45 system-ui, sans-serif; margin: 0; padding: 20px 24px 40px; }
   h1 { font-size: 18px; margin: 0 0 4px; }
   .sub { color: var(--muted); margin-bottom: 16px; }
   .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
-  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: transparent; cursor: pointer; }
-  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
-  button:disabled { opacity: .5; cursor: default; }
+  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
   label.opt { color: var(--muted); margin-left: 8px; }
   table { border-collapse: collapse; width: 100%; }
   th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -783,13 +1045,24 @@ const _page = r'''<!DOCTYPE html>
   td.path { font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
   td.date { white-space: nowrap; }
   .chg { font-size: 12px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); }
-  .added { color: var(--ok); } .modified { color: #2563eb; } .deleted { color: var(--muted); }
+  .added { color: var(--ok); } .modified { color: var(--accent); } .deleted { color: var(--muted); }
   .warn { color: var(--warn); font-size: 12px; }
   .warn.bad { color: var(--bad); }
   .muted { color: var(--muted); }
   h2 { font-size: 15px; margin: 24px 0 8px; }
-  pre#log { background: rgba(127,127,127,.1); padding: 10px; border-radius: 6px; max-height: 220px; overflow: auto; white-space: pre-wrap; }
+  pre#log { background: rgba(127,127,127,.1); padding: 10px; border-radius: 6px; max-height: 260px; overflow: auto; white-space: pre-wrap; }
   .notice { border: 1px solid var(--warn); color: var(--warn); padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; }
+  .job { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
+  .job.failed { border-color: var(--bad); }
+  .jobtop { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  .jobtop .grow { flex: 1; }
+  .track { height: 8px; background: rgba(127,127,127,.22); border-radius: 4px; overflow: hidden; }
+  .fill { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+  .fill.indet { width: 30%; animation: slide 1.2s infinite linear; }
+  .fill.done { background: var(--ok); }
+  .fill.failed { background: var(--bad); }
+  @keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
+  #jobIdle { margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -802,7 +1075,15 @@ const _page = r'''<!DOCTYPE html>
   <button id="backup">Back up server folders</button>
   <button id="push" class="primary">Upload selected</button>
   <label class="opt"><input type="checkbox" id="showAll"> show unchanged files</label>
-  <span id="busy" class="muted"></span>
+</div>
+<div id="job" class="job" hidden>
+  <div class="jobtop">
+    <div class="grow"><b id="jobName"></b> · <span id="jobPhase"></span></div>
+    <span id="jobStats" class="muted"></span>
+    <button id="cancel">Cancel</button>
+  </div>
+  <div class="track"><div id="fill" class="fill"></div></div>
+  <div id="jobIdle" class="warn"></div>
 </div>
 <table>
   <thead><tr>
@@ -817,37 +1098,95 @@ const _page = r'''<!DOCTYPE html>
 <p><button id="quit">Quit</button></p>
 <script>
 const TOKEN = '__TOKEN__';
-let status = null;
+let status = null, busy = false, pollTimer = null, history = '';
 const selected = new Set();
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = ms => ms == null ? '<span class="muted">–</span>' : new Date(ms).toLocaleString();
 const key = r => r.mapping + '|' + r.rel;
+const size = n => n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+const secs = ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
-function log(lines) {
-  if (!lines || !lines.length) return;
+function showLog(extra) {
   const el = $('log');
-  el.textContent += lines.join('\n') + '\n';
-  el.scrollTop = el.scrollHeight;
+  const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+  el.textContent = history + (extra || '');
+  if (atEnd) el.scrollTop = el.scrollHeight;
 }
 
 async function api(method, path, body) {
-  setBusy(true);
   try {
     const r = await fetch(path, { method, headers: { 'x-token': TOKEN, 'content-type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined });
     const j = await r.json();
-    log(j.log);
-    if (!r.ok) { log(['ERROR: ' + j.error]); alert(j.error); return null; }
+    if (!r.ok) { history += 'ERROR: ' + j.error + '\n'; showLog(); alert(j.error); return null; }
     if (j.status) { status = j.status; render(); }
     return j;
-  } catch (e) { log(['ERROR: ' + e]); alert(String(e)); return null; }
-  finally { setBusy(false); }
+  } catch (e) { history += 'ERROR: ' + e + '\n'; showLog(); alert(String(e)); return null; }
 }
 
 function setBusy(b) {
-  for (const id of ['refresh','check','backup','push']) $(id).disabled = b;
-  $('busy').textContent = b ? 'Working…' : '';
+  busy = b;
+  for (const id of ['refresh','check','backup']) $(id).disabled = b;
+  updatePush();
+}
+
+async function startJob(path, body) {
+  setBusy(true);
+  const j = await api('POST', path, body);
+  if (!j) { setBusy(false); return; }
+  watch(j.job);
+}
+
+function watch(job) {
+  renderJob(job);
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    let j;
+    try { j = await (await fetch('/api/job', { headers: { 'x-token': TOKEN } })).json(); }
+    catch (e) { return; }   // keep trying; the tool may be busy for a moment
+    renderJob(j.job);
+    if (!j.job.running) finish(j.job);
+  }, 400);
+}
+
+async function finish(job) {
+  clearInterval(pollTimer);
+  history += job.log.join('\n') + '\n';
+  showLog();
+  if (job.name === 'Upload' && !job.error) selected.clear();
+  await api('GET', '/api/status');
+  setBusy(false);
+  if (job.error && !job.cancelled) alert(job.name + ' failed:\n\n' + job.error);
+}
+
+function renderJob(job) {
+  if (!job) return;
+  $('job').hidden = false;
+  $('job').className = 'job' + (job.error && !job.cancelled ? ' failed' : '');
+  $('jobName').textContent = job.name;
+  $('jobPhase').textContent = job.phase;
+  const fill = $('fill');
+  let stats = '';
+  if (!job.running) {
+    fill.className = 'fill ' + (job.error ? 'failed' : 'done');
+    fill.style.width = '100%';
+  } else if (job.total) {
+    const pct = Math.min(99, Math.floor(job.done * 100 / job.total));
+    fill.className = 'fill';
+    fill.style.width = pct + '%';
+    stats = size(job.done) + ' of ~' + size(job.total) + ' (' + pct + '%)';
+  } else {
+    fill.className = 'fill indet';
+    fill.style.width = '';
+    if (job.done) stats = size(job.done) + ' received';
+  }
+  $('jobStats').textContent = (stats ? stats + ' · ' : '') + secs(job.elapsedMs);
+  $('cancel').hidden = !job.running;
+  $('jobIdle').textContent = job.running && job.idleMs > 20000
+    ? 'Nothing received from the server for ' + Math.round(job.idleMs / 1000) + ' s. It may still be working, or the connection may be stuck: you can Cancel and try again.'
+    : '';
+  if (job.running) showLog(job.log.join('\n') + '\n');
 }
 
 function render() {
@@ -897,7 +1236,7 @@ function render() {
 
 function updatePush() {
   $('push').textContent = 'Upload selected (' + selected.size + ')';
-  $('push').disabled = selected.size === 0;
+  $('push').disabled = busy || selected.size === 0;
   const all = status ? status.rows.filter(r => r.uploadable).length : 0;
   $('selAll').checked = all > 0 && selected.size === all;
 }
@@ -909,10 +1248,11 @@ $('selAll').onchange = () => {
 };
 $('showAll').onchange = render;
 $('refresh').onclick = () => api('GET', '/api/status');
-$('check').onclick = () => api('POST', '/api/check');
+$('check').onclick = () => startJob('/api/check');
 $('backup').onclick = () => {
-  if (confirm('Download a full copy of the server folders into .wp-sync/backups/?')) api('POST', '/api/backup');
+  if (confirm('Download a full copy of the server folders into .wp-sync/backups/?')) startJob('/api/backup');
 };
+$('cancel').onclick = () => api('POST', '/api/cancel');
 $('push').onclick = () => {
   const files = status.rows.filter(r => selected.has(key(r)));
   const warned = files.filter(r => r.warning);
@@ -923,12 +1263,14 @@ $('push').onclick = () => {
   if (warned.length) msg += '\n\n⚠ ' + warned.length + ' of them have server warnings (see the table).';
   else if (!status.checkedAt) msg += '\n\nServer dates were not checked, so changes made directly on the server would not be flagged.';
   if (!confirm(msg)) return;
-  api('POST', '/api/push', { files: files.map(r => ({ mapping: r.mapping, rel: r.rel })) })
-    .then(j => { if (j) selected.clear(); render(); });
+  startJob('/api/push', { files: files.map(r => ({ mapping: r.mapping, rel: r.rel })) });
 };
 $('quit').onclick = async () => { await api('POST', '/api/quit'); document.body.innerHTML = '<p>Stopped. You can close this tab.</p>'; };
 
-api('GET', '/api/status');
+(async () => {
+  const j = await api('GET', '/api/status');
+  if (j && j.job && j.job.running) { setBusy(true); watch(j.job); }   // page reloaded mid-operation
+})();
 </script>
 </body>
 </html>
