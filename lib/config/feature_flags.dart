@@ -232,6 +232,19 @@ class FeatureFlags {
   /// from where it was held.
   static const bool mediaLocationDebug = false;
 
+  /// Ask for brands on every launch, however the account answered.
+  ///
+  /// FOR TESTING THE SHEET ONLY. The prompt is designed to be seen
+  /// once, which makes it the hardest thing in the app to look at
+  /// while working on it - the usual way is to clear the meta on a
+  /// live account, which also throws away that person's answer.
+  ///
+  /// Doubly off before release: this is false, AND BrandsPrompt
+  /// ignores it outside a debug build, so leaving it true by accident
+  /// cannot reach anybody. Turning it on asks every single launch,
+  /// which is unusable for anything but testing the sheet.
+  static const bool alwaysAskBrands = false; // TEMPORARY: testing the sheet
+
   /// WRITE chat messages encrypted.
   ///
   /// ── ON, AND GATED PER CONVERSATION ───────────────────────────────
@@ -288,7 +301,6 @@ class FeatureFlags {
   /// and an app already on a shelf keeps the old value. That is the
   /// whole reason the readiness check exists rather than a flag day.
   static const bool encryptChatMessages = true;
-
 
   /// Driving roads — the roads list, the map and the submission flow.
   ///

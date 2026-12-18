@@ -1,7 +1,9 @@
 import 'package:drivelife/api/brands_api.dart';
+import 'package:drivelife/config/feature_flags.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/providers/user_provider.dart';
 import 'package:drivelife/widgets/interests/brand_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -29,7 +31,13 @@ class BrandsPrompt extends StatefulWidget {
 
     // Null means the profile has not loaded. Ask nobody on the strength
     // of a request that has not finished.
-    if (user == null || user.brandsAnswered) return false;
+    if (user == null) return false;
+
+    // kDebugMode as well as the flag, so a flag left true cannot reach
+    // a released build - this one would ask on every launch for ever.
+    final forced = kDebugMode && FeatureFlags.alwaysAskBrands;
+
+    if (user.brandsAnswered && !forced) return false;
 
     final saved = await showModalBottomSheet<bool>(
       context: context,

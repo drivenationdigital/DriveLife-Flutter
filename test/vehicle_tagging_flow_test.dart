@@ -136,13 +136,17 @@ void main() {
       expect(find.text('1 photo'), findsOneWidget);
     });
 
-    testWidgets('the owner can still post one tagged to it', (tester) async {
+    testWidgets('the owner is not offered the tile under it', (tester) async {
       await open(tester, me: person(42), vehicle: car(dream: true));
 
-      // _addPhotos opens the composer with association_type 'garage',
-      // which is how a post gets tagged to a vehicle without anybody
-      // picking it out of a list. Losing the tile loses that path.
-      expect(find.text('Add more photos'), findsOneWidget);
+      // Taken away on purpose (2026-12-18): it posts a photograph OF
+      // your car, and this is a car you do not own.
+      //
+      // It is not the only way in. The owner tapping the hero
+      // photograph opens PhotosScreen, which carries its own Add
+      // photos button, so the composer - and with it the
+      // association_type 'garage' tag - is still one tap away.
+      expect(find.text('Add more photos'), findsNothing);
     });
   });
 }

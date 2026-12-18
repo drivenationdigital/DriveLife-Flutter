@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:drivelife/api/cloudflare_images.dart';
 import 'package:drivelife/models/vehicle_guess.dart';
 import 'package:drivelife/api/garage_api.dart';
+import 'package:drivelife/data/vehicle_makes.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/providers/user_provider.dart';
 import 'package:drivelife/screens/media_picker/media_picker_screen.dart';
@@ -304,6 +305,10 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
     (size: 640, quality: 45),
   ];
 
+  /// Car or motorbike. Chosen before the make, because it decides
+  /// which list of makes is offered - see lib/data/vehicle_makes.dart.
+  VehicleType _vehicleType = VehicleType.car;
+
   String _ownership = 'current';
   DateTime? _ownedFrom;
   DateTime? _ownedTo;
@@ -313,6 +318,21 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   final _variantCtrl = TextEditingController();
   final _regCtrl = TextEditingController();
   final _colourCtrl = TextEditingController();
+
+  /// Odometer reading, in miles.
+  ///
+  /// Not asked for on a dream car: it is somebody else's car and its
+  /// mileage is not a fact about them.
+  final _mileageCtrl = TextEditingController();
+
+  /// Where the figure in [_mileageCtrl] came from: 'mot' when a plate
+  /// lookup filled it in, 'owner' the moment a person touches it.
+  String _mileageSource = 'owner';
+
+  /// The day that reading was taken, when it is known - an MOT reading
+  /// is a fact about a date in the past. Null means "today", which is
+  /// what a number somebody has just typed is.
+  String? _mileageDate;
 
   /// Year of manufacture.
   ///
@@ -380,149 +400,6 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   bool get _regLookupInUi => false;
   String? _existingImageUrl;
 
-  static const List<String> _makes = [
-    'Abarth',
-    'AC',
-    'AK',
-    'Alfa Romeo',
-    'Alpine',
-    'Alvis',
-    'Ariel',
-    'Aston Martin',
-    'Audi',
-    'Austin',
-    'BAC',
-    'Beauford',
-    'Bentley',
-    'BMW',
-    'Bowler',
-    'Bramwith',
-    'Bugatti',
-    'Buick',
-    'BYD',
-    'Cadillac',
-    'Caterham',
-    'Chesil',
-    'Chevrolet',
-    'Chrysler',
-    'Citroen',
-    'Corbin',
-    'Corvette',
-    'CUPRA',
-    'Dacia',
-    'Daewoo',
-    'Daihatsu',
-    'Daimler',
-    'Datsun',
-    'Dax',
-    'Dodge',
-    'DS AUTOMOBILES',
-    'E-COBRA',
-    'Ferrari',
-    'Fiat',
-    'Fisker',
-    'Ford',
-    'Gardner Douglas',
-    'Genesis',
-    'GMC',
-    'Great Wall',
-    'GWM ORA',
-    'Hillman',
-    'Honda',
-    'Hummer',
-    'Hyundai',
-    'INEOS',
-    'Infiniti',
-    'ISO',
-    'Isuzu',
-    'Iveco',
-    'JAECOO',
-    'Jaguar',
-    'Jeep',
-    'Jensen',
-    'KGM',
-    'Kia',
-    'KTM',
-    'Lada',
-    'Lamborghini',
-    'Lancia',
-    'Land Rover',
-    'Leapmotor',
-    'LEVC',
-    'Lexus',
-    'Leyland',
-    'Lincoln',
-    'Lotus',
-    'Mahindra',
-    'Marcos',
-    'Maserati',
-    'MAXUS',
-    'Maybach',
-    'Mazda',
-    'McLaren',
-    'Mercedes-Benz',
-    'Mercury',
-    'MG',
-    'Micro',
-    'MINI',
-    'Mitsubishi',
-    'Mitsuoka',
-    'MK',
-    'MOKE',
-    'Morgan',
-    'Morris',
-    'Nardini',
-    'NG',
-    'Nissan',
-    'Noble',
-    'Omoda',
-    'Opel',
-    'Perodua',
-    'Peugeot',
-    'PGO',
-    'Pilgrim',
-    'Plymouth',
-    'Polestar',
-    'Pontiac',
-    'Porsche',
-    'Proton',
-    'Radical',
-    'Rage',
-    'Ram',
-    'Rayvolution',
-    'RCR',
-    'Reliant',
-    'Renault',
-    'Replica',
-    'Riley',
-    'Robin Hood',
-    'Rolls-Royce',
-    'Rover',
-    'Saab',
-    'SEAT',
-    'Shelby',
-    'Skoda',
-    'Skywell',
-    'Smart',
-    'SsangYong',
-    'Subaru',
-    'Suzuki',
-    'Tesla',
-    'Tiger',
-    'Toyota',
-    'Triumph',
-    'TVR',
-    'Ultima',
-    'Vauxhall',
-    'Volkswagen',
-    'Volvo',
-    'VRS',
-    'Westfield',
-    'Yamaha',
-    'Zenos',
-    'Other / Not Listed',
-  ];
-
   /// The registration this vehicle already had, uppercased.
   ///
   /// A car added without one, or with the wrong one, only becomes findable in
@@ -571,6 +448,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
     _variantCtrl.dispose();
     _regCtrl.dispose();
     _colourCtrl.dispose();
+    _mileageCtrl.dispose();
     _yearCtrl.dispose();
     _descCtrl.dispose();
     _bhpCtrl.dispose();
@@ -676,12 +554,22 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
     final v = widget.vehicle!;
 
     setState(() {
+      // Before the make: an old row has no type, and a bike added
+      // before this existed would otherwise show its make missing from
+      // a car-only dropdown.
+      _vehicleType = VehicleType.fromStored(v['vehicle_type']);
       _make = v['make']?.toString();
       _modelCtrl.text = v['model']?.toString() ?? '';
       _variantCtrl.text = v['variant']?.toString() ?? '';
       _regCtrl.text = v['registration']?.toString() ?? '';
       _originalReg = _regCtrl.text.trim().toUpperCase();
       _colourCtrl.text = v['colour']?.toString() ?? '';
+      // Zero is how an empty column comes back, and "0 miles" in the
+      // box reads as a claim rather than as a blank.
+      final mileage = int.tryParse('${v['mileage'] ?? ''}') ?? 0;
+      _mileageCtrl.text = mileage > 0 ? '$mileage' : '';
+      _mileageSource = '${v['mileage_source'] ?? 'owner'}';
+      _mileageDate = v['mileage_date']?.toString();
       _yearCtrl.text = v['year']?.toString() ?? '';
       _descCtrl.text = v['short_description']?.toString() ?? '';
 
@@ -813,6 +701,14 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
       // an absent key as "leave alone" and an empty one as "no year",
       // which only works if this is always present.
       'year': _yearCtrl.text.trim(),
+      // Always present, for the same reason as year: the server reads
+      // an absent key as "leave it alone" so an older app cannot wipe
+      // a mileage, and an empty one as "clear it".
+      'vehicle_type': _vehicleType.stored,
+      'mileage': _mileageCtrl.text.trim(),
+      'mileage_source': _mileageSource,
+      if (_mileageDate != null && _mileageDate!.isNotEmpty)
+        'mileage_date': _mileageDate,
       'ownedFrom': _ownedFrom?.toIso8601String() ?? '',
       'ownedTo': _ownedTo?.toIso8601String() ?? '',
       'primary_car': _ownership,
@@ -1145,6 +1041,98 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
   /// choices were, and then closed again over the answer. Three of
   /// anything fits on a row, and which one is on is readable without
   /// tapping.
+  /// Car or motorbike, above the make dropdown it governs.
+  Widget _typePicker(ThemeProvider theme) {
+    Widget tile(VehicleType value, IconData icon) {
+      final on = _vehicleType == value;
+
+      return Expanded(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _chooseType(value),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+            decoration: BoxDecoration(
+              color: on
+                  ? theme.primaryColor.withValues(alpha: 0.10)
+                  : Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: on ? theme.primaryColor : const Color(0xFFE2E2E2),
+                width: on ? 1.6 : 1,
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 20,
+                  color: on ? theme.primaryColor : const Color(0xFF6B6B6B),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  value.label,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: on ? FontWeight.w800 : FontWeight.w600,
+                    color: const Color(0xFF101010),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+      child: Row(
+        children: [
+          tile(VehicleType.car, Icons.directions_car_filled_rounded),
+          const SizedBox(width: 10),
+          tile(VehicleType.bike, Icons.two_wheeler_rounded),
+        ],
+      ),
+    );
+  }
+
+  /// Switch between car and bike, keeping the make if it is on both
+  /// lists and clearing it if it is not.
+  ///
+  /// Clearing rather than keeping: a DropdownButtonFormField whose
+  /// value is absent from its items throws, and silently leaving
+  /// "Vauxhall" selected under Motorbike would be worse anyway.
+  void _chooseType(VehicleType value) {
+    if (_vehicleType == value) return;
+
+    setState(() {
+      _vehicleType = value;
+
+      if (_make != null && !makesFor(value).contains(_make)) {
+        _make = null;
+      }
+    });
+  }
+
+  /// Put the type where the chosen make can actually be found.
+  ///
+  /// For after a scan or a plate lookup, which pick a make from
+  /// [kAllMakes] before anybody has said what kind of thing it is. A
+  /// make on BOTH lists - BMW, Honda, Triumph - leaves the type alone,
+  /// because the make says nothing about it and whatever the scan or
+  /// the person already chose is the better guess.
+  void _settleType() {
+    final make = _make;
+
+    if (make == null || makesFor(_vehicleType).contains(make)) return;
+
+    _vehicleType = kBikeMakes.contains(make)
+        ? VehicleType.bike
+        : VehicleType.car;
+  }
+
   Widget _ownershipPicker(ThemeProvider theme) {
     Widget tile(String value, IconData icon, String label) {
       final on = _ownership == value;
@@ -1919,7 +1907,21 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
       // Still null rather than a wrong entry when nothing fits: the
       // banner names what the photographs said, so an unmatched make
       // is visible rather than silently replaced.
-      _make = VehicleGuess.matchMake(guess.make, _makes);
+      _make = VehicleGuess.matchMake(guess.make, kAllMakes);
+    }
+
+    // Car or bike, before anything that depends on the make list.
+    //
+    // The scan's own answer first, because it looked at the thing. A
+    // scan that did not settle it falls back to which list the matched
+    // make is on, which decides the many marques that only make one
+    // kind - and correctly leaves BMW, Honda and Triumph alone.
+    if (guess.vehicleType == 'bike') {
+      _vehicleType = VehicleType.bike;
+    } else if (guess.vehicleType == 'car') {
+      _vehicleType = VehicleType.car;
+    } else {
+      _settleType();
     }
 
     void fill(TextEditingController ctrl, String value) {
@@ -2647,11 +2649,12 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
       // Make — match against the dropdown list (case-insensitive). A make the
       // list doesn't carry clears the field, so it can't keep showing the make
       // of the reg looked up before this one.
-      final match = _makes.firstWhere(
+      final match = kAllMakes.firstWhere(
         (m) => m.toLowerCase() == make.toLowerCase(),
         orElse: () => '',
       );
       _make = match.isEmpty ? null : match;
+      _settleType();
 
       _applyLookup(_modelCtrl, model);
       _applyLookup(_colourCtrl, colour);
@@ -2659,6 +2662,19 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
       // the description sentence. It is a real field now.
       _applyLookup(_yearCtrl, year);
       _applyLookup(_variantCtrl, spec);
+
+      // Mileage comes from a different service to the rest of this -
+      // MOT records, not the spec sheet - so it is absent far more
+      // often than the others. Absent must not clear a figure the
+      // owner has already typed, which is why this is not an
+      // unconditional _applyLookup like the fields above it.
+      final lookedUpMileage = _lookupString(data, const ['DlMileage']);
+
+      if (_fmtNum(lookedUpMileage).isNotEmpty) {
+        _mileageCtrl.text = _fmtNum(lookedUpMileage);
+        _mileageSource = 'mot';
+        _mileageDate = _lookupString(data, const ['DlMileageDate']);
+      }
 
       _applyLookup(_bhpCtrl, _fmtNum(bhp));
       _applyLookup(_zero62Ctrl, _fmtNum(zeroToSixty));
@@ -3117,6 +3133,8 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
                             : _dec('Registration', hint: 'Your vehicle plate'),
                       ),
                       _divider(),
+                      _typePicker(theme),
+                      _divider(),
                       DropdownButtonFormField<String>(
                         dropdownColor: theme.cardColor,
                         focusColor: theme.primaryColor,
@@ -3127,7 +3145,7 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
                           'Vehicle Make *',
                           hint: 'Please Select',
                         ),
-                        items: _makes
+                        items: makesFor(_vehicleType)
                             .map(
                               (m) => DropdownMenuItem(value: m, child: Text(m)),
                             )
@@ -3187,6 +3205,49 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
                           return null;
                         },
                       ),
+                      if (_ownership != 'dream_car') ...[
+                        _divider(),
+                        TextFormField(
+                          controller: _mileageCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: _dec(
+                            'Mileage',
+                            hint:
+                                _mileageSource == 'mot' && _mileageDate != null
+                                ? 'From MOT records, ${_mileageDate!}'
+                                : 'Current odometer reading',
+                          ),
+                          // Touching it makes it theirs. The date goes
+                          // with it: a figure they have corrected is
+                          // today's, not the MOT's.
+                          onChanged: (_) {
+                            if (_mileageSource != 'owner') {
+                              setState(() {
+                                _mileageSource = 'owner';
+                                _mileageDate = null;
+                              });
+                            }
+                          },
+                          validator: (value) {
+                            final text = (value ?? '').trim().replaceAll(
+                              RegExp(r'[^0-9]'),
+                              '',
+                            );
+
+                            // Optional, like the year. Plenty of people
+                            // will not know it and refusing the save
+                            // would be the worse outcome.
+                            if (text.isEmpty) return null;
+
+                            final miles = int.tryParse(text);
+
+                            if (miles == null) return 'Numbers only';
+                            if (miles > 2000000) return 'Check the mileage';
+
+                            return null;
+                          },
+                        ),
+                      ],
                       _divider(),
                       TextFormField(
                         controller: _colourCtrl,

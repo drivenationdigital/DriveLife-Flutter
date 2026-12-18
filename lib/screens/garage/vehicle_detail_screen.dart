@@ -1104,7 +1104,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
     final variant = '${_vehicle?['variant'] ?? ''}'.trim();
     final name = [make, model, variant].where((p) => p.isNotEmpty).join(' ');
 
-    final owned = _ownedSince;
+    final owned = _heroSubtitle;
 
     return ColoredBox(
       color: _pageBlack,
@@ -1618,7 +1618,10 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
       ],
       body: _VehiclePhotosTab(
         garageId: widget.garageId,
-        isOwner: owner,
+        // No "Add photos" under a dream car's grid. It posts a photo of
+        // a car you own, and this is one you do not - the photographs
+        // here came from the car's own page, not a camera roll.
+        isOwner: false,
         vehicleName: _vehicleDisplayName(),
         vehicleImage: _galleryImages(
           coverPhoto ?? '',
@@ -1711,6 +1714,43 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
     ownedUntil: _vehicle?['owned_until'],
     primaryCar: _vehicle?['primary_car'],
   );
+
+  /// What the car has done, and when that was read.
+  ///
+  /// THE DATE IS NOT OPTIONAL. An undated mileage ages into a claim:
+  /// "45,000 miles" is a fact the day it is read and a guess two years
+  /// later, and this page is the one place somebody would quote it
+  /// from. Null when there is no reading, which is most vehicles until
+  /// somebody fills it in.
+  String? get _mileageLabel {
+    final miles = int.tryParse('${_vehicle?['mileage'] ?? ''}') ?? 0;
+
+    if (miles <= 0) return null;
+
+    final reading = '${NumberFormat.decimalPattern().format(miles)} miles';
+    final taken = DateTime.tryParse(
+      '${_vehicle?['mileage_date'] ?? ''}'.trim(),
+    );
+
+    if (taken == null) return reading;
+
+    // Only said when the reading is not from this year. On a figure
+    // somebody entered last week the date is noise; on one from three
+    // MOTs ago it is the whole point.
+    if (taken.year == DateTime.now().year) return reading;
+
+    return '$reading in ${DateFormat('MMM y').format(taken)}';
+  }
+
+  /// The line under the vehicle's name.
+  String? get _heroSubtitle {
+    final parts = [
+      if (_ownedSince != null) _ownedSince!,
+      if (_mileageLabel != null) _mileageLabel!,
+    ];
+
+    return parts.isEmpty ? null : parts.join('  \u00b7  ');
+  }
 
   /// The block under the gallery on the public page: the heart with its
   /// count, and Follow taking the rest of the row — the two things a
