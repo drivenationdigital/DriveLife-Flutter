@@ -467,6 +467,7 @@ class WpSync {
       throw ArgumentError('Remote commands must be one line: $command');
     }
     final script = utf8.encode('$command\n');
+    var errShown = 0;
     final r = await _spawn(
       exe,
       [..._sshOptions, if (compress) '-C', host, 'bash -s'],
@@ -475,7 +476,14 @@ class WpSync {
       onStart: (proc) => p.process = proc,
       onOut: (n) => countOut ? p.advance(n) : p.touch(),
       onIn: (n) => countIn ? p.advance(n) : p.touch(),
-      onErr: (line) => p.say('  ssh: $line'),
+      onErr: (line) {
+        // A failing tar reports every file; the log needs only a few.
+        if (++errShown <= 8) {
+          p.say('  ssh: $line');
+        } else if (errShown == 9) {
+          p.say('  ssh: ...');
+        }
+      },
       cancelled: () => p.cancelled,
     );
     p.process = null;
@@ -491,9 +499,31 @@ class WpSync {
       p.say('  (ssh exited but left its output open; carried on without it)');
     }
     if (r.code != 0) {
+      final denied = r.err.where((l) => l.contains('Permission denied'));
+      if (denied.isNotEmpty) {
+        // "File exists" is tar failing to replace a file in a folder it
+        // cannot write: the same problem.
+        final refused = r.err
+            .where(
+              (l) =>
+                  l.contains('Permission denied') || l.contains('File exists'),
+            )
+            .length;
+        throw WpSyncException(
+          'The server refused to write $refused file(s) or folder(s), e.g. '
+          '${denied.first.replaceFirst('tar: ', '')}. '
+          'They are owned by a different user than the one `ssh $host` logs '
+          'in as, usually because they were uploaded with the master user. '
+          'Fix the ownership on the server (Cloudways: the application\'s '
+          'Application Settings, reset file permissions), then upload again. '
+          'Nothing was recorded as uploaded for this folder.',
+        );
+      }
+      final shown = r.err.take(5).join(' / ');
+      final more = r.err.length > 5 ? ' (+${r.err.length - 5} more)' : '';
       throw WpSyncException(
         'ssh $host failed (exit ${r.code})'
-        '${r.err.isEmpty ? '' : ': ${r.err.join(' / ')}'}',
+        '${r.err.isEmpty ? '' : ': $shown$more'}',
       );
     }
     return r.out;
@@ -1281,91 +1311,219 @@ const _page = r'''<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DriveLife WP sync</title>
 <style>
-  :root { color-scheme: light dark; --muted:#6b7280; --line:#e5e7eb; --warn:#b45309; --bad:#b91c1c; --ok:#047857; --accent:#2563eb; }
-  @media (prefers-color-scheme: dark) { :root { --line:#374151; --muted:#9ca3af; --warn:#f59e0b; --bad:#f87171; --ok:#34d399; --accent:#3b82f6; } }
-  body { font: 14px/1.45 system-ui, sans-serif; margin: 0; padding: 20px 24px 40px; }
-  h1 { font-size: 18px; margin: 0 0 4px; }
-  .sub { color: var(--muted); margin-bottom: 16px; }
-  .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
-  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9; --card: #ffffff; --text: #111827; --muted: #6b7280; --faint: #9ca3af;
+    --line: #e5e7eb; --hover: #f3f4f6; --accent: #2563eb; --accent-soft: #dbeafe;
+    --ok: #059669; --ok-soft: #d1fae5; --mod: #2563eb; --mod-soft: #dbeafe;
+    --del: #6b7280; --del-soft: #f3f4f6; --warn: #b45309; --warn-soft: #fef3c7;
+    --bad: #dc2626; --bad-soft: #fee2e2; --srv: #7c3aed; --srv-soft: #ede9fe;
+    --shadow: 0 1px 2px rgba(16,24,40,.05), 0 1px 3px rgba(16,24,40,.08);
+    --radius: 12px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0d12; --card: #141821; --text: #e5e7eb; --muted: #9ca3af; --faint: #6b7280;
+      --line: #252b37; --hover: #1b2130; --accent: #3b82f6; --accent-soft: #1e293b;
+      --ok: #34d399; --ok-soft: #06291f; --mod: #60a5fa; --mod-soft: #10213b;
+      --del: #9ca3af; --del-soft: #1f2430; --warn: #fbbf24; --warn-soft: #2a1f05;
+      --bad: #f87171; --bad-soft: #2c1010; --srv: #a78bfa; --srv-soft: #1f1736;
+      --shadow: 0 1px 2px rgba(0,0,0,.4);
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 24px 24px 120px; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: -.01em; }
+  .meta { color: var(--muted); margin-top: 4px; font-size: 13px; }
+  .meta b { color: var(--text); font-weight: 600; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; box-shadow: var(--shadow); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .stat { padding: 14px 16px; }
+  .stat .n { font-size: 24px; font-weight: 650; letter-spacing: -.02em; }
+  .stat .l { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .stat.added .n { color: var(--ok); } .stat.modified .n { color: var(--mod); }
+  .stat.deleted .n { color: var(--del); } .stat.warn .n { color: var(--warn); } .stat.sel .n { color: var(--accent); }
+  .notice { display: flex; gap: 10px; padding: 12px 14px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); margin-bottom: 16px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px; margin-bottom: 12px; }
+  .toolbar .grow { flex: 1; }
+  button { font: inherit; font-weight: 500; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  button:hover:not(:disabled) { background: var(--hover); }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
   button:disabled { opacity: .45; cursor: default; }
-  label.opt { color: var(--muted); margin-left: 8px; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
-  td.path { font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
-  td.date { white-space: nowrap; }
-  .chg { font-size: 12px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); }
-  .added { color: var(--ok); } .modified { color: var(--accent); } .deleted { color: var(--muted); }
-  .warn { color: var(--warn); font-size: 12px; }
-  .warn.bad { color: var(--bad); }
-  .muted { color: var(--muted); }
-  h2 { font-size: 15px; margin: 24px 0 8px; }
-  pre#log { background: rgba(127,127,127,.1); padding: 10px; border-radius: 6px; max-height: 260px; overflow: auto; white-space: pre-wrap; }
-  .notice { border: 1px solid var(--warn); color: var(--warn); padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; }
-  .job { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
+  button svg { width: 15px; height: 15px; }
+  input[type=search] { font: inherit; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); min-width: 220px; }
+  label.toggle { color: var(--muted); display: inline-flex; gap: 6px; align-items: center; font-size: 13px; cursor: pointer; user-select: none; }
+  input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--accent); margin: 0; cursor: pointer; }
+  .job { padding: 14px 16px; margin-bottom: 12px; }
   .job.failed { border-color: var(--bad); }
-  .jobtop { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
-  .jobtop .grow { flex: 1; }
-  .track { height: 8px; background: rgba(127,127,127,.22); border-radius: 4px; overflow: hidden; }
-  .fill { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
-  .fill.indet { width: 30%; animation: slide 1.2s infinite linear; }
-  .fill.done { background: var(--ok); }
-  .fill.failed { background: var(--bad); }
+  .jobtop { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .jobtop .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .track { height: 6px; background: var(--hover); border-radius: 999px; overflow: hidden; }
+  .fill { height: 100%; width: 0; background: var(--accent); border-radius: 999px; transition: width .3s; }
+  .fill.indet { width: 30%; animation: slide 1.2s infinite ease-in-out; }
+  .fill.done { background: var(--ok); } .fill.failed { background: var(--bad); }
   @keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
-  #jobIdle { margin-top: 6px; }
+  #jobIdle, #jobErr { margin-top: 8px; font-size: 13px; }
+  #jobIdle { color: var(--warn); } #jobErr { color: var(--bad); }
+  .tree { overflow: hidden; }
+  .thead, .row { display: grid; grid-template-columns: minmax(0, 1fr) 110px 150px 150px 150px; align-items: center; gap: 12px; padding: 0 16px; }
+  .thead { height: 38px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--hover) 60%, transparent); }
+  .row { min-height: 36px; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  .row:hover { background: var(--hover); }
+  .row.root { background: color-mix(in srgb, var(--hover) 70%, transparent); min-height: 52px; }
+  .row.root .name { grid-column: 1 / -1; }
+  .name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .name .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row.root .label, .row.dir .label { flex: none; max-width: 60%; }
+  .row.root .sub { display: block; margin: 0; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
+  .row.file .label { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 13px; }
+  .row.dir .label, .row.root .label { font-weight: 600; cursor: pointer; }
+  .sub { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
+  .chev { width: 16px; height: 16px; flex: none; color: var(--muted); cursor: pointer; transition: transform .15s; }
+  .chev.open { transform: rotate(90deg); }
+  .ico { width: 16px; height: 16px; flex: none; color: var(--faint); }
+  .row.dir .ico, .row.root .ico { color: #f59e0b; }
+  .spacer { width: 15px; flex: none; }
+  .counts { display: inline-flex; gap: 4px; margin-left: 8px; }
+  .badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .b-added { color: var(--ok); background: var(--ok-soft); }
+  .b-modified { color: var(--mod); background: var(--mod-soft); }
+  .b-deleted { color: var(--del); background: var(--del-soft); }
+  .b-unchanged { color: var(--faint); background: transparent; border: 1px solid var(--line); }
+  .b-server { color: var(--srv); background: var(--srv-soft); }
+  .b-warn { color: var(--warn); background: var(--warn-soft); }
+  .date { color: var(--muted); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .date.newer { color: var(--bad); font-weight: 600; }
+  .warnline { grid-column: 1 / -1; padding: 0 0 8px; font-size: 12.5px; color: var(--warn); display: flex; gap: 6px; align-items: center; }
+  .warnline.bad { color: var(--bad); }
+  .empty { padding: 40px 16px; text-align: center; color: var(--muted); }
+  .empty b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
+  details.log { margin-top: 16px; }
+  details.log summary { cursor: pointer; padding: 12px 16px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; }
+  details.log summary::-webkit-details-marker { display: none; }
+  pre#log { margin: 0; padding: 12px 16px; border-top: 1px solid var(--line); max-height: 300px; overflow: auto; white-space: pre-wrap; font: 12.5px/1.5 ui-monospace, Consolas, monospace; color: var(--muted); }
+  .actionbar { position: fixed; left: 0; right: 0; bottom: 0; background: color-mix(in srgb, var(--card) 92%, transparent); backdrop-filter: blur(8px); border-top: 1px solid var(--line); }
+  .actionbar .inner { max-width: 1200px; margin: 0 auto; padding: 12px 24px; display: flex; align-items: center; gap: 12px; }
+  .actionbar .grow { flex: 1; color: var(--muted); font-size: 13px; }
+  .actionbar .grow b { color: var(--text); }
+  @media (max-width: 900px) {
+    .cards { grid-template-columns: repeat(2, 1fr); }
+    .thead, .row { grid-template-columns: minmax(0, 1fr) 100px 140px; }
+    .thead > :nth-child(n+4), .row > .date:nth-of-type(n+3) { display: none; }
+  }
 </style>
 </head>
 <body>
-<h1>DriveLife WP sync</h1>
-<div class="sub" id="sub">Loading…</div>
-<div id="notice"></div>
-<div class="bar">
-  <button id="refresh">Refresh local changes</button>
-  <button id="check">Check server dates</button>
-  <button id="backup">Back up server folders</button>
-  <button id="push" class="primary">Upload selected</button>
-  <label class="opt"><input type="checkbox" id="showAll"> show unchanged files</label>
-</div>
-<div id="job" class="job" hidden>
-  <div class="jobtop">
-    <div class="grow"><b id="jobName"></b> · <span id="jobPhase"></span></div>
-    <span id="jobStats" class="muted"></span>
-    <button id="cancel">Cancel</button>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-chev" viewBox="0 0 20 20"><path fill="currentColor" d="M7.3 4.3a1 1 0 0 1 1.4 0l5 5a1 1 0 0 1 0 1.4l-5 5a1 1 0 1 1-1.4-1.4L11.6 10 7.3 5.7a1 1 0 0 1 0-1.4z"/></symbol>
+  <symbol id="i-dir" viewBox="0 0 20 20"><path fill="currentColor" d="M2 5.5A1.5 1.5 0 0 1 3.5 4h4l1.6 1.8h7.4A1.5 1.5 0 0 1 18 7.3v7.2a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 14.5z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 20 20"><path fill="currentColor" d="M5 2.5A1.5 1.5 0 0 0 3.5 4v12A1.5 1.5 0 0 0 5 17.5h10a1.5 1.5 0 0 0 1.5-1.5V7.2L11.8 2.5zm6 .9L15.6 8H12a1 1 0 0 1-1-1z" opacity=".85"/></symbol>
+  <symbol id="i-server" viewBox="0 0 20 20"><path fill="currentColor" d="M3 4.5A1.5 1.5 0 0 1 4.5 3h11A1.5 1.5 0 0 1 17 4.5v3A1.5 1.5 0 0 1 15.5 9h-11A1.5 1.5 0 0 1 3 7.5zm0 8A1.5 1.5 0 0 1 4.5 11h11a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15.5zM6 6a1 1 0 1 0 0-.01zm0 8a1 1 0 1 0 0-.01z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 20 20"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3h-3"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 20 20"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/></g></symbol>
+  <symbol id="i-down" viewBox="0 0 20 20"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10m-4-4 4 4 4-4M4 16h12"/></symbol>
+  <symbol id="i-up" viewBox="0 0 20 20"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M10 15V5M6 9l4-4 4 4M4 17h12"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 20 20"><path fill="currentColor" d="M8.3 3.2a2 2 0 0 1 3.4 0l6 10.4A2 2 0 0 1 16 16.6H4a2 2 0 0 1-1.7-3zM10 7a1 1 0 0 0-1 1v3a1 1 0 1 0 2 0V8a1 1 0 0 0-1-1zm0 6.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></symbol>
+</svg>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>DriveLife WP sync</h1>
+      <div class="meta" id="meta">Loading…</div>
+    </div>
+    <span class="pill" id="host"><span class="dot"></span><span></span></span>
+  </header>
+
+  <div class="cards">
+    <div class="card stat modified"><div class="n" id="cModified">–</div><div class="l">Modified</div></div>
+    <div class="card stat added"><div class="n" id="cAdded">–</div><div class="l">New</div></div>
+    <div class="card stat deleted"><div class="n" id="cDeleted">–</div><div class="l">Deleted locally</div></div>
+    <div class="card stat warn"><div class="n" id="cWarn">–</div><div class="l">Server warnings</div></div>
+    <div class="card stat sel"><div class="n" id="cSel">0</div><div class="l">Selected to upload</div></div>
   </div>
-  <div class="track"><div id="fill" class="fill"></div></div>
-  <div id="jobIdle" class="warn"></div>
+
+  <div id="notice"></div>
+
+  <div class="card job" id="job" hidden>
+    <div class="jobtop">
+      <div class="grow"><b id="jobName"></b> <span class="sub" id="jobPhase"></span></div>
+      <span id="jobStats" class="date"></span>
+      <button id="cancel">Cancel</button>
+    </div>
+    <div class="track"><div id="fill" class="fill"></div></div>
+    <div id="jobIdle"></div>
+    <div id="jobErr"></div>
+  </div>
+
+  <div class="card toolbar">
+    <button id="refresh" title="Rescan php-api/ for changes (no server contact)"><svg><use href="#i-refresh"/></svg>Refresh</button>
+    <button id="check" title="Read modified dates from the server"><svg><use href="#i-clock"/></svg>Check server dates</button>
+    <button id="backup" title="Download a full copy of the server folders"><svg><use href="#i-down"/></svg>Back up server</button>
+    <span class="grow"></span>
+    <input type="search" id="q" placeholder="Filter files…">
+    <label class="toggle"><input type="checkbox" id="showAll"> Show unchanged</label>
+    <button id="expandAll" title="Expand all folders">Expand</button>
+    <button id="collapseAll" title="Collapse all folders">Collapse</button>
+  </div>
+
+  <div class="card tree">
+    <div class="thead"><div>Name</div><div>Status</div><div>Local modified</div><div>Last uploaded</div><div>Server modified</div></div>
+    <div id="tree"></div>
+  </div>
+
+  <details class="card log" id="logBox">
+    <summary><span>Activity log</span><span class="date" id="logHint"></span></summary>
+    <pre id="log"></pre>
+  </details>
+  <p style="margin-top:16px"><button id="quit">Quit tool</button></p>
 </div>
-<table>
-  <thead><tr>
-    <th><input type="checkbox" id="selAll" title="Select all uploadable"></th>
-    <th>Folder</th><th>File</th><th>Change</th><th>Local modified</th><th>Last uploaded</th><th>Server modified</th>
-  </tr></thead>
-  <tbody id="rows"></tbody>
-</table>
-<div id="serverOnly"></div>
-<h2>Log</h2>
-<pre id="log"></pre>
-<p><button id="quit">Quit</button></p>
+
+<div class="actionbar">
+  <div class="inner">
+    <div class="grow" id="selInfo">Nothing selected.</div>
+    <button id="clearSel">Clear</button>
+    <button id="push" class="primary"><svg><use href="#i-up"/></svg>Upload selected</button>
+  </div>
+</div>
+
 <script>
 const TOKEN = '__TOKEN__';
 let status = null, busy = false, pollTimer = null, history = '';
 const selected = new Set();
+const toggled = new Map();          // dir path -> expanded (user's choice)
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt = ms => ms == null ? '<span class="muted">–</span>' : new Date(ms).toLocaleString();
 const key = r => r.mapping + '|' + r.rel;
 const size = n => n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 const secs = ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const icon = (id, cls) => '<svg class="' + cls + '"><use href="#' + id + '"/></svg>';
+function when(ms) {
+  if (ms == null) return '';
+  const d = new Date(ms), now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return sameDay ? 'Today ' + t : d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' }) + ', ' + t;
+}
+const dateCell = (ms, empty, cls) => ms == null
+  ? '<div class="date">' + (empty || '–') + '</div>'
+  : '<div class="date ' + (cls || '') + '" title="' + esc(new Date(ms).toLocaleString()) + '">' + when(ms) + '</div>';
 
 function showLog(extra) {
   const el = $('log');
   const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
   el.textContent = history + (extra || '');
   if (atEnd) el.scrollTop = el.scrollHeight;
+  $('logHint').textContent = el.textContent.trim() ? el.textContent.trim().split('\n').length + ' lines' : '';
 }
 
 async function api(method, path, body) {
@@ -1381,12 +1539,13 @@ async function api(method, path, body) {
 
 function setBusy(b) {
   busy = b;
-  for (const id of ['refresh','check','backup']) $(id).disabled = b;
-  updatePush();
+  for (const id of ['refresh', 'check', 'backup']) $(id).disabled = b;
+  updateSel();
 }
 
 async function startJob(path, body) {
   setBusy(true);
+  $('logBox').open = true;
   const j = await api('POST', path, body);
   if (!j) { setBusy(false); return; }
   watch(j.job);
@@ -1398,7 +1557,7 @@ function watch(job) {
   pollTimer = setInterval(async () => {
     let j;
     try { j = await (await fetch('/api/job', { headers: { 'x-token': TOKEN } })).json(); }
-    catch (e) { return; }   // keep trying; the tool may be busy for a moment
+    catch (e) { return; }
     renderJob(j.job);
     if (!j.job.running) finish(j.job);
   }, 400);
@@ -1411,13 +1570,13 @@ async function finish(job) {
   if (job.name === 'Upload' && !job.error) selected.clear();
   await api('GET', '/api/status');
   setBusy(false);
-  if (job.error && !job.cancelled) alert(job.name + ' failed:\n\n' + job.error);
 }
 
 function renderJob(job) {
   if (!job) return;
   $('job').hidden = false;
-  $('job').className = 'job' + (job.error && !job.cancelled ? ' failed' : '');
+  const failed = job.error && !job.cancelled;
+  $('job').className = 'card job' + (failed ? ' failed' : '');
   $('jobName').textContent = job.name;
   $('jobPhase').textContent = job.phase;
   const fill = $('fill');
@@ -1427,85 +1586,200 @@ function renderJob(job) {
     fill.style.width = '100%';
   } else if (job.total) {
     const pct = Math.min(99, Math.floor(job.done * 100 / job.total));
-    fill.className = 'fill';
-    fill.style.width = pct + '%';
-    stats = size(job.done) + ' of ~' + size(job.total) + ' (' + pct + '%)';
+    fill.className = 'fill'; fill.style.width = pct + '%';
+    stats = size(job.done) + ' of ~' + size(job.total) + ' · ' + pct + '%';
   } else {
-    fill.className = 'fill indet';
-    fill.style.width = '';
-    if (job.done) stats = size(job.done) + ' received';
+    fill.className = 'fill indet'; fill.style.width = '';
+    if (job.done) stats = size(job.done);
   }
   $('jobStats').textContent = (stats ? stats + ' · ' : '') + secs(job.elapsedMs);
   $('cancel').hidden = !job.running;
   $('jobIdle').textContent = job.running && job.idleMs > 20000
-    ? 'Nothing received from the server for ' + Math.round(job.idleMs / 1000) + ' s. It may still be working, or the connection may be stuck: you can Cancel and try again.'
-    : '';
+    ? 'Nothing received from the server for ' + Math.round(job.idleMs / 1000) + ' s. It stops by itself after 60 s, or you can Cancel.' : '';
+  $('jobErr').textContent = failed ? job.error : '';
   if (job.running) showLog(job.log.join('\n') + '\n');
+}
+
+// ---- tree
+
+function buildTree() {
+  const q = $('q').value.trim().toLowerCase();
+  const showAll = $('showAll').checked;
+  const roots = [];
+  const byId = {};
+  for (const m of status.mappings) {
+    const root = { kind: 'root', name: m.label, sub: m.local + '  →  ' + m.remote, path: m.id, dirs: new Map(), files: [] };
+    roots.push(root); byId[m.id] = root;
+  }
+  const add = (r) => {
+    if (q && !r.rel.toLowerCase().includes(q)) return;
+    const parts = r.rel.split('/');
+    let node = byId[r.mapping];
+    for (let i = 0; i < parts.length - 1; i++) {
+      const p = node.path + '/' + parts[i];
+      if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { kind: 'dir', name: parts[i], path: p, dirs: new Map(), files: [] });
+      node = node.dirs.get(parts[i]);
+    }
+    node.files.push({ ...r, name: parts[parts.length - 1] });
+  };
+  for (const r of status.rows) if (showAll || r.change !== 'unchanged' || r.warning) add(r);
+  for (const o of status.serverOnly) add({ ...o, change: 'server', uploadable: false });
+  const stats = (n) => {
+    const s = { added: 0, modified: 0, deleted: 0, server: 0, warn: 0, total: 0, keys: [] };
+    for (const f of n.files) {
+      s.total++;
+      if (s[f.change] != null && f.change !== 'total') s[f.change]++;
+      if (f.warning) s.warn++;
+      if (f.uploadable) s.keys.push(key(f));
+    }
+    for (const d of n.dirs.values()) {
+      const c = stats(d);
+      for (const k of ['added', 'modified', 'deleted', 'server', 'warn', 'total']) s[k] += c[k];
+      s.keys.push(...c.keys);
+    }
+    n.stats = s;
+    return s;
+  };
+  roots.forEach(stats);
+  return roots;
+}
+
+function isOpen(n) {
+  if (toggled.has(n.path)) return toggled.get(n.path);
+  if (n.kind === 'root') return true;
+  const s = n.stats;
+  return $('q').value.trim() !== '' || s.added + s.modified + s.deleted + s.warn + s.server > 0;
+}
+
+function countBadges(s) {
+  const b = [];
+  if (s.modified) b.push('<span class="badge b-modified">' + s.modified + ' modified</span>');
+  if (s.added) b.push('<span class="badge b-added">' + s.added + ' new</span>');
+  if (s.deleted) b.push('<span class="badge b-deleted">' + s.deleted + ' deleted</span>');
+  if (s.server) b.push('<span class="badge b-server">' + s.server + ' server only</span>');
+  if (s.warn) b.push('<span class="badge b-warn">' + s.warn + ' warning' + (s.warn > 1 ? 's' : '') + '</span>');
+  return b.length ? '<span class="counts">' + b.join('') + '</span>' : '';
+}
+
+function dirCheckbox(n) {
+  if (!n.stats.keys.length) return '<span class="spacer"></span>';
+  const on = n.stats.keys.filter(k => selected.has(k)).length;
+  return '<input type="checkbox" data-dir="' + esc(n.path) + '"' + (on && on === n.stats.keys.length ? ' checked' : '') +
+    (on && on < n.stats.keys.length ? ' data-ind="1"' : '') + ' title="Select all uploadable files in this folder">';
+}
+
+const LABEL = { added: 'New', modified: 'Modified', deleted: 'Deleted locally', unchanged: 'Unchanged', server: 'Server only' };
+
+function renderNode(n, depth, out) {
+  if (n.stats.total === 0 && n.kind !== 'root') return;
+  const open = isOpen(n);
+  const pad = 'padding-left:' + (depth * 20) + 'px';
+  out.push('<div class="row ' + n.kind + '"><div class="name" style="' + pad + '">' +
+    '<svg class="chev' + (open ? ' open' : '') + '" data-toggle="' + esc(n.path) + '"><use href="#i-chev"/></svg>' +
+    dirCheckbox(n) + icon(n.kind === 'root' ? 'i-server' : 'i-dir', 'ico') +
+    '<span class="label" data-toggle="' + esc(n.path) + '">' + esc(n.name) +
+    (n.sub ? '<span class="sub">' + esc(n.sub) + '</span>' : '') + '</span>' + countBadges(n.stats) +
+    '</div>' + (n.kind === 'root' ? '' : '<div></div><div></div><div></div><div></div>') + '</div>');
+  if (!open) return;
+  if (n.kind === 'root' && n.stats.total === 0) {
+    out.push('<div class="row"><div class="name date" style="padding-left:' + ((depth + 1) * 20 + 24) + 'px">' +
+      ($('q').value.trim() ? 'No matching files.' : 'No changes since the last upload.') + '</div></div>');
+    return;
+  }
+  const dirs = [...n.dirs.values()].sort((a, b) => a.name.localeCompare(b.name));
+  for (const d of dirs) renderNode(d, depth + 1, out);
+  const files = n.files.sort((a, b) => a.name.localeCompare(b.name));
+  for (const f of files) {
+    const k = key(f);
+    const bad = f.warning && /Changed on server|replaces it/.test(f.warning);
+    out.push('<div class="row file"><div class="name" style="padding-left:' + ((depth + 1) * 20 + 24) + 'px">' +
+      (f.uploadable ? '<input type="checkbox" data-k="' + esc(k) + '"' + (selected.has(k) ? ' checked' : '') + '>' : '<span class="spacer"></span>') +
+      icon('i-file', 'ico') + '<span class="label" title="' + esc(f.rel) + '">' + esc(f.name) + '</span></div>' +
+      '<div><span class="badge b-' + f.change + '">' + LABEL[f.change] + '</span></div>' +
+      dateCell(f.localModified, f.change === 'server' ? 'no local copy' : '') +
+      dateCell(f.uploadedAt ? Date.parse(f.uploadedAt) : null, f.change === 'server' ? '–' : 'never') +
+      (f.change === 'server' || f.serverChecked
+        ? dateCell(f.serverModified, 'not on server', bad ? 'newer' : '')
+        : '<div class="date">' + (status.checkedAt ? 'not re-checked' : 'not checked') + '</div>') +
+      (f.warning ? '<div class="warnline' + (bad ? ' bad' : '') + '" style="padding-left:' + ((depth + 1) * 20 + 47) + 'px">' + icon('i-warn', 'ico') + esc(f.warning) + '</div>' : '') +
+      '</div>');
+  }
 }
 
 function render() {
   const s = status;
-  const labels = Object.fromEntries(s.mappings.map(m => [m.id, m]));
-  $('sub').innerHTML = 'Server: <b>' + esc(s.host) + '</b> · ' +
-    s.mappings.map(m => esc(m.local) + ' → ' + esc(m.remote)).join(' · ') +
-    '<br>Last full backup: ' + (s.lastFullBackup ? new Date(s.lastFullBackup).toLocaleString() : '<b>none yet</b>') +
-    ' · Server dates: ' + (s.checkedAt ? 'checked ' + new Date(s.checkedAt).toLocaleString() : 'not checked (click "Check server dates")');
+  $('host').lastElementChild.textContent = s.host;
+  $('meta').innerHTML = 'Last full backup: <b>' + (s.lastFullBackup ? esc(new Date(s.lastFullBackup).toLocaleString()) : 'none yet') + '</b>' +
+    ' &nbsp;·&nbsp; Server dates: <b>' + (s.checkedAt ? 'checked ' + esc(when(s.checkedAt)) : 'not checked') + '</b>';
+
+  const count = c => s.rows.filter(r => r.change === c).length;
+  $('cModified').textContent = count('modified');
+  $('cAdded').textContent = count('added');
+  $('cDeleted').textContent = count('deleted');
+  $('cWarn').textContent = s.checkedAt ? s.rows.filter(r => r.warning).length : '–';
 
   const fresh = s.mappings.filter(m => !m.baselined);
-  $('notice').innerHTML = fresh.length ? '<div class="notice">' +
-    fresh.map(m => esc(m.remote)).join(' and ') + ' has never been uploaded to by this tool, so every local file shows as new. ' +
-    (s.lastFullBackup ? 'A full backup exists, so the first upload is allowed.' : 'Click <b>Back up server folders</b> first; the first upload is blocked until then.') +
-    '</div>' : '';
+  $('notice').innerHTML = fresh.length ? '<div class="notice">' + icon('i-warn', 'ico') + '<div><b>' +
+    fresh.map(m => esc(m.remote)).join(' and ') + '</b> ' + (fresh.length > 1 ? 'have' : 'has') +
+    ' not been uploaded to by this tool yet, so every local file there shows as new. ' +
+    (s.lastFullBackup ? 'A full backup exists, so you can upload.' : 'Click <b>Back up server</b> first; the first upload is blocked until then.') +
+    '</div></div>' : '';
 
-  const showAll = $('showAll').checked;
-  const rows = s.rows.filter(r => showAll || r.change !== 'unchanged' || r.warning);
   const valid = new Set(s.rows.filter(r => r.uploadable).map(key));
   for (const k of [...selected]) if (!valid.has(k)) selected.delete(k);
 
-  $('rows').innerHTML = rows.length ? rows.map(r => {
-    const k = key(r);
-    const bad = r.warning && /Changed on server|replaces it/.test(r.warning);
-    return '<tr>' +
-      '<td>' + (r.uploadable ? '<input type="checkbox" data-k="' + esc(k) + '"' + (selected.has(k) ? ' checked' : '') + '>' : '') + '</td>' +
-      '<td>' + esc(labels[r.mapping].label) + '</td>' +
-      '<td class="path">' + esc(r.rel) + (r.warning ? '<div class="warn' + (bad ? ' bad' : '') + '">⚠ ' + esc(r.warning) + '</div>' : '') +
-        (r.change === 'deleted' ? '<div class="muted" style="font-size:12px">Deleted locally; left on the server.</div>' : '') + '</td>' +
-      '<td><span class="chg ' + r.change + '">' + r.change + '</span></td>' +
-      '<td class="date">' + fmt(r.localModified) + '</td>' +
-      '<td class="date">' + (r.uploadedAt ? new Date(r.uploadedAt).toLocaleString() : '<span class="muted">never</span>') + '</td>' +
-      '<td class="date">' + (r.serverChecked ? (r.serverModified ? fmt(r.serverModified) : '<span class="muted">not on server</span>') : '<span class="muted">' + (s.checkedAt ? 'not re-checked since upload' : 'not checked') + '</span>') + '</td>' +
-      '</tr>';
-  }).join('') : '<tr><td colspan="7" class="muted">No local changes since the last upload.</td></tr>';
+  const out = [];
+  for (const root of buildTree()) renderNode(root, 0, out);
+  $('tree').innerHTML = out.join('');
+  for (const cb of document.querySelectorAll('#tree input[data-ind]')) cb.indeterminate = true;
+  updateSel();
+}
 
-  for (const cb of document.querySelectorAll('#rows input[data-k]')) {
-    cb.onchange = () => { cb.checked ? selected.add(cb.dataset.k) : selected.delete(cb.dataset.k); updatePush(); };
+function updateSel() {
+  const n = selected.size;
+  $('cSel').textContent = n;
+  $('push').disabled = busy || n === 0;
+  $('clearSel').disabled = n === 0;
+  $('push').lastChild.textContent = n ? 'Upload ' + n + ' file' + (n > 1 ? 's' : '') : 'Upload selected';
+  $('selInfo').innerHTML = n ? '<b>' + n + '</b> file' + (n > 1 ? 's' : '') + ' selected. The server copies are backed up before anything is replaced.'
+    : 'Tick files or whole folders to upload. Only new and modified files can be selected.';
+}
+
+$('tree').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-toggle]');
+  if (t && !e.target.matches('input')) {
+    const path = t.dataset.toggle;
+    const tree = buildTree();
+    const find = (nodes) => { for (const n of nodes) { if (n.path === path) return n; const f = find([...n.dirs.values()]); if (f) return f; } };
+    const node = find(tree);
+    toggled.set(path, !(node ? isOpen(node) : true));
+    render();
   }
-
-  $('serverOnly').innerHTML = s.serverOnly.length ? '<h2>On the server only (' + s.serverOnly.length + ')</h2>' +
-    '<div class="muted" style="margin-bottom:6px">No local copy. Uploads never touch these.</div><table><tbody>' +
-    s.serverOnly.map(o => '<tr><td>' + esc(labels[o.mapping].label) + '</td><td class="path">' + esc(o.rel) + '</td><td class="date">' + fmt(o.serverModified) + '</td></tr>').join('') +
-    '</tbody></table>' : '';
-  updatePush();
-}
-
-function updatePush() {
-  $('push').textContent = 'Upload selected (' + selected.size + ')';
-  $('push').disabled = busy || selected.size === 0;
-  const all = status ? status.rows.filter(r => r.uploadable).length : 0;
-  $('selAll').checked = all > 0 && selected.size === all;
-}
-
-$('selAll').onchange = () => {
-  selected.clear();
-  if ($('selAll').checked) for (const r of status.rows) if (r.uploadable) selected.add(key(r));
+});
+$('tree').addEventListener('change', (e) => {
+  const cb = e.target;
+  if (cb.dataset.k) { cb.checked ? selected.add(cb.dataset.k) : selected.delete(cb.dataset.k); render(); }
+  if (cb.dataset.dir) {
+    const tree = buildTree();
+    const find = (nodes) => { for (const n of nodes) { if (n.path === cb.dataset.dir) return n; const f = find([...n.dirs.values()]); if (f) return f; } };
+    const node = find(tree);
+    if (node) for (const k of node.stats.keys) cb.checked ? selected.add(k) : selected.delete(k);
+    render();
+  }
+});
+function setAll(open) {
+  const walk = (n) => { if (n.kind !== 'root') toggled.set(n.path, open); n.dirs.forEach(walk); };
+  buildTree().forEach(walk);
   render();
-};
+}
+$('expandAll').onclick = () => setAll(true);
+$('collapseAll').onclick = () => setAll(false);
 $('showAll').onchange = render;
+$('q').oninput = render;
+$('clearSel').onclick = () => { selected.clear(); render(); };
 $('refresh').onclick = () => api('GET', '/api/status');
 $('check').onclick = () => startJob('/api/check');
-$('backup').onclick = () => {
-  if (confirm('Download a full copy of the server folders into .wp-sync/backups/?')) startJob('/api/backup');
-};
+$('backup').onclick = () => { if (confirm('Download a full copy of the server folders into .wp-sync/backups/?')) startJob('/api/backup'); };
 $('cancel').onclick = () => api('POST', '/api/cancel');
 $('push').onclick = () => {
   const files = status.rows.filter(r => selected.has(key(r)));
@@ -1514,16 +1788,16 @@ $('push').onclick = () => {
     files.slice(0, 25).map(r => '  ' + r.change + '  ' + r.mapping + '/' + r.rel).join('\n') +
     (files.length > 25 ? '\n  … and ' + (files.length - 25) + ' more' : '') +
     '\n\nThe server copies are downloaded to .wp-sync/backups/ first.';
-  if (warned.length) msg += '\n\n⚠ ' + warned.length + ' of them have server warnings (see the table).';
+  if (warned.length) msg += '\n\n⚠ ' + warned.length + ' of them have server warnings (see the tree).';
   else if (!status.checkedAt) msg += '\n\nServer dates were not checked, so changes made directly on the server would not be flagged.';
   if (!confirm(msg)) return;
   startJob('/api/push', { files: files.map(r => ({ mapping: r.mapping, rel: r.rel })) });
 };
-$('quit').onclick = async () => { await api('POST', '/api/quit'); document.body.innerHTML = '<p>Stopped. You can close this tab.</p>'; };
+$('quit').onclick = async () => { await api('POST', '/api/quit'); document.body.innerHTML = '<div class="wrap"><h1>Stopped</h1><p class="meta">You can close this tab.</p></div>'; };
 
 (async () => {
   const j = await api('GET', '/api/status');
-  if (j && j.job && j.job.running) { setBusy(true); watch(j.job); }   // page reloaded mid-operation
+  if (j && j.job && j.job.running) { setBusy(true); watch(j.job); }
 })();
 </script>
 </body>
