@@ -258,7 +258,16 @@ class WpSync {
   Future<String> _resolveSsh(Progress p) async {
     if (_sshPath != null) return _sshPath!;
     var path = sshExe;
-    if (!sshExe.contains('/') && !sshExe.contains(r'\')) {
+    // Started from this tool, Git for Windows' ssh hangs once a command's
+    // output passes a few KB (seen with `doctor`), while Windows' own
+    // OpenSSH works and reads the same ~/.ssh/config. Prefer it unless
+    // WP_SYNC_SSH says otherwise.
+    const winSsh = r'C:\Windows\System32\OpenSSH\ssh.exe';
+    if (Platform.isWindows &&
+        Platform.environment['WP_SYNC_SSH'] == null &&
+        File(winSsh).existsSync()) {
+      path = winSsh;
+    } else if (!sshExe.contains('/') && !sshExe.contains(r'\')) {
       try {
         final r = await Process.run(Platform.isWindows ? 'where' : 'which', [
           sshExe,
@@ -475,7 +484,7 @@ class WpSync {
       throw WpSyncException(
         'No response from ssh for ${stallLimit.inSeconds} s, so it was '
         'stopped. ssh used: $exe. Run `dart run tool/wp_sync.dart doctor` '
-        'in Git Bash and send its output.',
+        'to see which ssh works, then set WP_SYNC_SSH to it.',
       );
     }
     if (r.pipeLeftOpen) {
