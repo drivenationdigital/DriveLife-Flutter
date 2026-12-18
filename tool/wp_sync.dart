@@ -11,6 +11,7 @@
 //   dart run tool/wp_sync.dart push     backs up, then uploads changed files
 //                                       (asks first; --yes skips, --dry-run
 //                                       only lists)
+//   dart run tool/wp_sync.dart doctor   tests each ssh on this computer
 //
 // HOW "CHANGED" IS DECIDED
 //
@@ -179,6 +180,23 @@ class Progress {
       'log': log,
     };
   }
+}
+
+class _RunResult {
+  _RunResult({
+    required this.code,
+    required this.out,
+    required this.err,
+    required this.stalled,
+    required this.pipeLeftOpen,
+    required this.took,
+  });
+  final int code;
+  final Uint8List out;
+  final List<String> err;
+  final bool stalled;
+  final bool pipeLeftOpen;
+  final Duration took;
 }
 
 /// One file's row in the status table.
@@ -431,95 +449,230 @@ class WpSync {
   }) async {
     p.checkCancelled();
     final exe = await _resolveSsh(p);
-    final proc = await Process.start(exe, [
-      // No input needed: give ssh no stdin pipe at all. Windows' own ssh
-      // can hang waiting on one.
-      if (input == null) '-n',
-      '-o',
-      'BatchMode=yes',
-      '-o',
-      'ConnectTimeout=20',
-      // Fail instead of hanging forever if the connection silently dies.
-      '-o',
-      'ServerAliveInterval=15',
-      '-o',
-      'ServerAliveCountMax=4',
-      if (compress) '-C',
-      host,
-      command,
-    ]);
-    p.process = proc;
+    final r = await _spawn(
+      exe,
+      [
+        // No input needed: give ssh no stdin pipe at all. Windows' own ssh
+        // can hang waiting on one.
+        if (input == null) '-n',
+        ..._sshOptions,
+        if (compress) '-C',
+        host,
+        command,
+      ],
+      input: input,
+      stallAfter: stallLimit,
+      onStart: (proc) => p.process = proc,
+      onOut: (n) => countOut ? p.advance(n) : p.touch(),
+      onIn: (n) => countIn ? p.advance(n) : p.touch(),
+      onErr: (line) => p.say('  ssh: $line'),
+      cancelled: () => p.cancelled,
+    );
+    p.process = null;
+    p.checkCancelled();
+    if (r.stalled) {
+      throw WpSyncException(
+        'No response from ssh for ${stallLimit.inSeconds} s, so it was '
+        'stopped. ssh used: $exe. Run `dart run tool/wp_sync.dart doctor` '
+        'in Git Bash and send its output.',
+      );
+    }
+    if (r.pipeLeftOpen) {
+      p.say('  (ssh exited but left its output open; carried on without it)');
+    }
+    if (r.code != 0) {
+      throw WpSyncException(
+        'ssh $host failed (exit ${r.code})'
+        '${r.err.isEmpty ? '' : ': ${r.err.join(' / ')}'}',
+      );
+    }
+    return r.out;
+  }
+
+  static const _sshOptions = [
+    '-o',
+    'BatchMode=yes',
+    '-o',
+    'ConnectTimeout=20',
+    // Fail instead of hanging forever if the connection silently dies.
+    '-o',
+    'ServerAliveInterval=15',
+    '-o',
+    'ServerAliveCountMax=4',
+  ];
+
+  /// Starts [exe] and collects its output, without ever waiting forever:
+  /// the process is killed after [stallAfter] with no activity, and once it
+  /// has exited its output is read for at most 3 more quiet seconds (on
+  /// Windows a child of ssh can keep the pipe open after ssh itself ends).
+  static Future<_RunResult> _spawn(
+    String exe,
+    List<String> args, {
+    List<int>? input,
+    required Duration stallAfter,
+    void Function(Process)? onStart,
+    void Function(int bytes)? onOut,
+    void Function(int bytes)? onIn,
+    void Function(String line)? onErr,
+    bool Function()? cancelled,
+  }) async {
+    final started = DateTime.now();
+    final proc = await Process.start(exe, args);
+    onStart?.call(proc);
+    var last = DateTime.now();
     var stalled = false;
-    p.touch();
-    final watchdog = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (DateTime.now().difference(p.lastActivity) > stallLimit) {
+    final watchdog = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (DateTime.now().difference(last) > stallAfter) {
         stalled = true;
         proc.kill();
       }
     });
-    final out = proc.stdout.fold<BytesBuilder>(BytesBuilder(copy: false), (
-      b,
-      d,
-    ) {
-      b.add(d);
-      if (countOut) {
-        p.advance(d.length);
-      } else {
-        p.touch();
-      }
-      return b;
-    });
-    final errLines = <String>[];
-    final errDone = proc.stderr
+
+    final out = BytesBuilder(copy: false);
+    final outDone = Completer<void>();
+    final outSub = proc.stdout.listen(
+      (d) {
+        out.add(d);
+        last = DateTime.now();
+        onOut?.call(d.length);
+      },
+      onDone: outDone.complete,
+      onError: (Object _) => outDone.isCompleted ? null : outDone.complete(),
+    );
+    final err = <String>[];
+    final errDone = Completer<void>();
+    final errSub = proc.stderr
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
-        .forEach((line) {
-          if (line.trim().isEmpty) return;
-          errLines.add(line);
-          p.say('  ssh: $line');
-        });
+        .listen(
+          (line) {
+            last = DateTime.now();
+            if (line.trim().isEmpty) return;
+            err.add(line);
+            onErr?.call(line);
+          },
+          onDone: errDone.complete,
+          onError: (Object _) =>
+              errDone.isCompleted ? null : errDone.complete(),
+        );
+
     try {
       if (input != null) {
         const chunk = 64 * 1024;
         for (var i = 0; i < input.length; i += chunk) {
+          if (cancelled?.call() ?? false) {
+            proc.kill();
+            break;
+          }
           final end = min(i + chunk, input.length);
           proc.stdin.add(input.sublist(i, end));
           await proc.stdin.flush();
-          if (countIn) p.advance(end - i);
-          p.checkCancelled();
+          last = DateTime.now();
+          onIn?.call(end - i);
         }
       }
       await proc.stdin.close();
-    } on WpSyncException {
-      proc.kill();
     } on Object {
       // The process ended early; its exit code and stderr say why.
     }
+
     final code = await proc.exitCode;
     watchdog.cancel();
-    if (stalled) {
-      p.process = null;
-      throw WpSyncException(
-        'No response from ssh for ${stallLimit.inSeconds} s, so it was '
-        'stopped. ssh used: $exe. In Git Bash, check that '
-        '`ssh $host "echo ok"` answers at once. If it does, start this tool '
-        'from Git Bash, or set WP_SYNC_SSH to the ssh that works there '
-        '(`which ssh`).',
-      );
+    final exitedAt = DateTime.now();
+    var pipeLeftOpen = false;
+    final both = Future.wait([outDone.future, errDone.future]);
+    while (!(outDone.isCompleted && errDone.isCompleted)) {
+      await Future.any([
+        both,
+        Future<void>.delayed(const Duration(milliseconds: 200)),
+      ]);
+      if (outDone.isCompleted && errDone.isCompleted) break;
+      final quietSince = last.isAfter(exitedAt) ? last : exitedAt;
+      if (stalled ||
+          (cancelled?.call() ?? false) ||
+          DateTime.now().difference(quietSince) > const Duration(seconds: 3)) {
+        pipeLeftOpen = !stalled && !(cancelled?.call() ?? false);
+        await outSub.cancel();
+        await errSub.cancel();
+        break;
+      }
     }
-    p.process = null;
-    // A killed ssh can leave its output pipes open for a moment: do not
-    // wait for them when the user cancelled.
-    p.checkCancelled();
-    final bytes = (await out).takeBytes();
-    await errDone;
-    if (code != 0) {
-      throw WpSyncException(
-        'ssh $host failed (exit $code)'
-        '${errLines.isEmpty ? '' : ': ${errLines.join(' / ')}'}',
-      );
+    return _RunResult(
+      code: code,
+      out: out.takeBytes(),
+      err: err,
+      stalled: stalled,
+      pipeLeftOpen: pipeLeftOpen,
+      took: DateTime.now().difference(started),
+    );
+  }
+
+  /// Tries every ssh on this computer with a few small commands and reports
+  /// which work, to find out why an operation hangs.
+  Future<void> doctor(void Function(String) say) async {
+    say('Host: $host');
+    for (final v in ['HOME', 'USERPROFILE', 'WP_SYNC_SSH']) {
+      say('$v=${Platform.environment[v] ?? '(not set)'}');
     }
-    return bytes;
+    final candidates = <String>[];
+    if (Platform.environment['WP_SYNC_SSH'] case final s?) candidates.add(s);
+    try {
+      final r = Platform.isWindows
+          ? await Process.run('where', ['ssh'])
+          : await Process.run('which', ['-a', 'ssh']);
+      candidates.addAll(
+        const LineSplitter()
+            .convert('${r.stdout}')
+            .map((l) => l.trim())
+            .where((l) => l.isNotEmpty),
+      );
+    } on Object {
+      // Nothing found on PATH.
+    }
+    const winSsh = r'C:\Windows\System32\OpenSSH\ssh.exe';
+    if (Platform.isWindows && File(winSsh).existsSync()) {
+      candidates.add(winSsh);
+    }
+    final seen = <String>{};
+    for (final exe in candidates.where((c) => seen.add(c.toLowerCase()))) {
+      say('\n$exe');
+      final tests = <(String, bool, String, List<int>?, String)>[
+        ('no input, simple   ', true, 'echo ok', null, 'ok'),
+        (
+          'no input, quotes   ',
+          true,
+          "printf '%s|%s\\n' 'a b' \"c\"",
+          null,
+          'a b|c',
+        ),
+        ('sending 5 bytes    ', false, 'wc -c', utf8.encode('hello'), '5'),
+      ];
+      for (final (name, noInput, cmd, input, expect) in tests) {
+        final r = await _spawn(
+          exe,
+          [
+            if (noInput) '-n',
+            '-o',
+            'BatchMode=yes',
+            '-o',
+            'ConnectTimeout=15',
+            host,
+            cmd,
+          ],
+          input: input,
+          stallAfter: const Duration(seconds: 20),
+        );
+        final text = utf8.decode(r.out, allowMalformed: true).trim();
+        final verdict = r.stalled
+            ? 'HUNG: killed after 20 s'
+            : 'exit ${r.code} in ${r.took.inMilliseconds} ms, '
+                  'output "$text" '
+                  '${r.code == 0 && text == expect ? 'OK' : 'WRONG (expected "$expect")'}'
+                  '${r.pipeLeftOpen ? ', LEFT ITS OUTPUT OPEN after exiting' : ''}';
+        say('  $name $verdict');
+        if (r.err.isNotEmpty) say('      stderr: ${r.err.take(3).join(' / ')}');
+      }
+    }
   }
 
   static String _q(String s) => "'${s.replaceAll("'", r"'\''")}'";
@@ -881,6 +1034,8 @@ Future<int> _cli(List<String> args) async {
       }
     case 'backup':
       await sync.backupFull(_cliProgress());
+    case 'doctor':
+      await sync.doctor(_out);
     case 'push':
       final rows = (await sync.rows()).where((r) => r.uploadable).toList();
       if (rows.isEmpty) {
@@ -907,7 +1062,9 @@ Future<int> _cli(List<String> args) async {
       final n = await sync.push(sel, _cliProgress());
       _out('Done: $n file(s) uploaded.');
     default:
-      _out('Unknown command "$cmd". Use: status | check | backup | push');
+      _out(
+        'Unknown command "$cmd". Use: status | check | backup | push | doctor',
+      );
       return 64;
   }
   return 0;
