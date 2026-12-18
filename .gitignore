@@ -59,3 +59,6 @@ ticketing/
 # The Mapbox access token. The example is committed so the shape is
 # discoverable; the real one never is.
 assets/config/mapbox.json
+
+# tool/wp_sync.dart: upload records and server backups (may hold server code).
+.wp-sync/
