@@ -1977,7 +1977,16 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
   }) {
     final owner = _vehicle?['owner'];
     final handle = owner is Map ? '${owner['username'] ?? ''}'.trim() : '';
-    final avatar = owner is Map ? '${owner['avatar'] ?? ''}'.trim() : '';
+    // 'profile_image' FIRST, because that is the key get_garage_by_id
+    // actually sends. This read 'avatar' alone, which that endpoint has
+    // never returned - so every owner on every vehicle page drew the
+    // fallback, including the ones with a photograph. Both are read
+    // because the two spellings are both live across the API (see
+    // gallery_tag.dart, which does the same), and a block arriving
+    // under the other one should still draw a face.
+    final avatar = owner is Map
+        ? '${owner['profile_image'] ?? owner['avatar'] ?? ''}'.trim()
+        : '';
 
     return Container(
       key: const ValueKey('public-owner-card'),
