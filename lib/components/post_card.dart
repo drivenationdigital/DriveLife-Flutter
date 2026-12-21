@@ -1,5 +1,6 @@
 import 'package:drivelife/screens/create-post/post_tag_screen.dart';
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -99,7 +100,17 @@ class _PostCardState extends State<PostCard>
     return isVenuePost && !_hasMedia;
   }
 
-  int _currentPage = 0;
+  /// Which photo is showing, as a notifier rather than State.
+  ///
+  /// It is read in exactly one place - the row of dots - and setState
+  /// rebuilt the header, the caption and the whole action row along
+  /// with it on every swipe, which is the frame that can least afford
+  /// it. The same goes for _allowSwipe and _showHeart below: each is
+  /// read once, inside the carousel.
+  ///
+  /// RepaintBoundary does not help here. It stops a repaint crossing
+  /// the boundary; it does not stop a rebuild above it.
+  final ValueNotifier<int> _currentPage = ValueNotifier<int>(0);
   bool _liked = false;
   int _likesCount = 0;
 
@@ -122,8 +133,12 @@ class _PostCardState extends State<PostCard>
   /// SingleTickerProvider and the heart already has that ticker, and
   /// AnimatedRotation needs no ticker of its own.
   int _repostTurns = 0;
-  bool _allowSwipe = true;
-  bool _showHeart = false;
+
+  /// Off while a pinch or a tag overlay owns the gesture.
+  final ValueNotifier<bool> _allowSwipe = ValueNotifier<bool>(true);
+
+  /// The double-tap heart, mid-burst.
+  final ValueNotifier<bool> _showHeart = ValueNotifier<bool>(false);
 
   /// A like or unlike is out and has not come back.
   ///
@@ -137,6 +152,22 @@ class _PostCardState extends State<PostCard>
   /// happened. The cost is that a tap inside that window does nothing
   /// at all, which is the same thing a button does while it is busy.
   bool _likeBusy = false;
+
+  /// The people tagged across this post's photos, worked out once.
+  ///
+  /// This used to be called straight from build. It walks every tag on
+  /// every media item, allocates a Set and a List, and compiled a
+  /// fresh RegExp per tagged person - all of it again on every single
+  /// frame, for an answer that cannot change while the card is alive.
+  /// The pattern is a static field now for the same reason.
+  ///
+  /// Null on an event, where the header shows organisers instead.
+  List<Map<String, dynamic>>? _taggedUsers;
+
+  /// The header's location, built once for the same reason: a fresh
+  /// Map every build is never == the last one, so _PostHeader could
+  /// never skip a rebuild however little had changed.
+  late Map<String, dynamic> _location;
 
   /// Takes the heart burst away 900ms after the LAST double tap.
   ///
@@ -165,6 +196,10 @@ class _PostCardState extends State<PostCard>
     }
 
     _media = (widget.post['media'] ?? []) as List<dynamic>;
+
+    _taggedUsers = widget.post['is_event'] == true ? null : _getTaggedUsers();
+
+    _location = _locationFrom(widget.post);
     _hasMedia = _media.isNotEmpty;
 
     _heartController = AnimationController(
@@ -238,6 +273,16 @@ class _PostCardState extends State<PostCard>
     //
     // There is nothing to schedule anyway: the framework rebuilds this
     // widget immediately after this returns.
+    // Both of these are worked out once instead of on every build
+    // now, so a card handed a DIFFERENT post - the same element
+    // recycled onto another row - has to work them out again. They
+    // used to be rebuilt every frame, which made them accidentally
+    // immune to this.
+    if (!identical(oldWidget.post, widget.post)) {
+      _taggedUsers = widget.post['is_event'] == true ? null : _getTaggedUsers();
+      _location = _locationFrom(widget.post);
+    }
+
     _liked = widget.post['is_liked'] ?? _liked;
     _likesCount = _asCount(widget.post['likes_count']) ?? _likesCount;
     _reposted = widget.post['is_reposted'] ?? _reposted;
@@ -287,6 +332,9 @@ class _PostCardState extends State<PostCard>
   @override
   void dispose() {
     _heartTimer?.cancel();
+    _currentPage.dispose();
+    _allowSwipe.dispose();
+    _showHeart.dispose();
     _heartController.dispose();
     super.dispose();
   }
@@ -731,7 +779,7 @@ class _PostCardState extends State<PostCard>
     //
     // Nothing here needs the result: _optimisticLike draws the filled
     // heart itself and rolls its own count back if the server refuses.
-    setState(() => _showHeart = true);
+    _showHeart.value = true;
     _heartController.forward(from: 0);
 
     unawaited(_optimisticLike());
@@ -739,7 +787,7 @@ class _PostCardState extends State<PostCard>
     // Replaced, not stacked: see the note on _heartTimer.
     _heartTimer?.cancel();
     _heartTimer = Timer(const Duration(milliseconds: 900), () {
-      if (mounted) setState(() => _showHeart = false);
+      if (mounted) _showHeart.value = false;
     });
   }
 
@@ -951,6 +999,15 @@ class _PostCardState extends State<PostCard>
   }
 
   // Add this helper wherever you build the post card:
+  static Map<String, dynamic> _locationFrom(Map<String, dynamic> post) => {
+    'name': post['location'] ?? '',
+    'lat': post['lat'] ?? 0.0,
+    'lng': post['lng'] ?? 0.0,
+  };
+
+  /// "Display Name (username)" - the username in the brackets.
+  static final RegExp _bracketedName = RegExp(r'\(([^)]+)\)');
+
   List<Map<String, dynamic>> _getTaggedUsers() {
     final media = widget.post['media'] as List<dynamic>? ?? [];
     final seen = <String>{};
@@ -968,7 +1025,7 @@ class _PostCardState extends State<PostCard>
 
           // ↓ Extract username from "Display Name (username)" format
           final fullName = entity['name'] as String? ?? '';
-          final usernameMatch = RegExp(r'\(([^)]+)\)').firstMatch(fullName);
+          final usernameMatch = _bracketedName.firstMatch(fullName);
           final username =
               entity['username'] ?? usernameMatch?.group(1) ?? fullName;
 
@@ -1010,9 +1067,7 @@ class _PostCardState extends State<PostCard>
                   : null,
               isVerified: widget.post['user_verified'] == true,
               // ↓ pass tagged users for regular posts
-              taggedUsers: widget.post['is_event'] != true
-                  ? _getTaggedUsers()
-                  : null,
+              taggedUsers: _taggedUsers,
               onUserTap: (userId) {
                 Navigator.pushNamed(
                   context,
@@ -1021,11 +1076,7 @@ class _PostCardState extends State<PostCard>
                 );
               },
               date: _formattedDate,
-              location: {
-                'name': widget.post['location'] ?? '',
-                'lat': widget.post['lat'] ?? 0.0,
-                'lng': widget.post['lng'] ?? 0.0,
-              },
+              location: _location,
               currentUserId: user?.id,
               postUserId: widget.post['user_id'],
               isExternal: _isExternal,
@@ -1124,11 +1175,13 @@ class _PostCardState extends State<PostCard>
                   currentPage: _currentPage,
                   allowSwipe: _allowSwipe,
                   showHeart: _showHeart,
+                  // Three notifiers, so a swipe redraws the dots and
+                  // nothing else. See the note on _currentPage.
                   heartAnimation: _heartScale,
                   heartController: _heartController,
                   onPageChanged: (i) {
                     if (!mounted) return;
-                    setState(() => _currentPage = i);
+                    _currentPage.value = i;
                     _preloadMedia(_media, i);
                   },
                   onDoubleTap: _handleDoubleTap,
@@ -1137,7 +1190,7 @@ class _PostCardState extends State<PostCard>
                   // rather than doing nothing.
                   onTap: widget.post['is_news'] == true ? _openArticle : null,
                   onSwipeChanged: (allow) {
-                    if (mounted) setState(() => _allowSwipe = allow);
+                    if (mounted) _allowSwipe.value = allow;
                   },
                 ),
               ),
@@ -1821,9 +1874,9 @@ class _PostHeader extends StatelessWidget {
 class _MediaCarousel extends StatelessWidget {
   final List<dynamic> media;
   final double maxHeight;
-  final int currentPage;
-  final bool allowSwipe;
-  final bool showHeart;
+  final ValueListenable<int> currentPage;
+  final ValueListenable<bool> allowSwipe;
+  final ValueListenable<bool> showHeart;
   final Animation<double> heartAnimation;
   final AnimationController heartController;
   final Function(int) onPageChanged;
@@ -2172,18 +2225,24 @@ class _MediaCarousel extends StatelessWidget {
             // something from two up.
             child: media.length == 1
                 ? _item(context, 0)
-                : PageView.builder(
-                    physics: allowSwipe
-                        ? const PageScrollPhysics()
-                        : const NeverScrollableScrollPhysics(),
-                    itemCount: media.length,
-                    onPageChanged: onPageChanged,
-                    itemBuilder: _item,
+                : ValueListenableBuilder<bool>(
+                    valueListenable: allowSwipe,
+                    builder: (_, swipeable, __) => PageView.builder(
+                      physics: swipeable
+                          ? const PageScrollPhysics()
+                          : const NeverScrollableScrollPhysics(),
+                      itemCount: media.length,
+                      onPageChanged: onPageChanged,
+                      itemBuilder: _item,
+                    ),
                   ),
           ),
 
-          if (showHeart)
-            AnimatedBuilder(
+          ValueListenableBuilder<bool>(
+            valueListenable: showHeart,
+            builder: (_, bursting, child) =>
+                bursting ? child! : const SizedBox.shrink(),
+            child: AnimatedBuilder(
               animation: heartController,
               builder: (_, child) {
                 final opacity = (1 - (heartController.value - 0.7).clamp(0, 1))
@@ -2198,20 +2257,24 @@ class _MediaCarousel extends StatelessWidget {
               },
               child: const Icon(Icons.favorite, color: Colors.white, size: 110),
             ),
+          ),
 
           if (media.length > 1)
             Positioned(
               bottom: 12,
-              child: Row(
-                children: List.generate(
-                  media.length,
-                  (i) => Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: currentPage == i ? Colors.white : Colors.white54,
-                      shape: BoxShape.circle,
+              child: ValueListenableBuilder<int>(
+                valueListenable: currentPage,
+                builder: (_, page, __) => Row(
+                  children: List.generate(
+                    media.length,
+                    (i) => Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: page == i ? Colors.white : Colors.white54,
+                        shape: BoxShape.circle,
+                      ),
                     ),
                   ),
                 ),
