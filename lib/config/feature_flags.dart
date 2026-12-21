@@ -245,6 +245,18 @@ class FeatureFlags {
   /// which is unusable for anything but testing the sheet.
   static const bool alwaysAskBrands = false; // TEMPORARY: testing the sheet
 
+  /// Ask for a rating on every launch, whatever the timer says.
+  ///
+  /// FOR TESTING THE DIALOG ONLY. RatePrompt waits two days before its
+  /// first ask and two more after every "not now", which is correct
+  /// and makes the thing almost impossible to look at while building
+  /// it. The alternative is clearing app data and then waiting.
+  ///
+  /// Off the same two ways as [alwaysAskBrands]: this is false, AND
+  /// RatePrompt ignores it outside a debug build, so leaving it true
+  /// by accident cannot reach anybody.
+  static const bool alwaysAskRating = false; // TEMPORARY: testing the dialog
+
   /// WRITE chat messages encrypted.
   ///
   /// ── ON, AND GATED PER CONVERSATION ───────────────────────────────

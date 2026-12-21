@@ -36,6 +36,7 @@ import 'package:drivelife/screens/clubs/groups_screen.dart';
 import 'package:drivelife/screens/clubs/my_clubs_screen.dart';
 import 'package:drivelife/widgets/interests_prompt.dart';
 import 'package:drivelife/widgets/interests/brands_prompt.dart';
+import 'package:drivelife/widgets/rate_prompt.dart';
 import 'package:drivelife/screens/clubs/open_club_creator.dart';
 import 'package:drivelife/screens/create-post/create_post_screen.dart';
 import 'package:drivelife/screens/events/events_screen.dart';
@@ -381,6 +382,15 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
     // It decides for itself whether anybody needs asking, keyed on
     // brandsAnswered rather than an empty list; see BrandsPrompt.
     await BrandsPrompt.maybeShow(context);
+
+    if (!mounted) return;
+
+    // And last of all, the rating. Last because it is the only one of
+    // these that asks for something rather than asking something: a
+    // person who has just been handed two questions is not the person
+    // to ask for a favour, and it is the one that can wait - it waits
+    // two days by design anyway.
+    await RatePrompt.maybeShow(context);
   }
 
   @override
