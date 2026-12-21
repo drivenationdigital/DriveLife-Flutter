@@ -42,8 +42,8 @@ abstract final class TicketTheme {
     required int step,
   }) {
     return AppBar(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
       elevation: 0,
       titleSpacing: 0,
       centerTitle: false,

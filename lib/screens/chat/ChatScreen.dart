@@ -801,8 +801,8 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget _buildAppBar(ThemeProvider theme) {
     return AppBar(
       titleSpacing: 0,
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
       elevation: 0,
       // A hairline instead of a shadow. The thread is white and the bar is
       // white; a drop shadow between them is the only thing that would say

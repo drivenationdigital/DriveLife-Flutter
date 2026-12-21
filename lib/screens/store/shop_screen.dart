@@ -513,7 +513,7 @@ class _ShopScreenState extends State<ShopScreen>
       return Scaffold(
         appBar: widget.showAppBar
             ? AppBar(
-                backgroundColor: Colors.white,
+                backgroundColor: Theme.of(context).scaffoldBackgroundColor,
                 elevation: 0,
                 centerTitle: true,
                 leadingWidth: 96,
@@ -538,7 +538,7 @@ class _ShopScreenState extends State<ShopScreen>
                 ],
               )
             : null,
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         body: Center(
           child: CircularProgressIndicator(color: theme.primaryColor),
         ),
@@ -550,7 +550,7 @@ class _ShopScreenState extends State<ShopScreen>
       return Scaffold(
         appBar: widget.showAppBar
             ? AppBar(
-                backgroundColor: Colors.white,
+                backgroundColor: Theme.of(context).scaffoldBackgroundColor,
                 elevation: 0,
                 centerTitle: true,
                 leadingWidth: 96,
@@ -575,7 +575,7 @@ class _ShopScreenState extends State<ShopScreen>
                 ],
               )
             : null,
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(32),
@@ -613,7 +613,7 @@ class _ShopScreenState extends State<ShopScreen>
     return Scaffold(
       appBar: widget.showAppBar
           ? AppBar(
-              backgroundColor: Colors.white,
+              backgroundColor: Theme.of(context).scaffoldBackgroundColor,
               elevation: 0,
               centerTitle: true,
               leadingWidth: 96,
@@ -635,7 +635,7 @@ class _ShopScreenState extends State<ShopScreen>
               ],
             )
           : null,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: Column(
         children: [
           // Search bar

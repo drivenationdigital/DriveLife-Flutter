@@ -355,7 +355,7 @@ class _MyClubsScreenState extends State<MyClubsScreen>
     theme = Provider.of<ThemeProvider>(context);
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       // Nothing above the scroll view, and no SafeArea around it. The
       // header, the search field and the tab row are all slivers inside,
       // so the scroll moves them and the viewport never changes size — and

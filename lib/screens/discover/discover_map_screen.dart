@@ -1779,9 +1779,11 @@ class DiscoverLocationGate extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (access == DiscoverAccess.checking) {
-      return const Scaffold(
-        backgroundColor: Colors.white,
-        body: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      // Not const: a theme colour is resolved at build time, and the
+      // scaffold has to rebuild when the theme changes.
+      return Scaffold(
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        body: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
       );
     }
 
@@ -1808,7 +1810,7 @@ class DiscoverLocationGate extends StatelessWidget {
     };
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: SafeArea(
         child: Center(
           child: Padding(
@@ -1894,7 +1896,7 @@ class _MissingToken extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(32),

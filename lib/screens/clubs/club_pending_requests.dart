@@ -53,7 +53,7 @@ class _ClubPendingRequestsScreenState extends State<ClubPendingRequestsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text('Membership Requests'),
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       ),
       body: _isLoading
           ? Center(child: CircularProgressIndicator())

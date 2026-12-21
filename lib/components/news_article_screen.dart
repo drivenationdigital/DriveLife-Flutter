@@ -199,7 +199,7 @@ class _NewsArticleScreenState extends State<NewsArticleScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: SafeArea(
         // top only: the article runs to the bottom edge, and the list adds
         // the home-indicator inset to its own padding so the last paragraph
@@ -284,7 +284,7 @@ class _NewsArticleScreenState extends State<NewsArticleScreen> {
         child: SizedBox(
           width: 40,
           height: 40,
-          child: Icon(icon, size: 20, color: _ink),
+          child: Icon(icon, size: 20, color: Theme.of(context).colorScheme.onSurface),
         ),
       ),
     );
@@ -309,7 +309,7 @@ class _NewsArticleScreenState extends State<NewsArticleScreen> {
               minutes == null ? _date : '$_date  ·  $minutes min read',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w500,
                 color: _muted,
@@ -341,20 +341,20 @@ class _NewsArticleScreenState extends State<NewsArticleScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
+              Icon(
                 Icons.chat_bubble_outline_rounded,
                 size: 14,
-                color: _ink,
+                color: Theme.of(context).colorScheme.onSurface,
               ),
               const SizedBox(width: 5),
               ListenableBuilder(
                 listenable: controller,
                 builder: (context, _) => Text(
                   controller.total == null ? 'Comments' : '${controller.total}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
-                    color: _ink,
+                    color: Theme.of(context).colorScheme.onSurface,
                   ),
                 ),
               ),
@@ -370,11 +370,11 @@ class _NewsArticleScreenState extends State<NewsArticleScreen> {
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
       child: Text(
         widget.title,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 27,
           height: 1.2,
           fontWeight: FontWeight.w800,
-          color: _ink,
+          color: Theme.of(context).colorScheme.onSurface,
           letterSpacing: -0.4,
         ),
       ),
@@ -386,7 +386,7 @@ class _NewsArticleScreenState extends State<NewsArticleScreen> {
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
       child: Text(
         widget.excerpt!,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 16.5,
           height: 1.45,
           color: Color(0xFF3C3C40),
@@ -405,8 +405,8 @@ class _NewsArticleScreenState extends State<NewsArticleScreen> {
           Container(
             width: 44,
             height: 44,
-            decoration: const BoxDecoration(
-              color: _ink,
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.onSurface,
               shape: BoxShape.circle,
             ),
             clipBehavior: Clip.antiAlias,
@@ -414,7 +414,7 @@ class _NewsArticleScreenState extends State<NewsArticleScreen> {
                 ? Center(
                     child: Text(
                       _initials,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
                         color: _gold,
@@ -429,7 +429,7 @@ class _NewsArticleScreenState extends State<NewsArticleScreen> {
                     errorWidget: (_, _, _) => Center(
                       child: Text(
                         _initials,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
                           color: _gold,
@@ -448,10 +448,10 @@ class _NewsArticleScreenState extends State<NewsArticleScreen> {
                   widget.username ?? 'DriveLife',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 15.5,
                     fontWeight: FontWeight.w700,
-                    color: _ink,
+                    color: Theme.of(context).colorScheme.onSurface,
                   ),
                 ),
                 const SizedBox(height: 1),
@@ -549,7 +549,7 @@ class _NewsArticleScreenState extends State<NewsArticleScreen> {
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
       child: Text(
         widget.imageCaption!,
-        style: const TextStyle(fontSize: 13, height: 1.4, color: _muted),
+        style: TextStyle(fontSize: 13, height: 1.4, color: _muted),
       ),
     );
   }
@@ -583,13 +583,13 @@ class _NewsArticleScreenState extends State<NewsArticleScreen> {
             fontSize: FontSize(19),
             fontWeight: FontWeight.w700,
             margin: Margins.only(top: 8, bottom: 10),
-            color: _ink,
+            color: Theme.of(context).colorScheme.onSurface,
           ),
           'h3': Style(
             fontSize: FontSize(17),
             fontWeight: FontWeight.w700,
             margin: Margins.only(top: 8, bottom: 8),
-            color: _ink,
+            color: Theme.of(context).colorScheme.onSurface,
           ),
           'a': Style(color: _gold, textDecoration: TextDecoration.none),
           'img': Style(margin: Margins.symmetric(vertical: 8)),

@@ -103,9 +103,9 @@ class EditProfileSettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios, color: Colors.black),
@@ -181,6 +181,8 @@ class EditProfileSettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
+          _buildThemeItem(context),
+          const SizedBox(height: 8),
           _buildMenuItem(
             context,
             'Account Settings and Privacy',
@@ -217,6 +219,132 @@ class EditProfileSettingsScreen extends StatelessWidget {
     );
   }
 
+  /// Light, dark, or match the device.
+  ///
+  /// A row that opens a chooser rather than a switch, because there
+  /// are three answers and a switch can only hold two. "Match device"
+  /// is the one most people want and the one a toggle cannot offer.
+  Widget _buildThemeItem(BuildContext context) {
+    final theme = Provider.of<ThemeProvider>(context);
+
+    return InkWell(
+      onTap: () => _chooseTheme(context),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        decoration: BoxDecoration(
+          border: Border.all(color: theme.dividerColor, width: 1),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              theme.isDarkMode
+                  ? Icons.dark_mode_outlined
+                  : Icons.light_mode_outlined,
+              size: 20,
+              color: theme.iconColor,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Appearance',
+                style: TextStyle(fontSize: 16, color: theme.textColor),
+              ),
+            ),
+            Text(
+              theme.modeLabel,
+              style: TextStyle(fontSize: 14, color: theme.subtextColor),
+            ),
+            const SizedBox(width: 6),
+            Icon(Icons.chevron_right, color: theme.subtextColor),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _chooseTheme(BuildContext context) async {
+    final provider = Provider.of<ThemeProvider>(context, listen: false);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: provider.backgroundColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetContext) {
+        // Watched, not read: the sheet has to tick the new row the
+        // moment one is chosen, and a sheet is its own subtree.
+        final theme = Provider.of<ThemeProvider>(sheetContext);
+
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 14),
+              Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: theme.dividerColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Appearance',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: theme.textColor,
+                    ),
+                  ),
+                ),
+              ),
+              for (final mode in AppThemeMode.values)
+                ListTile(
+                  onTap: () => theme.setMode(mode),
+                  leading: Icon(
+                    switch (mode) {
+                      AppThemeMode.system => Icons.phone_iphone_rounded,
+                      AppThemeMode.light => Icons.light_mode_outlined,
+                      AppThemeMode.dark => Icons.dark_mode_outlined,
+                    },
+                    color: theme.iconColor,
+                  ),
+                  title: Text(
+                    switch (mode) {
+                      AppThemeMode.system => 'Match device',
+                      AppThemeMode.light => 'Light',
+                      AppThemeMode.dark => 'Dark',
+                    },
+                    style: TextStyle(color: theme.textColor),
+                  ),
+                  subtitle: mode == AppThemeMode.system
+                      ? Text(
+                          'Follows your phone, including a sunset '
+                          'schedule.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: theme.subtextColor,
+                          ),
+                        )
+                      : null,
+                  trailing: theme.mode == mode
+                      ? Icon(Icons.check_rounded, color: theme.primaryColor)
+                      : null,
+                ),
+              const SizedBox(height: 10),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildMenuItem(
     BuildContext context,
     String title,
@@ -228,7 +356,10 @@ class EditProfileSettingsScreen extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         decoration: BoxDecoration(
-          border: Border.all(color: Colors.grey.shade300, width: 1),
+          border: Border.all(
+            color: Provider.of<ThemeProvider>(context).dividerColor,
+            width: 1,
+          ),
           borderRadius: BorderRadius.circular(8),
         ),
         child: Row(
@@ -238,13 +369,17 @@ class EditProfileSettingsScreen extends StatelessWidget {
               title,
               style: TextStyle(
                 fontSize: 16,
-                color: isDestructive ? Colors.red : Colors.black,
+                color: isDestructive
+                    ? Colors.red
+                    : Provider.of<ThemeProvider>(context).textColor,
                 fontWeight: isDestructive ? FontWeight.w600 : FontWeight.normal,
               ),
             ),
             Icon(
               Icons.chevron_right,
-              color: isDestructive ? Colors.red : Colors.grey.shade400,
+              color: isDestructive
+                  ? Colors.red
+                  : Provider.of<ThemeProvider>(context).subtextColor,
             ),
           ],
         ),

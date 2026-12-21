@@ -295,7 +295,7 @@ class _TracksScreenState extends State<TracksScreen>
     final theme = Provider.of<ThemeProvider>(context);
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       // Nothing above the scroll views. The header, the search field and
       // the tabs are slivers inside them, so the scroll moves them and the
       // viewport keeps one size — the arrangement the feed uses.

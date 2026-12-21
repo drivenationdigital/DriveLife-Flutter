@@ -133,10 +133,10 @@ class _GalleryUploadProgressScreenState
         final allFailed = batch != null && batch.isFinished && done == 0;
 
         return Scaffold(
-          backgroundColor: Colors.white,
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
           appBar: AppBar(
-            backgroundColor: Colors.white,
-            surfaceTintColor: Colors.white,
+            backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+            surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
             elevation: 0,
             titleSpacing: 0,
             // iOS centres app bar titles by default, which centres this

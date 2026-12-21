@@ -75,7 +75,7 @@ class _GalleryProcessingScreenState extends State<GalleryProcessingScreen> {
       // already finished. Continue is the only way on from here.
       canPop: false,
       child: Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         body: SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),

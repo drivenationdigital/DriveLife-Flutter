@@ -1256,7 +1256,7 @@ class _AddRoadScreenState extends State<AddRoadScreen> {
 
   PreferredSizeWidget _bar(ThemeProvider theme) {
     return AppBar(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       elevation: 0,
       leading: IconButton(
         icon: const Icon(Icons.arrow_back_ios, color: Colors.black),

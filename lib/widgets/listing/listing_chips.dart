@@ -59,7 +59,11 @@ class ListingChips extends StatelessWidget {
           return Material(
             color: isSelected
                 ? const Color(0xFF111111)
-                : const Color(0xFFF2F2F2),
+                // Unselected. Near-white reads as a selected chip on
+                // a dark bar - the opposite of what it means.
+                : (Theme.of(context).brightness == Brightness.dark
+                      ? Colors.white10
+                      : const Color(0xFFF2F2F2)),
             borderRadius: BorderRadius.circular(19),
             child: InkWell(
               onTap: () => onChanged(chip.value),

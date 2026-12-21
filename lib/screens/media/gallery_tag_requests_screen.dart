@@ -138,10 +138,10 @@ class _GalleryTagRequestsScreenState extends State<GalleryTagRequestsScreen> {
         Navigator.pop(context, _changed);
       },
       child: Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         appBar: AppBar(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+          surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
           elevation: 0,
           titleSpacing: 0,
           centerTitle: false,

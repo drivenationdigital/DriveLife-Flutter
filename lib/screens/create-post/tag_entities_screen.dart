@@ -187,7 +187,7 @@ class _TagEntitiesScreenState extends State<TagEntitiesScreen> {
     final currentTags = _tags.where((t) => t.index == _currentIndex).toList();
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       resizeToAvoidBottomInset: false,
       appBar: _buildAppBar(),
       body: Column(
@@ -209,9 +209,9 @@ class _TagEntitiesScreenState extends State<TagEntitiesScreen> {
 
   AppBar _buildAppBar() {
     return AppBar(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       elevation: 0,
-      surfaceTintColor: Colors.white,
+      surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
       leading: IconButton(
         icon: const Icon(Icons.close, color: Color(0xFF0B0B0B), size: 22),
         onPressed: () => Navigator.pop(context),

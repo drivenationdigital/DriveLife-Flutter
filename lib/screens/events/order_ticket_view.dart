@@ -147,7 +147,7 @@ class _OrderTicketsPageState extends State<OrderTicketsPage> {
     return Scaffold(
       backgroundColor: Colors.grey.shade50,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         elevation: 0,
         title: Text(
           orderId.isNotEmpty ? 'Order #$orderId' : 'My Tickets',

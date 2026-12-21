@@ -79,11 +79,14 @@ class ListingRow extends StatelessWidget {
                             title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w700,
                               height: 1.2,
-                              color: Color(0xFF111111),
+                              // The row's title. Near-black, so on a
+                              // dark page every place, track and
+                              // event in the list was unreadable.
+                              color: Theme.of(context).colorScheme.onSurface,
                             ),
                           ),
                         ),
@@ -100,10 +103,12 @@ class ListingRow extends StatelessWidget {
                         subtitle!,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13,
                           height: 1.3,
-                          color: Color(0xFF8A8A8E),
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? const Color(0xFF9A9AA0)
+                              : const Color(0xFF8A8A8E),
                         ),
                       ),
                     ],
@@ -113,10 +118,12 @@ class ListingRow extends StatelessWidget {
 
               const SizedBox(width: 8),
 
-              const Icon(
+              Icon(
                 Icons.chevron_right_rounded,
                 size: 20,
-                color: Color(0xFFBDBDBD),
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xFF6E6E73)
+                    : const Color(0xFFBDBDBD),
               ),
             ],
           ),
@@ -157,12 +164,16 @@ class ListingRowDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Divider(
+    return Divider(
       height: 1,
       thickness: 1,
       indent: 16,
       endIndent: 16,
-      color: Color(0xFFEFEFEF),
+      // The hairline between rows. #EFEFEF is a pale grey chosen
+      // against white; on a dark page it is a bright white line,
+      // which is how one divider ended up being the loudest thing on
+      // the screen.
+      color: Theme.of(context).dividerColor,
     );
   }
 }

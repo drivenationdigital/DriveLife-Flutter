@@ -751,7 +751,7 @@ class _GroupsScreenState extends State<GroupsScreen>
     final theme = Provider.of<ThemeProvider>(context);
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: NotificationListener<ScrollNotification>(
         onNotification: widget.chrome?.handle ?? (_) => false,
         child: RefreshIndicator(

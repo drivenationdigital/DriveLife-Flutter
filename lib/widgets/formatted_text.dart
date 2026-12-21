@@ -153,7 +153,12 @@ class FormattedText extends StatelessWidget {
             style: TextStyle(
               fontWeight: FontWeight.w400,
               fontSize: _fontSize,
-              color: textColor ?? Colors.black.withOpacity(.8),
+              // The caption body, everywhere in the app. A
+              // hardcoded black fallback here is why post AND news
+              // captions both went dark at the same moment.
+              color:
+                  textColor ??
+                  _theme.textColor.withValues(alpha: 0.8),
             ),
           ),
           element.text,

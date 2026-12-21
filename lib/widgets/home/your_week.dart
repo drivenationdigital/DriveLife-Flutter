@@ -84,7 +84,25 @@ class RecentSpot {
 }
 
 class YourWeekPanelState extends State<YourWeekPanel> {
-  static const Color _cardBlack = Color(0xFF111113);
+  /// The dark card on a light page.
+  ///
+  /// ── AND A LIGHTER ONE ON A DARK PAGE ────────────────────────────
+  ///
+  /// #111113 is a deliberate near-black that stands out against a
+  /// white feed. On a #121212 page it is the SAME colour as the page,
+  /// so the card vanished - no edge, no shape, just text floating on
+  /// nothing.
+  ///
+  /// A card has to be lighter than what it sits on, whichever way
+  /// round the theme is. #232326 keeps the same cool, almost-neutral
+  /// cast as the original rather than reading as a grey patch.
+  static const Color _cardBlackLight = Color(0xFF111113);
+  static const Color _cardBlackDark = Color(0xFF232326);
+
+  static Color _card(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+      ? _cardBlackDark
+      : _cardBlackLight;
   static const Color _cardInner = Color(0xFF232326);
 
   Map<String, dynamic>? _vehicle;
@@ -383,7 +401,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   /// the dark corners and not in the sky.
   Widget _logSpotTile(ThemeProvider theme) {
     return Material(
-      color: _cardBlack,
+      color: _card(context),
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -536,7 +554,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: top ? _cardBlack : theme.primaryColor,
+        color: top ? _card(context) : theme.primaryColor,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
@@ -1216,7 +1234,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     final garageId = vehicle['id']?.toString();
 
     return Material(
-      color: _cardBlack,
+      color: _card(context),
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -1326,7 +1344,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   /// that survives being skim-read.
   Widget _emptyGarage(ThemeProvider theme) {
     return Material(
-      color: _cardBlack,
+      color: _card(context),
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: Padding(
@@ -1909,7 +1927,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     if (game == null) return const SizedBox.shrink();
 
     return Material(
-      color: _cardBlack,
+      color: _card(context),
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: InkWell(

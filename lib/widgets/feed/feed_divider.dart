@@ -23,7 +23,21 @@ class FeedDivider extends StatelessWidget {
   const FeedDivider({super.key});
 
   /// The band itself.
+  /// The band between two cards, in light mode.
+  ///
+  /// This - not the scaffold - is what shows in the gap, which is why
+  /// theming every page still left white stripes down the feed.
   static const Color background = Color(0xFFE6E6E6);
+
+  /// And in dark mode. DARKER than the card, not lighter: the gap is
+  /// the floor the cards sit on, and a pale band between two dark
+  /// cards reads as a divider somebody drew rather than as space.
+  static const Color backgroundDark = Color(0xFF0A0A0B);
+
+  static Color _background(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+      ? backgroundDark
+      : background;
 
   /// How tall the whole gap is.
   static const double height = 10;
@@ -37,12 +51,12 @@ class FeedDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const SizedBox(
+    return SizedBox(
       height: height,
       width: double.infinity,
       child: ColoredBox(
-        color: background,
-        child: Column(
+        color: _background(context),
+        child: const Column(
           // Stretch, or the gradient would size to its own content —
           // which is nothing — and never appear.
           crossAxisAlignment: CrossAxisAlignment.stretch,

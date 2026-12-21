@@ -160,11 +160,11 @@ class _ImagesOfYouScreenState extends State<ImagesOfYouScreen> {
     final canApproveAll = _images.isNotEmpty && !_busy;
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         elevation: 0,
-        surfaceTintColor: Colors.white,
+        surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
         scrolledUnderElevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.chevron_left, size: 32, color: Colors.black),

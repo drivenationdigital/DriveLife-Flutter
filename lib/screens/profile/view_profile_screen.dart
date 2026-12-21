@@ -1991,12 +1991,12 @@ class _ViewProfileScreenState extends State<ViewProfileScreen>
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                FaIcon(icon, color: theme.textColorSecondary, size: 24),
+                FaIcon(icon, color: theme.onBrandColor, size: 24),
                 const SizedBox(height: 4),
                 Text(
                   label,
                   style: TextStyle(
-                    color: theme.textColorSecondary,
+                    color: theme.onBrandColor,
                     fontSize: 9,
                     fontWeight: FontWeight.w500,
                   ),

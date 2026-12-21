@@ -86,12 +86,20 @@ class DlBottomNav extends StatelessWidget {
 
     return SafeArea(
       top: false,
-      child: Padding(
+      child: Builder(
+        builder: (context) {
+          final dark = Theme.of(context).brightness == Brightness.dark;
+
+          return Padding(
         padding: EdgeInsets.fromLTRB(16, 0, 16, gap),
         child: Container(
           height: height,
           decoration: BoxDecoration(
-            color: Colors.white,
+            // The bar floats ABOVE the content, so it has to read as
+            // a raised surface - which on a dark page means lighter
+            // than the page, not darker. surfaceColor is exactly
+            // that in both directions.
+            color: dark ? const Color(0xFF1F1F22) : Colors.white,
             // Half the height: a true stadium, so the ends are semicircles
             // rather than corners. Anything less and the straight section
             // between them is what the eye reads.
@@ -101,12 +109,15 @@ class DlBottomNav extends StatelessWidget {
               // a wide soft one to ground it. A single shadow either looks
               // pasted on or smudged.
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.06),
+                // Heavier in the dark. A 6% black shadow is invisible
+                // against #121212, and without it the bar has no
+                // edge at all.
+                color: Colors.black.withValues(alpha: dark ? 0.35 : 0.06),
                 blurRadius: 4,
                 offset: const Offset(0, 1),
               ),
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.10),
+                color: Colors.black.withValues(alpha: dark ? 0.45 : 0.10),
                 blurRadius: 24,
                 offset: const Offset(0, 8),
               ),
@@ -138,7 +149,12 @@ class DlBottomNav extends StatelessWidget {
                         // which draws the eye to the wrong thing.
                         width: slot - 10,
                         decoration: BoxDecoration(
-                          color: const Color(0xFFF2F2F2),
+                          // The travelling highlight. Near-white on a
+                          // dark bar reads as a hole punched in it;
+                          // on dark it lifts instead.
+                          color: dark
+                              ? Colors.white.withValues(alpha: 0.10)
+                              : const Color(0xFFF2F2F2),
                           // Also a stadium, and for the same reason: a
                           // rounded rectangle travelling inside a pill looks
                           // like a different shape loose in the bar.
@@ -169,6 +185,8 @@ class DlBottomNav extends StatelessWidget {
             },
           ),
         ),
+          );
+        },
       ),
     );
   }
@@ -213,8 +231,14 @@ class _Item extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 10.5,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  // The active destination's word. Near-black on
+                  // a dark bar made the SELECTED label the one that
+                  // disappeared.
+                  // Theme.of rather than the local: this label is
+                  // built outside the Builder that resolves `dark`
+                  // for the bar itself.
                   color: selected
-                      ? const Color(0xFF111111)
+                      ? Theme.of(context).colorScheme.onSurface
                       : const Color(0xFF9A9A9A),
                 ),
                 // Shrinks to fit rather than wrapping or clipping. At six

@@ -609,7 +609,7 @@ class _PostCardState extends State<PostCard>
               ),
             ),
             ListTile(
-              leading: const Icon(Icons.edit, color: Colors.black),
+              leading: Icon(Icons.edit, color: Theme.of(context).colorScheme.onSurface),
               title: const Text('Edit Post'),
               onTap: () async {
                 Navigator.pop(context);
@@ -634,9 +634,9 @@ class _PostCardState extends State<PostCard>
             ),
             const Divider(height: 1),
             ListTile(
-              leading: const Icon(
+              leading: Icon(
                 Icons.local_offer_outlined,
-                color: Colors.black,
+                color: Theme.of(context).colorScheme.onSurface,
               ),
               title: const Text('Edit User Tags'),
               // Tagging used to be available only while composing, so a wrong
@@ -812,13 +812,24 @@ class _PostCardState extends State<PostCard>
   @override
   Widget build(BuildContext context) {
     // super.build(context); // ✅ Required for AutomaticKeepAliveClientMixin
-    // ✅ Get providers once, use listen: false
-    final theme = Provider.of<ThemeProvider>(context, listen: false);
+    // listen: TRUE for the theme, unlike the providers below it.
+    //
+    // listen: false means this card never rebuilds when the theme
+    // changes - so switching to dark left every post on screen in
+    // light colours until it was scrolled off and back.
+    //
+    // The others stay unwatched on purpose: a post card does not
+    // need to rebuild because some unrelated part of the user object
+    // moved.
+    final theme = Provider.of<ThemeProvider>(context);
     final userProvider = Provider.of<UserProvider>(context, listen: false);
     final user = userProvider.user;
 
     return Card(
-      color: Colors.white,
+      // surfaceColor, not cardColor: in light mode this card is pure
+      // white on a near-white feed, and cardColor's grey.shade50
+      // would change how the feed looks today for no reason.
+      color: theme.surfaceColor,
       margin: EdgeInsets.zero,
       elevation: 0,
       child: Column(
@@ -929,9 +940,9 @@ class _PostCardState extends State<PostCard>
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Text(
                     '$_likesCount likes',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.w600,
-                      color: Colors.black,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                 ),
@@ -1018,9 +1029,9 @@ class _PostCardState extends State<PostCard>
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Text(
                     '$_likesCount likes',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.w600,
-                      color: Colors.black,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                 ),
@@ -1172,9 +1183,9 @@ class _PostHeader extends StatelessWidget {
         onTap: onTapProfile,
         child: Text(
           username,
-          style: const TextStyle(
+          style: TextStyle(
             fontWeight: FontWeight.w600,
-            color: Colors.black,
+            color: Theme.of(context).colorScheme.onSurface,
           ),
         ),
       );
@@ -1197,9 +1208,9 @@ class _PostHeader extends StatelessWidget {
           onTap: isFirst ? onTapProfile : () => onUserTap?.call(org['id']),
           child: Text(
             name,
-            style: const TextStyle(
+            style: TextStyle(
               fontWeight: FontWeight.w700,
-              color: Colors.black,
+              color: Theme.of(context).colorScheme.onSurface,
               fontSize: 14.5,
             ),
           ),
@@ -1210,7 +1221,7 @@ class _PostHeader extends StatelessWidget {
         nameWidgets.add(
           Text(
             isSecondLast && extraCount == 0 ? ' and ' : ', ',
-            style: const TextStyle(fontSize: 13.5, color: Colors.black87),
+            style: TextStyle(fontSize: 13.5, color: Theme.of(context).colorScheme.onSurface),
           ),
         );
       }
@@ -1223,7 +1234,7 @@ class _PostHeader extends StatelessWidget {
               _showAllTagsModal(context, approved), // ← pass approved only
           child: Text(
             ' and $extraCount more',
-            style: const TextStyle(fontSize: 13.5, color: Colors.black87),
+            style: TextStyle(fontSize: 13.5, color: Theme.of(context).colorScheme.onSurface),
           ),
         ),
       );
@@ -1241,9 +1252,9 @@ class _PostHeader extends StatelessWidget {
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (_) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        decoration: BoxDecoration(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
         ),
         padding: const EdgeInsets.only(top: 12, bottom: 24),
         child: Column(
@@ -1259,14 +1270,14 @@ class _PostHeader extends StatelessWidget {
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
               child: Text(
                 'Tagged Users',
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
-                  color: Colors.black,
+                  color: Theme.of(context).colorScheme.onSurface,
                 ),
               ),
             ),
@@ -1378,7 +1389,7 @@ class _PostHeader extends StatelessWidget {
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -1423,10 +1434,13 @@ class _PostHeader extends StatelessWidget {
                       children: [
                         Text(
                           name,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
-                            color: Color(0xFF0B0B0B),
+                            // On a 10% gold tint, which is dark on a
+                            // dark page - so near-black text on it was
+                            // invisible.
+                            color: Theme.of(context).colorScheme.onSurface,
                           ),
                         ),
                         if (hasCoords) ...[
@@ -1609,9 +1623,9 @@ class _PostHeader extends StatelessWidget {
             if (isOwnPost)
               GestureDetector(
                 onTap: onSettings,
-                child: const Icon(
+                child: Icon(
                   Icons.more_vert,
-                  color: Colors.black,
+                  color: Theme.of(context).colorScheme.onSurface,
                   size: 24,
                 ),
               ),
@@ -1629,9 +1643,9 @@ class _PostHeader extends StatelessWidget {
           children: [
             Text(
               username,
-              style: const TextStyle(
+              style: TextStyle(
                 fontWeight: FontWeight.w600,
-                color: Colors.black,
+                color: Theme.of(context).colorScheme.onSurface,
               ),
             ),
             if (isVerified) ...[
@@ -1645,9 +1659,9 @@ class _PostHeader extends StatelessWidget {
       trailing: isOwnPost
           ? GestureDetector(
               onTap: onSettings,
-              child: const Icon(
+              child: Icon(
                 Icons.more_horiz,
-                color: Colors.black,
+                color: Theme.of(context).colorScheme.onSurface,
                 size: 24,
               ),
             )
@@ -1710,7 +1724,7 @@ class _MediaCarousel extends StatelessWidget {
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -1802,8 +1816,10 @@ class _MediaCarousel extends StatelessWidget {
               const SizedBox(width: 6),
               Text(
                 _labelForType(type, items.length),
-                style: const TextStyle(
-                  color: Color(0xFF8A8A8A),
+                style: TextStyle(
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFF9A9A9A)
+                      : const Color(0xFF8A8A8A),
                   fontSize: 11,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 0.5,
@@ -2264,7 +2280,9 @@ class _PostActions extends StatelessWidget {
                 width: 24,
                 height: 24,
                 colorFilter: ColorFilter.mode(
-                  liked ? Colors.red : Colors.black,
+                  liked
+                      ? Colors.red
+                      : Theme.of(context).colorScheme.onSurface,
                   BlendMode.srcIn,
                 ),
               ),
@@ -2277,8 +2295,8 @@ class _PostActions extends StatelessWidget {
                 'assets/app-icons/comment.svg',
                 width: 25,
                 height: 25,
-                colorFilter: const ColorFilter.mode(
-                  Colors.black,
+                colorFilter: ColorFilter.mode(
+                  Theme.of(context).colorScheme.onSurface,
                   BlendMode.srcIn,
                 ),
               ),
@@ -2296,8 +2314,8 @@ class _PostActions extends StatelessWidget {
                 'assets/app-icons/share.svg',
                 width: 24,
                 height: 24,
-                colorFilter: const ColorFilter.mode(
-                  Colors.black,
+                colorFilter: ColorFilter.mode(
+                  Theme.of(context).colorScheme.onSurface,
                   BlendMode.srcIn,
                 ),
               ),
@@ -2471,9 +2489,9 @@ class _PostCaptionSectionState extends State<_PostCaptionSection> {
           Expanded(
             child: Text(
               text,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
-                color: Colors.black87,
+                color: Theme.of(context).colorScheme.onSurface,
                 height: 1.4,
               ),
             ),
@@ -2528,8 +2546,8 @@ class _PostCaptionSectionState extends State<_PostCaptionSection> {
           if (username.isNotEmpty && !widget.isNews)
             Text(
               username,
-              style: const TextStyle(
-                color: Colors.black,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurface,
                 fontWeight: FontWeight.w600,
                 fontSize: 14,
               ),
@@ -2543,8 +2561,8 @@ class _PostCaptionSectionState extends State<_PostCaptionSection> {
             const SizedBox(height: 4),
             Text(
               '📸 Spotted: $_spotted',
-              style: const TextStyle(
-                color: Colors.black,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurface,
                 fontWeight: FontWeight.w700,
                 fontSize: 14,
                 height: 1.3,
@@ -2559,8 +2577,8 @@ class _PostCaptionSectionState extends State<_PostCaptionSection> {
           if (widget.isNews && caption.isNotEmpty) ...[
             Text(
               caption,
-              style: const TextStyle(
-                color: Colors.black,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurface,
                 fontWeight: FontWeight.w700,
                 // The same 14 as every other caption in the feed — see
                 // FormattedText's default. The weight carries the
@@ -2578,8 +2596,10 @@ class _PostCaptionSectionState extends State<_PostCaptionSection> {
                 // feed. The whole thing is a tap away.
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFF4A4A4A),
+                style: TextStyle(
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFFB8B8B8)
+                      : const Color(0xFF4A4A4A),
                   fontWeight: FontWeight.w400,
                   fontSize: 14,
                   height: 1.4,
@@ -2619,8 +2639,8 @@ class _PostCaptionSectionState extends State<_PostCaptionSection> {
           // Organiser name
           Text(
             username,
-            style: const TextStyle(
-              color: Colors.black,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface,
               fontWeight: FontWeight.w600,
               fontSize: 14,
             ),

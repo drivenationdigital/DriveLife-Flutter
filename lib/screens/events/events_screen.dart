@@ -847,7 +847,7 @@ class _EventsScreenState extends State<EventsScreen>
     final theme = Provider.of<ThemeProvider>(context);
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: NotificationListener<ScrollNotification>(
         onNotification: (notification) {
           // Vertical only: a carousel inside an event card would
@@ -1290,9 +1290,9 @@ class _EventsScreenState extends State<EventsScreen>
                   const SizedBox(height: 2),
                   Text(
                     value,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13,
-                      color: Colors.black,
+                      color: Theme.of(context).colorScheme.onSurface,
                       fontWeight: FontWeight.w600,
                     ),
                     overflow: TextOverflow.ellipsis,
@@ -1323,7 +1323,7 @@ class _EventsScreenState extends State<EventsScreen>
     return Container(
       margin: const EdgeInsets.only(left: 10, right: 10, bottom: 7),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).scaffoldBackgroundColor,
         borderRadius: BorderRadius.circular(12),
         // bottom only
         border: Border(
@@ -1381,10 +1381,10 @@ class _EventsScreenState extends State<EventsScreen>
                   children: [
                     Text(
                       event['title'] ?? 'Untitled Event',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
-                        color: Colors.black,
+                        color: Theme.of(context).colorScheme.onSurface,
                         height: 1.3,
                       ),
                       maxLines: 2,
@@ -1655,7 +1655,7 @@ class _LocationBannerState extends State<LocationBanner>
           margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: Theme.of(context).scaffoldBackgroundColor,
             borderRadius: BorderRadius.circular(12),
             boxShadow: [
               BoxShadow(
@@ -1737,7 +1737,7 @@ class _EventsTabBar extends SliverPersistentHeaderDelegate {
   Widget build(BuildContext context, double shrinkOffset, bool overlaps) {
     // Opaque, so the list does not show through the bar once it is
     // pinned and content is sliding underneath.
-    return Material(color: Colors.white, child: child);
+    return Material(color: Theme.of(context).scaffoldBackgroundColor, child: child);
   }
 
   @override

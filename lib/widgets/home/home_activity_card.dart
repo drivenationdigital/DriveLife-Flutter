@@ -356,7 +356,7 @@ class _HomeActivityCardState extends State<HomeActivityCard> {
         // thing rather than the same feed.
         //
         // So the padding is on each text block rather than on the card.
-        color: Colors.white,
+        color: Theme.of(context).cardColor,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -389,10 +389,10 @@ class _HomeActivityCardState extends State<HomeActivityCard> {
                   _caption!,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 15,
                     height: 1.35,
-                    color: Color(0xFF111111),
+                    color: Theme.of(context).colorScheme.onSurface,
                   ),
                 ),
               ),
@@ -410,11 +410,11 @@ class _HomeActivityCardState extends State<HomeActivityCard> {
                       _title.isEmpty ? 'A vehicle' : _title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.3,
-                        color: Color(0xFF111111),
+                        color: Theme.of(context).colorScheme.onSurface,
                       ),
                     ),
                     if (_subtitle != null) ...[
@@ -423,7 +423,7 @@ class _HomeActivityCardState extends State<HomeActivityCard> {
                         _subtitle!,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
                           color: Color(0xFF7A7A7A),
@@ -441,7 +441,7 @@ class _HomeActivityCardState extends State<HomeActivityCard> {
                   _answered == 'interested'
                       ? 'More like this'
                       : 'Fewer like this',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
                     color: Color(0xFFA0A0A0),
@@ -502,22 +502,22 @@ class _HomeActivityCardState extends State<HomeActivityCard> {
                   children: [
                     TextSpan(
                       text: _who,
-                      style: const TextStyle(fontWeight: FontWeight.w800),
+                      style: TextStyle(fontWeight: FontWeight.w800),
                       recognizer: _nameTap,
                     ),
                     const TextSpan(text: ' '),
                     TextSpan(
                       text: _action,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+                      style: TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ],
                 ),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 15,
                   height: 1.25,
-                  color: Color(0xFF111111),
+                  color: Theme.of(context).colorScheme.onSurface,
                 ),
               ),
               if (_meta.isNotEmpty) ...[
@@ -526,7 +526,7 @@ class _HomeActivityCardState extends State<HomeActivityCard> {
                   _meta,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
                     color: Color(0xFF8A8A8A),
@@ -706,11 +706,11 @@ class _GroupRow extends StatelessWidget {
                   name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.2,
-                    color: Color(0xFF111111),
+                    color: Theme.of(context).colorScheme.onSurface,
                   ),
                 ),
                 if (strapline != null) ...[
@@ -719,7 +719,7 @@ class _GroupRow extends StatelessWidget {
                     strapline!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w500,
                       color: Color(0xFF7A7A7A),
@@ -881,7 +881,7 @@ class _Tile extends StatelessWidget {
             alignment: Alignment.center,
             child: Text(
               overlay!,
-              style: const TextStyle(
+              style: TextStyle(
                 color: Colors.white,
                 fontSize: 20,
                 fontWeight: FontWeight.w800,

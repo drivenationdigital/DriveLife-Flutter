@@ -21,7 +21,7 @@ class SharedHeaderIcons {
   /// This is a stateful widget that manages its own notification count
   /// and automatically refreshes when returning from the notifications screen
   static Widget notificationIcon({
-    Color iconColor = Colors.black,
+    Color? iconColor,
     Color badgeColor = Colors.red,
     double iconSize = 24,
     EdgeInsets? padding,
@@ -43,7 +43,13 @@ class SharedHeaderIcons {
             'assets/app-icons/04-Basket.svg',
             width: 24,
             height: 24,
-            colorFilter: const ColorFilter.mode(Colors.black, BlendMode.srcIn),
+            // Was const black, so the basket stayed invisible in
+            // dark mode even when every icon beside it followed
+            // the theme.
+            colorFilter: ColorFilter.mode(
+              Theme.of(context).colorScheme.onSurface,
+              BlendMode.srcIn,
+            ),
           );
 
           final icon = count > 0
@@ -74,7 +80,7 @@ class SharedHeaderIcons {
   /// [onSuccess] callback is called when a QR code is successfully scanned
   /// Returns the scanned data containing entity_type and entity_id
   static Widget qrCodeIcon({
-    Color iconColor = Colors.black,
+    Color? iconColor,
     double iconSize = 20,
     EdgeInsets? padding,
     Function(Map<String, dynamic>)? onSuccess,
@@ -88,14 +94,17 @@ class SharedHeaderIcons {
           'assets/app-icons/header-qr.svg',
           width: iconSize,
           height: iconSize,
-          colorFilter: ColorFilter.mode(iconColor, BlendMode.srcIn),
+          colorFilter: ColorFilter.mode(
+            iconColor ?? Theme.of(context).colorScheme.onSurface,
+            BlendMode.srcIn,
+          ),
         ),
       ),
     );
   }
 
   static Widget qrCodeIconWLabel({
-    Color iconColor = Colors.black,
+    Color? iconColor,
     Function(Map<String, dynamic>)? onSuccess,
   }) {
     return Builder(
@@ -106,7 +115,10 @@ class SharedHeaderIcons {
           'assets/app-icons/header-qr.svg',
           width: 17,
           height: 17,
-          colorFilter: ColorFilter.mode(iconColor, BlendMode.srcIn),
+          colorFilter: ColorFilter.mode(
+            iconColor ?? Theme.of(context).colorScheme.onSurface,
+            BlendMode.srcIn,
+          ),
         ),
         title: const Text('Scan QR Code'),
         onTap: () {
@@ -150,7 +162,7 @@ class SharedHeaderIcons {
   /// Creates a combined row with QR and notification icons
   /// Useful for app bar actions
   static List<Widget> actionIcons({
-    Color iconColor = Colors.black,
+    Color? iconColor,
     bool showQr = true,
     bool showNotifications = true,
     bool showShare = false,
@@ -161,11 +173,18 @@ class SharedHeaderIcons {
       if (showQr) qrCodeIcon(iconColor: iconColor, onSuccess: onQrSuccess),
       if (showNotifications) notificationIcon(iconColor: iconColor),
       if (showShare)
-        IconButton(
-          padding: EdgeInsets.zero,
-          iconSize: 22,
-          onPressed: onShareTap,
-          icon: const Icon(Icons.share, color: Colors.black),
+        // A Builder, because this method returns a bare list and has
+        // no context of its own to read the theme from.
+        Builder(
+          builder: (context) => IconButton(
+            padding: EdgeInsets.zero,
+            iconSize: 22,
+            onPressed: onShareTap,
+            icon: Icon(
+              Icons.share,
+              color: iconColor ?? Theme.of(context).colorScheme.onSurface,
+            ),
+          ),
         ),
     ];
   }
@@ -173,14 +192,14 @@ class SharedHeaderIcons {
 
 /// Stateful notification icon button that manages its own count
 class NotificationIconButton extends StatefulWidget {
-  final Color iconColor;
+  final Color? iconColor;
   final Color badgeColor;
   final double iconSize;
   final EdgeInsets padding;
 
   const NotificationIconButton({
     super.key,
-    this.iconColor = Colors.black,
+    this.iconColor,
     this.badgeColor = Colors.red,
     this.iconSize = 20,
     this.padding = const EdgeInsets.only(right: 12),
@@ -232,7 +251,10 @@ class _NotificationIconButtonState extends State<NotificationIconButton> {
             'assets/app-icons/header-notification.svg',
             width: widget.iconSize,
             height: widget.iconSize,
-            colorFilter: ColorFilter.mode(widget.iconColor, BlendMode.srcIn),
+            colorFilter: ColorFilter.mode(
+              widget.iconColor ?? Theme.of(context).colorScheme.onSurface,
+              BlendMode.srcIn,
+            ),
           ),
           if (_notifCount > 0)
             Positioned(

@@ -333,7 +333,7 @@ class _MediaScreenState extends State<MediaScreen>
     final theme = Provider.of<ThemeProvider>(context);
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       // Every scroll in here reports to the shell through this one
       // listener, which is what takes the bottom bar away and brings
       // it back. Harmless when there is no shell.

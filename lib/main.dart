@@ -399,7 +399,14 @@ class _MyAppState extends State<MyApp> {
           navigatorKey: navigatorKey,
           debugShowCheckedModeBanner: false,
           theme: themeProvider.themeData.copyWith(
-            scaffoldBackgroundColor: Colors.white,
+            // ── NOT Colors.white ──────────────────────────────────
+            //
+            // It was, and that single line defeated dark mode at the
+            // root: themeData already picks the right background for
+            // the mode, and this copyWith overwrote it with white
+            // afterwards. Every Scaffold in the app stayed white
+            // however the theme was set.
+            scaffoldBackgroundColor: themeProvider.backgroundColor,
             // DM Sans for body, Barlow Condensed for headings.
             //
             // This line is what makes DM Sans the default family: every
@@ -442,19 +449,33 @@ class _MyAppState extends State<MyApp> {
             // Sitting above the navigator makes it the fallback for
             // every route, and a route with its own AnnotatedRegion is
             // deeper in the tree and still wins.
+            final dark = themeProvider.isDarkMode;
+
             return AnnotatedRegion<SystemUiOverlayStyle>(
-              value: const SystemUiOverlayStyle(
+              value: SystemUiOverlayStyle(
                 statusBarColor: Colors.transparent,
                 // Opposite senses on purpose. Android asks what the
-                // ICONS should be (dark); iOS asks what the BACKGROUND
-                // is (light). Setting one and not the other is how this
-                // ends up correct on one platform and invisible on the
-                // other.
-                statusBarIconBrightness: Brightness.dark,
-                statusBarBrightness: Brightness.light,
+                // ICONS should be; iOS asks what the BACKGROUND is.
+                // Setting one and not the other is how this ends up
+                // correct on one platform and invisible on the other.
+                //
+                // Both now follow the theme. They were pinned to
+                // "dark icons on a light bar", which in dark mode
+                // meant black icons on a black bar - the clock and
+                // the battery simply disappeared.
+                statusBarIconBrightness: dark
+                    ? Brightness.light
+                    : Brightness.dark,
+                statusBarBrightness: dark
+                    ? Brightness.dark
+                    : Brightness.light,
               ),
               child: Container(
-                color: Colors.white,
+                // Painted behind every route, so a hardcoded white
+                // here showed through anything that did not paint its
+                // own background - a large part of why dark mode left
+                // most pages white.
+                color: themeProvider.backgroundColor,
                 // Above the navigator, so the strip survives every push
                 // and pop rather than each screen having to know about
                 // it.

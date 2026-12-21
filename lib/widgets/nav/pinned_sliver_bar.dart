@@ -15,12 +15,15 @@ class PinnedSliverBar extends SliverPersistentHeaderDelegate {
 
   /// Painted behind the child. Opaque, always — pinned over a scrolling
   /// list, any transparency means content sliding visibly underneath it.
-  final Color color;
+  final Color? color;
 
   const PinnedSliverBar({
     required this.child,
     required this.height,
-    this.color = Colors.white,
+    // Null means "the page colour", resolved at build where a
+    // context exists. It was a literal white, so every pinned bar in
+    // the app stayed white over a dark page.
+    this.color,
   });
 
   @override

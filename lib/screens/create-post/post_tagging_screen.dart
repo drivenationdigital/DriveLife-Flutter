@@ -107,10 +107,10 @@ class _PostTaggingScreenState extends State<PostTaggingScreen> {
       // Leaving early is what used to lose people their tags.
       canPop: finished,
       child: Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         appBar: AppBar(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+          surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
           elevation: 0,
           scrolledUnderElevation: 0,
           shape: const Border(bottom: BorderSide(color: _line)),

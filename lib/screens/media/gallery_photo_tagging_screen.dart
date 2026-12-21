@@ -160,10 +160,10 @@ class _GalleryPhotoTaggingScreenState extends State<GalleryPhotoTaggingScreen> {
     final tagged = _tags.values.where((t) => t.isNotEmpty).length;
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
         elevation: 0,
         titleSpacing: 0,
         // iOS centres app bar titles by default, which centres this

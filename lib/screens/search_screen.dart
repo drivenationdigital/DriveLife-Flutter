@@ -755,7 +755,7 @@ class _SearchScreenState extends State<SearchScreen>
       appBar: widget.embedded
           ? null
           : AppBar(
-              backgroundColor: Colors.white,
+              backgroundColor: Theme.of(context).scaffoldBackgroundColor,
               elevation: 0,
               centerTitle: true,
               leadingWidth: 96,

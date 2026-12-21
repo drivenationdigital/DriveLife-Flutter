@@ -745,14 +745,14 @@ class _ClubViewScreenState extends State<ClubViewScreen>
 
     if (_isLoading) {
       return Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         body: _buildSkeleton(theme),
       );
     }
 
     if (_clubData == null) {
       return Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         body: const Center(child: Text('Group not found')),
       );
     }
@@ -765,7 +765,7 @@ class _ClubViewScreenState extends State<ClubViewScreen>
         // position rather than the tab, so moving Community to the front
         // moved the header with it.
         return Scaffold(
-          backgroundColor: Colors.white,
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
           // appBar: isUpdates ? null : _buildAppBar(),
           body: Stack(
             children: [

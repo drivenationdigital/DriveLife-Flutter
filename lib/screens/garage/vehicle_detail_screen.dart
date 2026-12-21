@@ -243,7 +243,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
           // Grey on white. It was black behind grey blocks, which is a
           // loading state that looks like a different screen rather than
           // like the one arriving — the page it stands in for is white.
-          backgroundColor: Colors.white,
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
           flexibleSpace: FlexibleSpaceBar(
             background: Container(color: _lightPanel),
           ),
@@ -1190,9 +1190,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
 
     if (_loading && !_isFromCache) {
       return Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         appBar: AppBar(
-          backgroundColor: Colors.white,
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
           elevation: 0,
           leading: IconButton(
             icon: const Icon(Icons.arrow_back_ios, color: Color(0xFF111111)),
@@ -1241,9 +1241,9 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
 
     if (_vehicle == null) {
       return Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         appBar: AppBar(
-          backgroundColor: Colors.white,
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
           elevation: 0,
           leading: IconButton(
             icon: const Icon(Icons.arrow_back_ios, color: Color(0xFF111111)),
@@ -1263,7 +1263,7 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
       // White below the hero. The all-black read as a different app
       // from every other screen; the black is the hero's, not the
       // page's.
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       // No app bar. The photograph is the page's identity, and a white bar
       // with a logo on it above a full-bleed cover is two headers arguing.
       // Back and share float on the image instead.
@@ -2290,9 +2290,9 @@ class _GarageModsPageState extends State<GarageModsPage> {
     // White, following GarageModsList — whose cards went light again
     // when the vehicle page did.
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios, color: Color(0xFF111111)),

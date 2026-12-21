@@ -358,7 +358,7 @@ class _RoadsListScreenState extends State<RoadsListScreen>
       appBar: _asSection
           ? null
           : AppBar(
-              backgroundColor: Colors.white,
+              backgroundColor: Theme.of(context).scaffoldBackgroundColor,
               elevation: 0,
               leading: IconButton(
                 icon: const Icon(Icons.arrow_back_ios, color: Colors.black),

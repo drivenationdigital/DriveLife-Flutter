@@ -209,8 +209,8 @@ class _WebPageScreenState extends State<WebPageScreen> {
       child: Scaffold(
         backgroundColor: theme.scaffoldBackgroundColor,
         appBar: AppBar(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+          surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
           elevation: 0,
           // The page's own <title> is deliberately ignored when branded: the
           // dashboard calls itself things like "Event editor | DriveLife

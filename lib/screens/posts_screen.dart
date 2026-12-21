@@ -218,7 +218,7 @@ class PostsScreenState extends State<PostsScreen>
     final theme = Provider.of<ThemeProvider>(context);
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       // One listener for all three feeds: their notifications bubble up
       // through here, so the shell is told about whichever is showing
       // without each tab having to know the shell exists.
@@ -1013,13 +1013,13 @@ class _CustomTabBar extends StatelessWidget {
       animation: controller,
       builder: (context, _) {
         return Container(
-          color: Colors.white,
+          color: Theme.of(context).scaffoldBackgroundColor,
           padding: const EdgeInsets.fromLTRB(16, 15, 16, 9),
           child: Row(
             children: [
               for (var i = 0; i < tabs.length; i++) ...[
                 if (i > 0) const SizedBox(width: 10),
-                Expanded(child: _buildTab(i, _labels[tabs[i]] ?? '')),
+                Expanded(child: _buildTab(context, i, _labels[tabs[i]] ?? '')),
               ],
               const SizedBox(width: 10),
               _searchButton(context),
@@ -1054,14 +1054,21 @@ class _CustomTabBar extends StatelessWidget {
         height: 44,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          border: Border.all(color: const Color(0xFFDDDDDD), width: 1.4),
+          border: Border.all(
+            color: Theme.of(context).dividerColor,
+            width: 1.4,
+          ),
         ),
-        child: const Icon(Icons.search, size: 21, color: Color(0xFF111111)),
+        child: Icon(
+          Icons.search,
+          size: 21,
+          color: Theme.of(context).colorScheme.onSurface,
+        ),
       ),
     );
   }
 
-  Widget _buildTab(int index, String label) {
+  Widget _buildTab(BuildContext context, int index, String label) {
     final isActive = controller.index == index;
 
     const duration = Duration(milliseconds: 220);
@@ -1085,10 +1092,20 @@ class _CustomTabBar extends StatelessWidget {
           // selected pill too, in the same colour as its fill — otherwise the
           // two pills are different heights by a hairline and the row looks
           // misaligned.
-          color: isActive ? const Color(0xFF111111) : Colors.white,
+          // ── THE SELECTED PILL INVERTS, SO IT HAS TO FLIP ────
+          //
+          // Selected means "filled with the opposite of the page":
+          // near-black on white, and therefore white on near-black.
+          // Pinned to #111111 it was a dark pill on a dark bar, and
+          // the unselected ones were white - exactly backwards.
+          color: isActive
+              ? Theme.of(context).colorScheme.onSurface
+              : Theme.of(context).scaffoldBackgroundColor,
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: isActive ? const Color(0xFF111111) : const Color(0xFFDDDDDD),
+            color: isActive
+                ? Theme.of(context).colorScheme.onSurface
+                : Theme.of(context).dividerColor,
             width: 1.4,
           ),
         ),
@@ -1096,7 +1113,11 @@ class _CustomTabBar extends StatelessWidget {
           duration: duration,
           curve: curve,
           style: TextStyle(
-            color: isActive ? Colors.white : const Color(0xFF111111),
+            // The label sits ON the fill above, so it is the other
+            // way round again.
+            color: isActive
+                ? Theme.of(context).scaffoldBackgroundColor
+                : Theme.of(context).colorScheme.onSurface,
             fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
             fontSize: 14,
           ),
@@ -1144,7 +1165,12 @@ class _SelectorHeader extends SliverPersistentHeaderDelegate {
     // Opaque, always. It no longer sits over the feed, but a persistent
     // header still paints above its neighbours while the scroll settles,
     // and any transparency shows posts through the pills as it goes.
-    return Material(color: Colors.white, child: child);
+    // The gap between posts shows this through, which is why the
+    // feed still had white bands between cards.
+    return Material(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: child,
+    );
   }
 
   @override

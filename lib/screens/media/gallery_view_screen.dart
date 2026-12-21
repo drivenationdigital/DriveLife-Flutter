@@ -1286,7 +1286,7 @@ class _GalleryViewScreenState extends State<GalleryViewScreen> {
     if (widget.embedded) return _buildBody();
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: _buildAppBar(),
       body: _buildBody(),
     );
@@ -1294,8 +1294,8 @@ class _GalleryViewScreenState extends State<GalleryViewScreen> {
 
   PreferredSizeWidget _buildAppBar() {
     return AppBar(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
       elevation: 0,
       titleSpacing: 0,
       // iOS centres app bar titles by default, which centres this

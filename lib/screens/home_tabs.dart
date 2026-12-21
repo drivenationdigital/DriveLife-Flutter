@@ -1030,7 +1030,9 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
                       child: Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: Colors.grey.shade200,
+                          color: theme.isDarkMode
+                              ? Colors.white10
+                              : Colors.grey.shade200,
                           shape: BoxShape.circle,
                         ),
                         child: Icon(
@@ -1106,7 +1108,17 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
       // needs room, and of the two the mark is what identifies the app
       // — the word "DRIVELIFE" next to it was saying the same thing a
       // second time.
-      title: SvgPicture.asset('assets/logo-flag-black.svg', height: 26),
+      // The only logo asset is a black one, so on a dark header it
+      // has to be recoloured rather than swapped. A flat white is
+      // right for a monochrome mark; it would be wrong for anything
+      // with brand colours in it.
+      title: SvgPicture.asset(
+        'assets/logo-flag-black.svg',
+        height: 26,
+        colorFilter: Theme.of(context).brightness == Brightness.dark
+            ? const ColorFilter.mode(Colors.white, BlendMode.srcIn)
+            : null,
+      ),
       actions: [
         // Points. Tapping opens the leaderboard.
         //
@@ -1225,7 +1237,11 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
         isActive
             ? (themeProvider?.primaryColor ?? Colors.black)
             : alwaysActive
-            ? Colors.black
+            // The header's plus and message glyphs land here. A
+            // hardcoded black made both invisible on a dark bar -
+            // and the provider is already passed in, so the answer
+            // was in scope the whole time.
+            ? (themeProvider?.textColor ?? Colors.black)
             : Colors.grey,
         BlendMode.srcIn,
       ),
@@ -1667,7 +1683,12 @@ class _RoundAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: const Color(0xFFF4F4F4),
+      // The disc behind each action. A fixed near-white reads as a
+      // light chip punched into a dark header, which is the opposite
+      // of what it is for.
+      color: Theme.of(context).brightness == Brightness.dark
+          ? Colors.white10
+          : const Color(0xFFF4F4F4),
       shape: const CircleBorder(),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -1705,7 +1726,11 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: Colors.white,
+      // Not Colors.white. This is a plain Container rather than an
+      // AppBar - see the note above - so it never picked up the
+      // appBarTheme and stayed white while the page behind it went
+      // dark.
+      color: Theme.of(context).scaffoldBackgroundColor,
       height: height,
       padding: const EdgeInsets.only(left: 20),
       child: Row(children: [title, const Spacer(), ...actions]),
@@ -1781,10 +1806,12 @@ class _HeaderAccount extends StatelessWidget {
                             memCacheWidth:
                                 (_face * MediaQuery.devicePixelRatioOf(context))
                                     .round(),
-                            errorWidget: (_, __, ___) => const Icon(
+                            errorWidget: (_, __, ___) => Icon(
                               Icons.person_outline,
                               size: 18,
-                              color: Color(0xFF111111),
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurface,
                             ),
                           ),
                         ),
@@ -1839,7 +1866,11 @@ class _PointsPill extends StatelessWidget {
     final theme = Provider.of<ThemeProvider>(context);
 
     return Material(
-      color: const Color(0xFFF2F2F2),
+      // The points pill. Near-white is a bright lozenge on a
+      // dark header; it should read as part of the bar.
+      color: Theme.of(context).brightness == Brightness.dark
+          ? Colors.white10
+          : const Color(0xFFF2F2F2),
       borderRadius: BorderRadius.circular(22),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -1895,10 +1926,12 @@ class _PointsPill extends StatelessWidget {
                 else
                   Text(
                     _format(points),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 15.5,
                       fontWeight: FontWeight.w800,
-                      color: Color(0xFF111113),
+                      // The balance, on the pill. Near-black on a
+                      // dark pill is the number you cannot read.
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
               ],

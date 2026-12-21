@@ -1702,7 +1702,13 @@ class _EventDetailScreenState extends State<EventDetailScreen>
                 Container(
                   decoration: BoxDecoration(
                     border: Border(
-                      bottom: BorderSide(color: Colors.grey.shade200, width: 1),
+                      bottom: BorderSide(
+                        // The rule under the tab strip. shade200 is
+                        // chosen against white and draws as a bright
+                        // line on a dark page.
+                        color: Theme.of(context).dividerColor,
+                        width: 1,
+                      ),
                     ),
                   ),
                   child: TabBar(
@@ -1781,9 +1787,9 @@ class _EventDetailScreenState extends State<EventDetailScreen>
     final theme = Provider.of<ThemeProvider>(context);
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios, color: Colors.black),

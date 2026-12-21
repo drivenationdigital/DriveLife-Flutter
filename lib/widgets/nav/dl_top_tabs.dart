@@ -119,7 +119,7 @@ class _DlTopTabsState extends State<DlTopTabs> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: Colors.white,
+      color: Theme.of(context).scaffoldBackgroundColor,
       height: DlTopTabs.height,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -145,7 +145,13 @@ class _DlTopTabsState extends State<DlTopTabs> {
               ],
             ),
           ),
-          const Divider(height: 1, thickness: 1, color: Color(0xFFEDEDED)),
+          // The hairline under the whole bar. #EDEDED is picked
+          // against white and draws as a bright line on dark.
+          Divider(
+            height: 1,
+            thickness: 1,
+            color: Theme.of(context).dividerColor,
+          ),
         ],
       ),
     );
@@ -203,9 +209,17 @@ class _Tab extends StatelessWidget {
                         width: 38,
                         height: 34,
                         decoration: BoxDecoration(
+                          // Selected stays near-black in both
+                          // themes: it is the brand chip, and it
+                          // carries gold text. Unselected has to
+                          // invert, or it is a white tab on a dark
+                          // bar.
                           color: selected
                               ? const Color(0xFF111111)
-                              : const Color(0xFFF4F4F4),
+                              : (Theme.of(context).brightness ==
+                                        Brightness.dark
+                                    ? Colors.white10
+                                    : const Color(0xFFF4F4F4)),
                           borderRadius: BorderRadius.circular(11),
                         ),
                         child: Center(
@@ -249,8 +263,12 @@ class _Tab extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      // The ACTIVE label. #111111 is near-black, so
+                      // on a dark bar the selected tab was the one
+                      // you could not read - the opposite of what
+                      // selection is for.
                       color: selected
-                          ? const Color(0xFF111111)
+                          ? Theme.of(context).colorScheme.onSurface
                           : const Color(0xFF8E8E8E),
                     ),
                     child: Text(tab.label),
@@ -273,8 +291,9 @@ class _Tab extends StatelessWidget {
                 scale: selected ? 1 : 0,
                 child: Container(
                   height: 3,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFF111111),
+                  decoration: BoxDecoration(
+                    // The indicator follows the label it underlines.
+                    color: Theme.of(context).colorScheme.onSurface,
                     borderRadius: BorderRadius.vertical(
                       top: Radius.circular(3),
                     ),

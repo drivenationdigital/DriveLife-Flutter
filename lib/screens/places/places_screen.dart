@@ -511,7 +511,7 @@ class _VenuesScreenState extends State<VenuesScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       // Nothing above the scroll views, and no SafeArea around them. The
       // header, the search field and the tabs are all slivers inside them,
       // so the scroll moves them and the viewport never changes size — the

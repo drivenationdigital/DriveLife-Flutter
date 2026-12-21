@@ -337,16 +337,16 @@ class _VenueDetailScreenState extends State<VenueDetailScreen>
 
     if (_isLoading) {
       return Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         body: _buildLoadingSkeleton(),
       );
     }
 
     if (_errorMessage != null || _venue == null) {
       return Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         appBar: AppBar(
-          backgroundColor: Colors.white,
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
           elevation: 0,
           leading: IconButton(
             icon: const Icon(Icons.arrow_back_ios, color: Colors.black),
@@ -367,7 +367,7 @@ class _VenueDetailScreenState extends State<VenueDetailScreen>
         // looking at a venue page with no venue on it.
         final isFirstTab = _tabController.index == 0;
         return Scaffold(
-          backgroundColor: Colors.white,
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
           body: Stack(
             children: [
               Column(

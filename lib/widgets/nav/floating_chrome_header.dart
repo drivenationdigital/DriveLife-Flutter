@@ -61,7 +61,7 @@ class FloatingChromeHeader extends SliverPersistentHeaderDelegate {
     // Opaque: it floats over the feed, and anything less means posts sliding
     // visibly behind the header.
     return Material(
-      color: Colors.white,
+      color: Theme.of(context).scaffoldBackgroundColor,
       child: SizedBox(height: height, child: child),
     );
   }

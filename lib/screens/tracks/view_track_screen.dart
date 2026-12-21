@@ -154,12 +154,12 @@ class _TrackDetailScreenState extends State<TrackDetailScreen>
     final theme = Provider.of<ThemeProvider>(context);
 
     if (_loading) {
-      return Scaffold(backgroundColor: Colors.white, body: _skeleton(context));
+      return Scaffold(backgroundColor: Theme.of(context).scaffoldBackgroundColor, body: _skeleton(context));
     }
 
     if (_error != null || _track == null) {
       return Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         appBar: _plainBar(),
         body: Center(
           child: Padding(
@@ -184,7 +184,7 @@ class _TrackDetailScreenState extends State<TrackDetailScreen>
     final track = _track!;
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: Stack(
         children: [
           TabBarView(
@@ -303,8 +303,8 @@ class _TrackDetailScreenState extends State<TrackDetailScreen>
   Widget _compactBar(Map<String, dynamic> track) {
     return SliverAppBar(
       pinned: true,
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
       elevation: 0,
       leading: IconButton(
         icon: const Icon(CupertinoIcons.back, color: Color(0xFF1C1C1E)),
@@ -433,8 +433,8 @@ class _TrackDetailScreenState extends State<TrackDetailScreen>
   /// should be.
   PreferredSizeWidget _plainBar() {
     return AppBar(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
       elevation: 0,
       leading: IconButton(
         // The chevron, not Android's arrow — what every other view page in
@@ -613,8 +613,8 @@ class _TrackDetailScreenState extends State<TrackDetailScreen>
         onPressed: () => Navigator.of(context).maybePop(),
       ),
       pinned: true,
-      backgroundColor: Colors.white,
-      foregroundColor: Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      foregroundColor: Theme.of(context).colorScheme.onSurface,
       flexibleSpace: FlexibleSpaceBar(
         background: Padding(
           // The photo starts below the status bar. Padding rather than a
@@ -1180,8 +1180,8 @@ class _TrackCommunityFeedState extends State<_TrackCommunityFeed>
         slivers: [
           SliverAppBar(
             pinned: true,
-            backgroundColor: Colors.white,
-            surfaceTintColor: Colors.white,
+            backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+            surfaceTintColor: Theme.of(context).scaffoldBackgroundColor,
             elevation: 0,
             leading: IconButton(
               icon: const Icon(CupertinoIcons.back, color: Color(0xFF1C1C1E)),
