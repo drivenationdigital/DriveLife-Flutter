@@ -788,13 +788,9 @@ class _GlobalGroupScreenState extends State<GlobalGroupScreen>
                 'username': (item['username'] ?? '').toString(),
               },
             ),
-            onLikeChanged: (isLiked) {
-              setState(() {
-                item['is_liked'] = isLiked;
-                item['likes_count'] =
-                    ((item['likes_count'] as int?) ?? 0) + (isLiked ? 1 : -1);
-              });
-            },
+            // PostCard keeps this map up to date itself - see
+            // _writeBack there. This only redraws.
+            onLikeChanged: (_) => setState(() {}),
             onDelete: _load,
           );
 
@@ -802,10 +798,7 @@ class _GlobalGroupScreenState extends State<GlobalGroupScreen>
 
     return Column(
       mainAxisSize: MainAxisSize.min,
-      children: [
-        card,
-        const FeedDivider(),
-      ],
+      children: [card, const FeedDivider()],
     );
   }
 

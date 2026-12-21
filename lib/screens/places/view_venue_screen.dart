@@ -1893,13 +1893,9 @@ class _VenueCommunityFeedState extends State<_VenueCommunityFeed>
                       },
                     );
                   },
-                  onLikeChanged: (isLiked) {
-                    setState(() {
-                      post['is_liked'] = isLiked;
-                      post['likes_count'] =
-                          (post['likes_count'] as int) + (isLiked ? 1 : -1);
-                    });
-                  },
+                  // PostCard keeps this map up to date itself - see
+                  // _writeBack there. This only redraws.
+                  onLikeChanged: (_) => setState(() {}),
                   onDelete: _refresh,
                 );
               }, childCount: _posts.length),

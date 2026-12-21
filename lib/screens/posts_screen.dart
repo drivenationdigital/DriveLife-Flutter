@@ -925,25 +925,11 @@ class _PostsTabState extends State<_PostsTab> {
                         },
                       );
                     },
-                    onLikeChanged: (isLiked) {
-                      setState(() {
-                        post['is_liked'] = isLiked;
-
-                        // Parsed, not cast. `as int` threw on any endpoint
-                        // that sent the count as a string or a double, and
-                        // which endpoint filled a given post decided
-                        // whether liking it crashed.
-                        final current = switch (post['likes_count']) {
-                          final int v => v,
-                          final num v => v.toInt(),
-                          final String v => int.tryParse(v.trim()) ?? 0,
-                          _ => 0,
-                        };
-
-                        post['likes_count'] = (current + (isLiked ? 1 : -1))
-                            .clamp(0, 9999999);
-                      });
-                    },
+                    // PostCard writes is_liked and likes_count into this map
+                    // itself now - see _writeBack there. Counting again
+                    // here would count twice. This redraws whatever else
+                    // on the screen reads those fields.
+                    onLikeChanged: (_) => setState(() {}),
                     onDelete: refresh,
                   ),
                 );

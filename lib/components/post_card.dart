@@ -1,4 +1,5 @@
 import 'package:drivelife/screens/create-post/post_tag_screen.dart';
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -123,6 +124,26 @@ class _PostCardState extends State<PostCard>
   int _repostTurns = 0;
   bool _allowSwipe = true;
   bool _showHeart = false;
+
+  /// A like or unlike is out and has not come back.
+  ///
+  /// maybeLikePost is ONE toggle endpoint serving both directions, so
+  /// a second gesture mid-flight sends a second toggle and the two can
+  /// land in either order - the card ends up showing the opposite of
+  /// what the server stored, until something reloads the feed.
+  ///
+  /// The guard sits in front of the setState, not just the request, so
+  /// the drawing and the sending always agree about how many toggles
+  /// happened. The cost is that a tap inside that window does nothing
+  /// at all, which is the same thing a button does while it is busy.
+  bool _likeBusy = false;
+
+  /// Takes the heart burst away 900ms after the LAST double tap.
+  ///
+  /// A bare Future.delayed per tap meant every one of them switched
+  /// _showHeart off when it came due, so double tapping twice in under
+  /// 900ms had the first timer kill the second burst partway through.
+  Timer? _heartTimer;
 
   @override
   void initState() {
@@ -265,6 +286,7 @@ class _PostCardState extends State<PostCard>
 
   @override
   void dispose() {
+    _heartTimer?.cancel();
     _heartController.dispose();
     super.dispose();
   }
@@ -333,11 +355,14 @@ class _PostCardState extends State<PostCard>
   }
 
   Future<void> _optimisticLike() async {
-    if (_liked || !mounted) return;
+    if (_liked || !mounted || _likeBusy) return;
+
+    _likeBusy = true;
 
     setState(() {
       _liked = true;
       _likesCount += 1;
+      _writeBack();
     });
     widget.onLikeChanged?.call(true);
 
@@ -348,10 +373,13 @@ class _PostCardState extends State<PostCard>
 
       if (!mounted) return;
 
+      _likeBusy = false;
+
       if (!success) {
         setState(() {
           _liked = false;
           _likesCount = (_likesCount - 1).clamp(0, 9999999);
+          _writeBack();
         });
         // false, not true. Reporting a success here left the feed's own copy
         // of the count one higher every time a like failed, and the card and
@@ -365,10 +393,13 @@ class _PostCardState extends State<PostCard>
 
     if (!mounted) return;
 
+    _likeBusy = false;
+
     if (res == null) {
       setState(() {
         _liked = false;
         _likesCount = (_likesCount - 1).clamp(0, 9999999);
+        _writeBack();
       });
       widget.onLikeChanged?.call(false);
     }
@@ -438,21 +469,34 @@ class _PostCardState extends State<PostCard>
     });
   }
 
-  /// Put the repost figures back into the map this card was given.
+  /// Put this card's figures back into the map it was given.
   ///
   /// See the note on _toggleRepost: that map is shared, and one copy of
   /// it is in PostCache.
+  ///
+  /// Likes belong here as much as reposts do, and used not to be. Every
+  /// screen holding a feed wrote them back itself from onLikeChanged -
+  /// six copies of one line, of which four cast the count rather than
+  /// parsing it and threw on any endpoint that sent it as a string.
+  /// didUpdateWidget reads all four of these fields back OUT of the
+  /// same map, so the card was already relying on a write it did not
+  /// make.
   void _writeBack() {
+    widget.post['is_liked'] = _liked;
+    widget.post['likes_count'] = _likesCount;
     widget.post['is_reposted'] = _reposted;
     widget.post['reposts_count'] = _repostsCount;
   }
 
   Future<void> _toggleUnlike() async {
-    if (!_liked || !mounted) return;
+    if (!_liked || !mounted || _likeBusy) return;
+
+    _likeBusy = true;
 
     setState(() {
       _liked = false;
       _likesCount = (_likesCount - 1).clamp(0, 9999999);
+      _writeBack();
     });
     widget.onLikeChanged?.call(false);
 
@@ -463,10 +507,13 @@ class _PostCardState extends State<PostCard>
 
       if (!mounted) return;
 
+      _likeBusy = false;
+
       if (!success) {
         setState(() {
           _liked = true;
           _likesCount += 1;
+          _writeBack();
         });
         widget.onLikeChanged?.call(true);
       }
@@ -477,10 +524,13 @@ class _PostCardState extends State<PostCard>
 
     if (!mounted) return;
 
+    _likeBusy = false;
+
     if (res == null) {
       setState(() {
         _liked = true;
         _likesCount += 1;
+        _writeBack();
       });
       widget.onLikeChanged?.call(true);
     }
@@ -669,19 +719,28 @@ class _PostCardState extends State<PostCard>
     if (_isExternal) return;
 
     HapticFeedback.heavyImpact();
-    if (!_liked) {
-      await _optimisticLike();
-    }
 
-    if (!mounted) return;
-
+    // The burst goes up FIRST and the like goes out behind it.
+    //
+    // This used to await _optimisticLike, which is optimistic about
+    // its own state but still waits on the round trip before it
+    // returns - so the one gesture in the app whose entire point is
+    // that it answers instantly was the one waiting for the network.
+    // The tap-the-heart path never awaited it, which is why only the
+    // double tap felt slow.
+    //
+    // Nothing here needs the result: _optimisticLike draws the filled
+    // heart itself and rolls its own count back if the server refuses.
     setState(() => _showHeart = true);
     _heartController.forward(from: 0);
 
-    await Future.delayed(const Duration(milliseconds: 900));
-    if (mounted) {
-      setState(() => _showHeart = false);
-    }
+    unawaited(_optimisticLike());
+
+    // Replaced, not stacked: see the note on _heartTimer.
+    _heartTimer?.cancel();
+    _heartTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _showHeart = false);
+    });
   }
 
   void _preloadMedia(List media, int index) {
@@ -2398,6 +2457,10 @@ class _PostActions extends StatelessWidget {
           // tap would write against an id that does not exist there.
           if (!isExternal)
             GestureDetector(
+              // Named so a test can reach it: the heart is an SVG, so
+              // unlike the repost icon beside it there is no
+              // find.byIcon for it.
+              key: const ValueKey('post-like'),
               onTap: onLikeTap,
               child: SvgPicture.asset(
                 liked ? 'assets/svgs/heart_full.svg' : 'assets/svgs/heart.svg',

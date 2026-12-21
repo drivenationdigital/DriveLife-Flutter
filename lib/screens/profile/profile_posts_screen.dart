@@ -209,27 +209,11 @@ class _ProfilePostsScreenState extends State<ProfilePostsScreen> {
       onEdit: () => _refresh(post.id),
       onDelete: () => _removed(post.id),
       onTapProfile: () => _openAuthor(data),
-      onLikeChanged: (isLiked) {
-        if (!mounted) return;
-
-        setState(() {
-          data['is_liked'] = isLiked;
-
-          // Parsed rather than cast: which endpoint filled a post
-          // decides whether the count arrives as an int, a double or a
-          // string, and `as int` threw on two of the three.
-          final current = switch (data['likes_count']) {
-            final int v => v,
-            final num v => v.toInt(),
-            final String v => int.tryParse(v.trim()) ?? 0,
-            _ => 0,
-          };
-
-          data['likes_count'] = (current + (isLiked ? 1 : -1)).clamp(
-            0,
-            9999999,
-          );
-        });
+      // PostCard writes is_liked and likes_count into this map itself
+      // now - see _writeBack there. Counting again here would count
+      // twice. This only redraws.
+      onLikeChanged: (_) {
+        if (mounted) setState(() {});
       },
     );
   }
