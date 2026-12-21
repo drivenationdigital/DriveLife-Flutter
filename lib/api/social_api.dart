@@ -50,6 +50,78 @@ class SocialApi {
 
   static String get _base => '${AppEnvironment.wordpressBase}/wp-json/app/v2';
 
+  /// Proof, right now, that the person holding the phone owns this
+  /// account. Verifies and changes nothing else.
+  ///
+  /// Either a [password], or a fresh [idToken] from the provider sheet
+  /// for an account created with Apple or Google, which has a random
+  /// password nobody has ever seen.
+  ///
+  /// This is the fallback the documents screen uses when the phone has
+  /// no lock of its own - no biometrics, no passcode, nothing to ask.
+  /// On any phone that does have one, the phone is asked instead and
+  /// this is never called.
+  ///
+  /// The message is worth showing: it names the provider when the
+  /// account has no password to type.
+  static Future<UnlinkResult> verifyIdentity({
+    String? password,
+    String? provider,
+    String? idToken,
+  }) async {
+    try {
+      final token = await _auth.getToken();
+
+      if (token == null || token.isEmpty) {
+        return const UnlinkResult(
+          success: false,
+          message: 'You need to sign in again before viewing these.',
+        );
+      }
+
+      final response = await http
+          .post(
+            Uri.parse('$_base/auth/verify-identity'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: json.encode({
+              if (password != null && password.isNotEmpty) 'password': password,
+              if (provider != null &&
+                  idToken != null &&
+                  idToken.isNotEmpty) ...{
+                'provider': provider,
+                'id_token': idToken,
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      final body = json.decode(response.body);
+
+      if (body is! Map) {
+        return const UnlinkResult(
+          success: false,
+          message: 'Unexpected response from the server.',
+        );
+      }
+
+      return UnlinkResult(
+        success: body['success'] == true,
+        message: (body['message'] ?? 'We could not confirm that.').toString(),
+        code: body['code']?.toString(),
+      );
+    } catch (e) {
+      debugPrint('[SocialApi] verifyIdentity failed: $e');
+
+      return const UnlinkResult(
+        success: false,
+        message: 'Could not reach the server. Check your connection.',
+      );
+    }
+  }
+
   /// Disconnects Apple or Google from the signed-in account.
   ///
   /// ── THE ACCOUNT IS NEVER DELETED BY THIS ─────────────────────────
@@ -97,8 +169,7 @@ class SocialApi {
             },
             body: json.encode({
               'provider': provider,
-              if (password != null && password.isNotEmpty)
-                'password': password,
+              if (password != null && password.isNotEmpty) 'password': password,
               if (newPassword != null && newPassword.isNotEmpty)
                 'new_password': newPassword,
               if (idToken != null && idToken.isNotEmpty) 'id_token': idToken,

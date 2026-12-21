@@ -196,9 +196,13 @@ class RegisterStepThreeScreen extends StatelessWidget {
 
                                   // Success - move to next step
                                   registrationProvider.nextStep();
+                                  // Brands used to be here. It needs a
+                                  // signed-in session to save, and
+                                  // nobody is signed in until step
+                                  // five - see step_brands.dart.
                                   Navigator.pushNamed(
                                     context,
-                                    '/register-brands',
+                                    '/register-step-4',
                                   );
                                 } else {
                                   ScaffoldMessenger.of(context).showSnackBar(

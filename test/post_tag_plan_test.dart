@@ -300,4 +300,51 @@ void main() {
       expect(plan.location, PostLocationAction.clear);
     });
   });
+
+  group('a reload keeps what was never written', () {
+    // The scan finds a car and puts it on screen. Nothing has been
+    // saved yet, so it is in no tagIds map - and a reload that trusts
+    // only the server would throw it away. That is what made an
+    // auto-tagged vehicle disappear on the way back from photo
+    // tagging, and come back on reopening, because reopening scans
+    // again.
+    test('a suggestion the server has not got survives', () {
+      final kept = unsavedTags([car('77')], const {});
+
+      expect(kept.map((t) => t.id), ['77']);
+    });
+
+    // The other half of the same decision. This one WAS written, so
+    // the server's answer is the truth about it - and if the server
+    // has stopped returning it, somebody removed it. Keeping it would
+    // undo every removal on the next reload.
+    test('a tag the server already had is not kept', () {
+      final kept = unsavedTags([car('77')], const {'car:77': 1401});
+
+      expect(kept, isEmpty);
+    });
+
+    test('each kind is judged on its own key', () {
+      final kept = unsavedTags(
+        [car('5'), event('5'), person('5')],
+        // Same id, three different things. A map keyed on the bare
+        // number would match all three off one entry.
+        const {'event:5': 90},
+      );
+
+      expect(kept.map((t) => t.type), ['car', 'user']);
+    });
+
+    test('a plate matching no garage has no id and still counts', () {
+      final plate = TaggedEntity(
+        index: 0,
+        id: '',
+        type: 'car',
+        label: 'DR12 LFE',
+        registration: 'DR12 LFE',
+      );
+
+      expect(unsavedTags([plate], const {}).length, 1);
+    });
+  });
 }

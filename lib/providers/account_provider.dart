@@ -4,6 +4,7 @@ import 'package:drivelife/screens/garage/vehicle_detail_screen.dart';
 import 'package:drivelife/screens/chat/SupabaseClasses.dart';
 import 'package:drivelife/config/api_config.dart';
 import 'package:drivelife/models/account_model.dart';
+import 'package:drivelife/services/post_cache.dart';
 import 'package:drivelife/models/user_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -379,13 +380,20 @@ class AccountManager extends ChangeNotifier {
     );
 
     // Anything cached against the account that just stopped being
-    // active. These caches are keyed by conversation id and vehicle id,
-    // which are the same ids for everybody — so nothing in them can tell
-    // that the person asking has changed, and without this the next
-    // account reads the last one's threads and sees its own garage
-    // answered for somebody else.
+    // active. These caches are keyed by conversation id, vehicle id and
+    // post id, which are the same ids for everybody — so nothing in
+    // them can tell that the person asking has changed, and without
+    // this the next account reads the last one's threads and sees its
+    // own garage answered for somebody else.
     MessageCache.instance.clearAll();
     VehicleCache.clearAll();
+
+    // PostCache was missing from this list, and a post holds more of
+    // the reader in it than either of the others: is_liked,
+    // is_reposted, both counts and the faces of the people THEY
+    // follow. For ten minutes after a switch the new account was
+    // being shown the old one's answers to all of it.
+    PostCache().clearAll();
 
     await _saveAccounts();
     print(
@@ -397,6 +405,12 @@ class AccountManager extends ChangeNotifier {
   // Remove account
   Future<void> removeAccount(int index) async {
     if (index < 0 || index >= _accounts.length) return;
+
+    // Same reason as switchAccount: signing out and signing in as
+    // somebody else leaves whoever comes next reading these.
+    MessageCache.instance.clearAll();
+    VehicleCache.clearAll();
+    PostCache().clearAll();
 
     _accounts.removeAt(index);
     if (_activeAccountIndex >= _accounts.length) {

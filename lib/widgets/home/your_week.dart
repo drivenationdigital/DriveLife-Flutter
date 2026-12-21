@@ -4,6 +4,11 @@ import 'package:drivelife/main.dart' show BottomNavProvider;
 import 'package:drivelife/models/venue_model.dart';
 import 'package:drivelife/screens/clubs/open_club_creator.dart';
 import 'package:drivelife/api/guess_api.dart';
+import 'package:drivelife/api/recap_config_api.dart';
+import 'package:drivelife/widgets/home/app_update_tile.dart';
+import 'package:drivelife/widgets/home/watch_strip.dart';
+import 'package:drivelife/api/trivia_api.dart';
+import 'package:drivelife/api/car_vote_api.dart';
 import 'package:drivelife/api/posts_api.dart';
 import 'dart:math' as math;
 
@@ -34,9 +39,8 @@ import 'package:provider/provider.dart';
 /// show are all slivers in the same scroll, which is what stopped the
 /// chrome from being rebuilt every time somebody changed tab.
 class YourWeekPanel extends StatefulWidget {
-  /// The signed-in person, for their garage and their name.
+  /// The signed-in person, for their garage.
   final int userId;
-  final String? firstName;
 
   /// Takes the user to the Events section of Home.
   final VoidCallback? onSeeAllEvents;
@@ -52,7 +56,6 @@ class YourWeekPanel extends StatefulWidget {
   const YourWeekPanel({
     super.key,
     required this.userId,
-    this.firstName,
     this.onSeeAllEvents,
     this.from,
   });
@@ -83,6 +86,30 @@ class RecentSpot {
   });
 }
 
+/// One car on the Your garage row: the vehicle row the garage API
+/// sent, and the next thing due on it.
+///
+/// The reminder travels with the vehicle rather than beside it in a
+/// second list, because the card shows them together and a list whose
+/// indices have to line up with another list is a bug waiting for
+/// somebody to sort one of them.
+class GarageCar {
+  final Map<String, dynamic> vehicle;
+
+  /// The soonest outstanding reminder, or null. Always null on a dream
+  /// car, which has nothing to remind anybody about.
+  final Map<String, dynamic>? reminder;
+
+  /// A car they want, not one they have.
+  final bool isDream;
+
+  const GarageCar({
+    required this.vehicle,
+    required this.reminder,
+    required this.isDream,
+  });
+}
+
 class YourWeekPanelState extends State<YourWeekPanel> {
   /// The dark card on a light page.
   ///
@@ -105,15 +132,33 @@ class YourWeekPanelState extends State<YourWeekPanel> {
       : _cardBlackLight;
   static const Color _cardInner = Color(0xFF232326);
 
-  Map<String, dynamic>? _vehicle;
-  Map<String, dynamic>? _reminder;
-
-  /// Whether [_vehicle] is a dream car rather than one they own.
-  bool _isDream = false;
+  /// Every car in the garage, owned ones first, each with its own next
+  /// reminder already looked up.
+  ///
+  /// The whole list rather than the single most-liked one it used to
+  /// be: the section is a slider now, and a slider needs something to
+  /// slide.
+  List<GarageCar> _cars = const [];
   List<Map<String, dynamic>> _events = const [];
 
   /// Today's puzzle, or null when none is scheduled.
   GuessGame? _guess;
+  TriviaGame? _trivia;
+
+  /// The car vote, when one is running.
+  ///
+  /// Null most of the year, and the banner draws nothing then. Not
+  /// part of the Future.wait below on purpose: a season is live for
+  /// about three weeks a year, and making every home open wait on a
+  /// round trip that usually answers "no season" would make the page
+  /// slower in order to show nothing.
+  VoteToday? _vote;
+
+  /// Whether there is a recap to offer, and what to call it.
+  ///
+  /// Hidden until the server says otherwise. A tile that appears
+  /// because a request failed is a tile nobody chose to show.
+  RecapConfig _recap = RecapConfig.hidden;
 
   /// Recently spotted cars. Empty hides the section — the tile that
   /// invites somebody to log one stays either way, because an empty
@@ -124,6 +169,15 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   List<Venue> _venues = const [];
 
   bool _loading = true;
+
+  /// How many times this panel has loaded. Handed to WatchStrip as its
+  /// refresh token, so a pull-to-refresh reloads the videos with
+  /// everything else without this having to hold a key on its State.
+  int _loads = 0;
+
+  /// Whether WatchStrip has anything to show. It reports this itself,
+  /// because the spacing before it lives out here - see the call site.
+  bool _watchReady = false;
 
   @override
   void initState() {
@@ -144,7 +198,30 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     // id, but a State keeps its data across a rebuild, so without this
     // the cards went on showing the other account's car until somebody
     // pulled to refresh. Which is exactly what they had to do.
-    if (oldWidget.userId != widget.userId) _load();
+    if (oldWidget.userId != widget.userId) {
+      _load();
+      return;
+    }
+
+    // Where they are also arrives AFTER the first build, on a brand
+    // new account.
+    //
+    // A profile that has never recorded a position comes back with
+    // last_location absent, so [from] is null, so the first _load()
+    // skips the distance sort entirely and the five events are
+    // whichever the country had next. That is the "these are not near
+    // me" a new member sees on their first homepage.
+    //
+    // UserProvider._setupLocation asks for the permission, gets a fix
+    // and rebuilds us with a real position a moment later - but a
+    // State keeps its data across a rebuild, so without this the panel
+    // held the unsorted list until somebody pulled to refresh.
+    //
+    // A reload rather than a re-sort of what is already here: the
+    // venues in this panel are ranked on a distance the SERVER worked
+    // out, from the position it had stored when the request went,
+    // which was no position at all.
+    if (LastLocation.moved(oldWidget.from, widget.from)) _load();
   }
 
   /// Reload everything. Called by the screen's pull-to-refresh.
@@ -152,11 +229,36 @@ class YourWeekPanelState extends State<YourWeekPanel> {
 
   /// Just the game. Cheaper than _load for the one thing that
   /// changes when somebody comes back from playing it.
+  /// Today's trivia, for the tile beside the guess card.
+  ///
+  /// Its own request rather than part of the big Future.wait below,
+  /// for the same reason the guess game has one: coming back from
+  /// having played changes what the tile says, and reloading the
+  /// whole panel to find that out would refetch the garage and the
+  /// events as well.
+  Future<void> _loadTrivia() async {
+    final game = await TriviaAPI.today();
+
+    if (!mounted) return;
+
+    setState(() => _trivia = game);
+  }
+
   Future<void> _loadGuess() async {
     final game = await GuessAPI.today();
     if (!mounted) return;
 
     setState(() => _guess = game);
+  }
+
+  /// The car vote, fetched after the panel has drawn rather than
+  /// before it.
+  Future<void> _loadVote() async {
+    final next = await CarVoteAPI.today();
+
+    if (!mounted) return;
+
+    setState(() => _vote = next.hasSeason ? next : null);
   }
 
   /// Sections held back for now.
@@ -172,7 +274,12 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   static const bool _showRunAClub = false;
 
   Future<void> _load() async {
-    if (mounted) setState(() => _loading = true);
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _loads++;
+      });
+    }
 
     // Together rather than one after another. The garage and the events
     // have nothing to do with each other, and run in series this panel
@@ -181,6 +288,12 @@ class YourWeekPanelState extends State<YourWeekPanel> {
       _loadVehicleAndReminder(),
       _loadEvents(),
       GuessAPI.today(),
+      RecapConfigAPI.get(),
+      // Beside the guess game, not after it. Hanging this off
+      // _loadGuess was the bug: that one only runs on the way BACK
+      // from the guess screen, so on a cold open the trivia tile had
+      // nothing to draw and hid itself.
+      TriviaAPI.today(),
       // Skipped while their sections are hidden. These were two of the
       // five round trips this panel waits on before it draws anything,
       // and fetching what nothing renders would make the page slower in
@@ -197,38 +310,28 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     if (!mounted) return;
 
     setState(() {
-      final garage =
-          results[0]
-              as ({
-                Map<String, dynamic>? vehicle,
-                Map<String, dynamic>? reminder,
-                bool isDream,
-              });
-
-      _vehicle = garage.vehicle;
-      _reminder = garage.reminder;
-      _isDream = garage.isDream;
+      _cars = results[0] as List<GarageCar>;
       _events = results[1] as List<Map<String, dynamic>>;
       _guess = results[2] as GuessGame?;
-      _venues = results[3] as List<Venue>;
-      _spots = results[4] as List<RecentSpot>;
+      _recap = results[3] as RecapConfig;
+      _trivia = results[4] as TriviaGame?;
+      _venues = results[5] as List<Venue>;
+      _spots = results[6] as List<RecentSpot>;
       _loading = false;
     });
+
+    // Deliberately not awaited. The panel is already on screen by
+    // now, and the vote banner appears when it lands -- which is the
+    // right trade for something that is absent most of the year.
+    if (_voteTileOn) _loadVote();
   }
 
-  /// The vehicle the card is about, and its next reminder.
+  /// Every car in the garage, each with its next reminder.
   ///
-  /// One method because the reminder lookup needs the vehicle's id, so
-  /// they cannot run in parallel with each other even though they can
-  /// run in parallel with the events.
-  Future<
-    ({
-      Map<String, dynamic>? vehicle,
-      Map<String, dynamic>? reminder,
-      bool isDream,
-    })
-  >
-  _loadVehicleAndReminder() async {
+  /// One method because the reminder lookups need the vehicles' ids, so
+  /// they cannot run in parallel with the garage call even though they
+  /// can run in parallel with the events.
+  Future<List<GarageCar>> _loadVehicleAndReminder() async {
     try {
       final garage = await GarageAPI.getUserGarage(widget.userId) ?? const [];
 
@@ -240,40 +343,44 @@ class YourWeekPanelState extends State<YourWeekPanel> {
       // Owned first, dreamed of second.
       //
       // A car somebody actually has is the one with reminders against
-      // it and the one they came to look at. A dream car is worth
-      // showing when there is nothing else — it is still their garage —
-      // but it must never displace a real one, and the card has to say
-      // which it is or the reminder row would be promising to remind
-      // somebody about a car they do not own.
-      final current = all.where(_isCurrent).toList();
-      final dreams = all.where(_isDreamCar).toList();
+      // it and the one they came to look at. A dream car still belongs
+      // in their garage, but it must never come before a real one, and
+      // its card has to say which it is or the subtitle would be
+      // promising to remind somebody about a car they do not own.
+      //
+      // Most liked within each shelf, so somebody with four cars leads
+      // with the one the app has most to say about rather than
+      // whichever the database happened to return first.
+      final current = all.where(_isCurrent).toList()
+        ..sort((a, b) => _likes(b).compareTo(_likes(a)));
+      final dreams = all.where(_isDreamCar).toList()
+        ..sort((a, b) => _likes(b).compareTo(_likes(a)));
 
-      final shelf = current.isNotEmpty ? current : dreams;
+      // Reminders for the owned ones only, and all at once.
+      //
+      // A dream car has nothing to remind anybody about, so asking
+      // would be a wasted request. In parallel because they are
+      // independent: a garage of four would otherwise be four round
+      // trips end to end before the section could draw.
+      //
+      // shortcut: one request per owned vehicle, so a garage of ten is
+      // ten requests on every home load. Fold the next reminder into
+      // the garage payload if that starts to show.
+      final reminders = await Future.wait(current.map(_nextReminder));
 
-      if (shelf.isEmpty) {
-        return (vehicle: null, reminder: null, isDream: false);
-      }
-
-      // Most liked within whichever shelf won. The shelf narrows it and
-      // the likes break the tie, so somebody with four cars gets the one
-      // the app has most to say about rather than whichever the
-      // database happened to return first.
-      shelf.sort((a, b) => _likes(b).compareTo(_likes(a)));
-      final vehicle = shelf.first;
-
-      final isDream = current.isEmpty;
-
-      return (
-        vehicle: vehicle,
-        // A dream car has nothing to remind anybody about. Asking would
-        // be a wasted request on every load for the people most likely
-        // to have an empty garage.
-        reminder: isDream ? null : await _nextReminder(vehicle),
-        isDream: isDream,
-      );
+      return [
+        for (var i = 0; i < current.length; i++)
+          GarageCar(
+            vehicle: current[i],
+            reminder: reminders[i],
+            isDream: false,
+          ),
+        for (final dream in dreams)
+          GarageCar(vehicle: dream, reminder: null, isDream: true),
+      ];
     } catch (e) {
       debugPrint('[YourWeek] garage failed: $e');
-      return (vehicle: null, reminder: null, isDream: false);
+      return const [];
     }
   }
 
@@ -315,6 +422,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
 
       final upcoming =
           reminders
+              .where(ReminderApiService.isOutstanding)
               .map((r) => (reminder: r, due: _dueDate(r)))
               .where((r) => r.due != null && r.due!.isAfter(now))
               .toList()
@@ -369,11 +477,34 @@ class YourWeekPanelState extends State<YourWeekPanel> {
         final paired = (constraints.maxWidth - _tileGap) / 2;
         final height = paired * _tileAspect;
 
-        // On a day with no game the invitation takes the full width —
-        // but keeps the PAIRED height, because scaling it to a
-        // full-width tile would make a banner half the screen tall.
-        if (_guess == null) {
+        // ── TWO GAMES, NOT A GAME AND AN ERRAND ──────────────────
+        //
+        // This pair used to be Guess the car and Log a spot. Trivia
+        // takes the second slot because the two are the same KIND of
+        // thing - open it, do it, come back tomorrow - and a row of
+        // two dailies reads as a place to go rather than as two
+        // unrelated buttons.
+        //
+        // Logging a spot is still reachable from the camera and the
+        // create menu, which is where somebody who has just seen
+        // something goes anyway.
+        final hasGuess = _guess != null;
+        final hasTrivia = _trivia != null;
+
+        // On a day with nothing scheduled the one that IS there takes
+        // the full width - but keeps the PAIRED height, because
+        // scaling it to a full-width tile would make a banner half the
+        // screen tall.
+        if (!hasGuess && !hasTrivia) {
           return SizedBox(height: height, child: _logSpotTile(theme));
+        }
+
+        if (!hasTrivia) {
+          return SizedBox(height: height, child: _guessCard(theme));
+        }
+
+        if (!hasGuess) {
+          return SizedBox(height: height, child: _triviaTile(theme));
         }
 
         return SizedBox(
@@ -382,11 +513,225 @@ class YourWeekPanelState extends State<YourWeekPanel> {
             children: [
               Expanded(child: _guessCard(theme)),
               const SizedBox(width: _tileGap),
-              Expanded(child: _logSpotTile(theme)),
+              Expanded(child: _triviaTile(theme)),
             ],
           ),
         );
       },
+    );
+  }
+
+  /// "Your 2026 Recap is ready."
+  ///
+  /// Deliberately the loudest thing in the section: gold on black with
+  /// the year set large, because it is live for a few weeks a year and
+  /// competes with a daily game that is there every day.
+  /// Is there a car vote worth a row on the home page?
+  ///
+  /// Any live season, not only one with something outstanding. That is
+  /// deliberate, and it is a reversal: the first version hid itself
+  /// once both of the day's votes were cast, which also hid the only
+  /// way into the bracket from the home screen. Somebody who has voted
+  /// and wants to see where their car is would have had nowhere to tap.
+  ///
+  /// A season is live for about three weeks a year, so this is not a
+  /// permanent fixture, and the subtitle changes with the state rather
+  /// than saying the same thing every day.
+  /// There is a season worth a line on the home screen.
+  ///
+  /// Not simply "a season exists". The server keeps serving the last
+  /// finished one so the winner survives the night of the final, and
+  /// a season runs about three weeks a year - so without the staleness
+  /// check this tile would carry last year's result for the other
+  /// forty-nine weeks, which is worse than no tile at all.
+  /// Whether the home screen carries the vote tile at all.
+  ///
+  /// shortcut: off at the user's request while the vote format
+  /// settles. Set it true to bring the tile back - nothing else was
+  /// taken out.
+  static const bool _voteTileOn = false;
+
+  bool get _voteBannerWanted {
+    if (!_voteTileOn) return false;
+
+    final season = _vote?.season;
+
+    return season != null && !season.isStale;
+  }
+
+  /// "Two cars are up" -- the car vote, when there is something to do.
+  Widget _voteBanner(ThemeProvider theme) {
+    const gold = Color(0xFFAE9159);
+
+    final vote = _vote;
+    final season = vote?.season;
+
+    if (vote == null || season == null) return const SizedBox.shrink();
+
+    final open = vote.open.length;
+    final words = season.words;
+
+    // "Car vote" or "Photo vote". The tile is the same tile either
+    // way -- see VoteWords.
+    final feature = '${words.oneUpper} vote';
+
+    final String title;
+    final String subtitle;
+
+    if (open > 0) {
+      title = open == 1 ? 'One vote today' : '$open votes today';
+      subtitle = 'Head to head. Pick a winner before 8pm.';
+    } else if (season.canEnter) {
+      title = 'Enter your ${words.one}';
+      subtitle =
+          '${season.entries} in so far. '
+          '${season.size} make the bracket.';
+    } else if (season.winner != null) {
+      title = 'Your ${words.one} of the year';
+      subtitle = season.winner!.name;
+    } else if (season.isTakingEntries) {
+      title = feature;
+      subtitle = season.myEntry == null
+          ? 'Entries have closed. The bracket is drawn soon.'
+          : 'You are in. The bracket is drawn soon.';
+    } else if (vote.matchups.isEmpty) {
+      // A rest day. There are two in an 18-day season and they are not
+      // a gap -- a round cannot follow the one that feeds it by a
+      // single day, because a day is a different stretch of real time
+      // in different places.
+      title = feature;
+      subtitle = 'No vote today. Back tomorrow.';
+    } else {
+      title = feature;
+      subtitle = 'Voted. The result is in at 8pm.';
+    }
+
+    return Material(
+      color: const Color(0xFF0B0B0B),
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () async {
+          await Navigator.pushNamed(context, AppRoutes.carVote);
+
+          // Coming back from having voted changes what this says, so
+          // it re-reads rather than leaving the old count up.
+          if (mounted) await _loadVote();
+        },
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: gold.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  words.isPhotos
+                      ? Icons.photo_camera_rounded
+                      : Icons.account_tree_rounded,
+                  color: gold,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DlHeading(
+                      title,
+                      fontSize: 20,
+                      color: Colors.white,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white.withValues(alpha: 0.7),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: gold, size: 26),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _recapBanner(ThemeProvider theme) {
+    const gold = Color(0xFFAE9159);
+
+    return Material(
+      color: const Color(0xFF0B0B0B),
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.pushNamed(context, AppRoutes.recap),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: gold.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.auto_awesome_rounded,
+                  color: gold,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Both lines come from the server, so the
+                    // wording can change with the season without a
+                    // release - "Your 2026 Recap" becomes "Your 2027
+                    // Recap" in a text box.
+                    DlHeading(
+                      _recap.title,
+                      fontSize: 20,
+                      color: Colors.white,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _recap.subtitle,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white.withValues(alpha: 0.7),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: gold, size: 26),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -399,6 +744,183 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   /// Everything on top is white over a scrim, because the artwork is
   /// fixed but not plain — text straight onto it would be legible in
   /// the dark corners and not in the sky.
+  /// Daily trivia, shaped like the guess card beside it.
+  ///
+  /// ── WHY THERE IS NO PHOTOGRAPH ──────────────────────────────────
+  ///
+  /// The guess tile is a cropped picture of a car because the picture
+  /// IS the puzzle. Trivia's puzzle is a sentence the app is not
+  /// allowed to have yet - the server withholds the question until the
+  /// ten seconds start, so there is nothing here to show and nothing
+  /// that could stand in for it honestly.
+  ///
+  /// So it is built rather than photographed: the same black card, the
+  /// same two pills, and the category once there is one to name. Never
+  /// the question, even after it has been answered - this tile sits on
+  /// the home screen where somebody else can read it over a shoulder.
+  Widget _triviaTile(ThemeProvider theme) {
+    final game = _trivia;
+    if (game == null) return const SizedBox.shrink();
+
+    return Material(
+      color: _card(context),
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () async {
+          await Navigator.pushNamed(context, AppRoutes.trivia);
+          // Coming back from a go changes what this tile says, so it
+          // re-reads rather than showing the state it opened with.
+          if (mounted) await _loadTrivia();
+        },
+        child: SizedBox.expand(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [const Color(0xFF26201A), _card(context)],
+                  ),
+                ),
+              ),
+
+              // Oversized and clipped, sitting behind the text. A
+              // question mark is the one mark that says "trivia"
+              // without a word of explanation.
+              Positioned(
+                right: -18,
+                bottom: -26,
+                child: IgnorePointer(
+                  child: Icon(
+                    Icons.question_mark_rounded,
+                    size: 150,
+                    color: theme.primaryColor.withValues(alpha: 0.10),
+                  ),
+                ),
+              ),
+
+              Positioned(
+                top: 12,
+                left: 12,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.primaryColor,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    'DAILY',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.8,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+
+              Positioned(
+                top: 12,
+                right: 12,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    _triviaStatus(game),
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 14,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const DlHeading(
+                      'Daily trivia',
+                      fontSize: 18,
+                      color: Colors.white,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _triviaLine(game),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white.withValues(alpha: 0.72),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The pill: whether there is anything to do.
+  static String _triviaStatus(TriviaGame game) {
+    if (game.isClosed) {
+      if (!game.answered) return 'Missed';
+
+      return game.myCorrect == true ? 'Correct' : 'Wrong';
+    }
+
+    if (game.answered) return 'Answered';
+
+    // Revealed and not answered, on an open game: they walked away
+    // mid-question. The clock ran out without them.
+    if (game.ranOut) return 'Out of time';
+
+    if (!game.isOpen) {
+      return game.opensLabel.isEmpty
+          ? 'Not open yet'
+          : 'Opens ${game.opensLabel}';
+    }
+
+    return '${game.seconds}s to play';
+  }
+
+  /// The line under the title. Never the question itself.
+  static String _triviaLine(TriviaGame game) {
+    final category = game.category.trim();
+
+    if (category.isNotEmpty && (game.revealed || game.isClosed)) {
+      return '#${game.number} · $category';
+    }
+
+    final played = game.playCount;
+
+    if (played <= 0) return '#${game.number} · be the first';
+
+    return '#${game.number} · $played played';
+  }
+
   Widget _logSpotTile(ThemeProvider theme) {
     return Material(
       color: _card(context),
@@ -730,11 +1252,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   Widget _venuePlaceholder() {
     return Container(
       color: const Color(0xFFEFEFEF),
-      child: Icon(
-        Icons.place_outlined,
-        size: 26,
-        color: Colors.grey.shade400,
-      ),
+      child: Icon(Icons.place_outlined, size: 26, color: Colors.grey.shade400),
     );
   }
 
@@ -1025,6 +1543,13 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   static String? debugDistanceLabel(Map<String, dynamic> e) =>
       _distanceLabel(e);
 
+  /// The other piece of arithmetic: days to the next reminder.
+  ///
+  /// Off by one here is the same class of bug — it does not throw, it
+  /// just tells somebody their MOT is a day further away than it is.
+  @visibleForTesting
+  static String debugCarSubtitle(GarageCar car) => _carSubtitle(car);
+
   static double? _toDouble(dynamic value) {
     if (value is num) return value.toDouble();
     if (value is String) return double.tryParse(value);
@@ -1064,13 +1589,33 @@ class YourWeekPanelState extends State<YourWeekPanel> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _greeting(theme),
-            const SizedBox(height: 14),
+            // No greeting, and no country chip beside it. "Hey, Mark"
+            // and a flag told somebody two things they already knew,
+            // and spent the top of the page doing it - the garage is
+            // the first thing now.
+
+            // No search box here any more. It is the magnifier in the
+            // For You pill row instead - see _searchButton in
+            // posts_screen.dart. Two ways in to the same screen, one
+            // of them a box the size of a card, made the home screen
+            // read as though there were two different searches.
+
+            // ── ABOVE THE LOADING GATE, DELIBERATELY ──────────────
+            //
+            // Outside the `if (_loading)` below, so it does not wait
+            // on the garage and the events to arrive. It owns its own
+            // request and draws nothing at all when there is nothing
+            // to say, which is nearly always - see AppUpdateTile.
+            //
+            // First thing under the greeting when it does appear,
+            // because an announcement that has to be scrolled to is
+            // not an announcement.
+            const AppUpdateTile(),
 
             if (_loading)
               _skeleton()
             else ...[
-              if (_vehicle != null) _garageCard(theme) else _emptyGarage(theme),
+              _garageSection(theme),
 
               // Events first, Get involved after. Swapped back: what is
               // on soon is the more useful of the two to see at a glance,
@@ -1078,13 +1623,57 @@ class YourWeekPanelState extends State<YourWeekPanel> {
               const SizedBox(height: 28),
               _eventsSection(theme),
 
+              // Straight after the events, and before the creators.
               // The heading makes the daily game read as something to
               // join in with rather than another card in the same list
-              // as the events above it.
+              // as the events above it - which only works while it is
+              // next to them.
               const SizedBox(height: 28),
               DlHeading('Get involved', fontSize: 22, color: theme.textColor),
               const SizedBox(height: 10),
+
+              // Above the tiles, full width, and only in season. A
+              // recap is a once-a-year thing and belongs at the top of
+              // the section while it is live - squeezed in beside the
+              // daily game it would read as another permanent feature.
+              if (_recap.usable) ...[
+                _recapBanner(theme),
+                const SizedBox(height: 10),
+              ],
+
               _playRow(theme),
+
+              // Under the two daily games, not beside them: the vote
+              // is a season rather than a daily, and a third tile in
+              // that row would make all three smaller for something
+              // that is only there a few weeks a year. Draws nothing
+              // at all unless there is something to do.
+              if (_voteBannerWanted) ...[
+                const SizedBox(height: 10),
+                _voteBanner(theme),
+              ],
+
+              // Creators and their latest videos, under the things
+              // there are to join in with. It owns its own two
+              // requests and draws nothing at all until they land, so
+              // nothing above it waits - see the note on WatchStrip.
+              //
+              // The gap is inside the strip's own empty case rather
+              // than here: 28 points of nothing is what a section
+              // that hid itself used to leave behind.
+              if (_watchReady) const SizedBox(height: 28),
+              WatchStrip(
+                theme: theme,
+                onSeeAll: () => context.read<BottomNavProvider>().setIndex(
+                  BottomNavProvider.watch,
+                ),
+                refreshToken: _loads,
+                onReady: (ready) {
+                  if (!mounted || ready == _watchReady) return;
+
+                  setState(() => _watchReady = ready);
+                },
+              ),
 
               if (_showSpots && _spots.isNotEmpty) ...[
                 const SizedBox(height: 26),
@@ -1109,223 +1698,277 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     );
   }
 
-  Widget _greeting(ThemeProvider theme) {
-    final name = widget.firstName?.trim();
+  // ── Your garage ────────────────────────────────────────────────────
 
-    return Row(
-      // Centred, not baseline-aligned. The chip is a 17pt emoji next
-      // to a 28pt heading, and aligning their BOTTOMS hung the flag
-      // below the cap line where it read as having slipped.
-      crossAxisAlignment: CrossAxisAlignment.center,
+  /// The heading, and then either the cars or the invitation to add
+  /// one.
+  ///
+  /// The heading sits outside the card now, matching Upcoming events
+  /// below it. It used to be a gold label INSIDE the card, which meant
+  /// the one section on the page with something of the reader's own in
+  /// it was also the one that did not announce itself the way the rest
+  /// of the page does.
+  Widget _garageSection(ThemeProvider theme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(
-          // Condensed and in capitals. The old -0.6 tracking went with
-          // the face change: it was pulling Roboto's wide caps
-          // together, and DlType opens caps back up on its own.
-          child: DlHeading(
-            name == null || name.isEmpty ? 'Hey' : 'Hey, $name',
-            fontSize: 28,
-            color: theme.textColor,
-          ),
+        // Two loose Flexibles pushed apart, not Expanded and a button.
+        //
+        // Expanded beside a Flexible splits the row in half by flex
+        // factor and keeps the halves whether or not the children fill
+        // them — which parked Add vehicle at the midpoint with a gap
+        // to its right. Loose means each takes only the width it
+        // needs, spaceBetween puts the slack between them, and neither
+        // can overflow because each is still capped at its share.
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              // 22, the same as every other section heading on this
+              // page. It was 26 for a while, to mark the one section
+              // about something of the reader's own, but a heading a
+              // size larger than the one below it reads as a mistake
+              // rather than as emphasis.
+              child: DlHeading(
+                'Your garage',
+                fontSize: 22,
+                color: theme.textColor,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            // Only once there is a garage. On an empty one the card
+            // below is already one big Add button, and there is
+            // nothing to manage yet.
+            if (_cars.isNotEmpty)
+              Flexible(
+                child: TextButton(
+                  // The Garage TAB, not a pushed copy of it. Adding is
+                  // one of the things you go there to do, and the row
+                  // below already offers it on an empty garage.
+                  //
+                  // Switching the bar rather than sliding a screen
+                  // over it keeps one garage: a pushed copy left the
+                  // bar highlighting Home with a back arrow over it,
+                  // and backing out of it landed somewhere the tab
+                  // would not have.
+                  onPressed: () => context.read<BottomNavProvider>().setIndex(
+                    BottomNavProvider.garage,
+                  ),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    'Manage',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      color: theme.primaryColor,
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
-        _locationChip(theme),
+        const SizedBox(height: 10),
+        _garageBody(theme),
       ],
     );
   }
 
-  /// Where they are, as a flag and a short country name.
+  /// How tall a garage card is, the empty one included.
   ///
-  /// Replaces the date, which told somebody something they could read
-  /// off the top of their own phone. The country is the thing that
-  /// explains the rest of this screen — the events below are the ones
-  /// near them, and this says which "near" the app is using.
+  /// Fixed, because a horizontal ListView has no other way to size
+  /// itself — the same reason the venue row carries a number. The
+  /// photograph takes whatever the strip underneath does not, so at a
+  /// large text size the words win and the picture gives way.
   ///
-  /// Empty when last_location has never been recorded, in which case
-  /// the row shows nothing rather than a guess.
-  Widget _locationChip(ThemeProvider theme) {
-    final code = widget.from?.country.trim().toUpperCase() ?? '';
-    if (code.length != 2) return const SizedBox.shrink();
+  /// 240 and not the 196 it started at: at 196 the photograph was
+  /// barely taller than the two lines of words under it, which made a
+  /// card of somebody's car read as a list row with a picture on it.
+  static const double _garageCardHeight = 240;
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // Nudged up a hair. Emoji glyphs carry their own internal
-        // padding and sit low in their line box, so optical centring
-        // needs a pixel the layout will not give.
-        Transform.translate(
-          offset: const Offset(0, -1),
-          child: Text(_flag(code), style: const TextStyle(fontSize: 18)),
+  Widget _garageBody(ThemeProvider theme) {
+    if (_cars.isEmpty) {
+      return SizedBox(height: _garageCardHeight, child: _emptyGarage(theme));
+    }
+
+    // One car gets the full width. There is nothing to slide to, and a
+    // card stopping short of the edge would be promising a second one.
+    if (_cars.length == 1) {
+      return SizedBox(
+        height: _garageCardHeight,
+        child: _garageCard(theme, _cars.first),
+      );
+    }
+
+    return SizedBox(
+      height: _garageCardHeight,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        // The panel pads its own sides, and a horizontal list inside
+        // that padding cannot let a card reach the edge. Cancelled
+        // here so the row scrolls edge to edge — the same trick the
+        // venues row uses.
+        padding: EdgeInsets.zero,
+        clipBehavior: Clip.none,
+        itemCount: _cars.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (context, i) => SizedBox(
+          // Short of the full width on purpose: the sliver of the next
+          // card showing past the edge is what says the row scrolls.
+          width: MediaQuery.of(context).size.width * 0.78,
+          child: _garageCard(theme, _cars[i]),
         ),
-        const SizedBox(width: 6),
-        Text(
-          _countryName(code),
-          style: TextStyle(
-            fontSize: 14.5,
-            fontWeight: FontWeight.w600,
-            color: theme.subtextColor,
-          ),
-        ),
-      ],
+      ),
     );
   }
 
-  /// A two-letter country code as its flag emoji.
-  ///
-  /// Regional indicator symbols: 'G' + 'B' become the two codepoints
-  /// U+1F1EC U+1F1E7, which every platform renders as one flag. Built
-  /// arithmetically rather than from a table of 250 emoji — the
-  /// alphabet offset is the whole rule.
-  ///
-  /// Android before 11 has no flag glyphs and will draw the two letters
-  /// "GB" instead. That is a reasonable thing to fall back to, which is
-  /// why there is no detection here.
-  static String _flag(String code) {
-    const base = 0x1F1E6; // regional indicator A
-    const a = 0x41; // 'A'
-
-    return String.fromCharCodes([
-      base + (code.codeUnitAt(0) - a),
-      base + (code.codeUnitAt(1) - a),
-    ]);
-  }
-
-  /// The short name people actually say.
-  ///
-  /// Only the markets the app is in, falling back to the raw code. A
-  /// full ISO table is 250 entries to carry for a label, and "GB" is
-  /// not a worse answer than a country name nobody expected to see.
-  static String _countryName(String code) {
-    const names = {
-      'GB': 'UK',
-      'US': 'USA',
-      'IE': 'Ireland',
-      'FR': 'France',
-      'DE': 'Germany',
-      'ES': 'Spain',
-      'IT': 'Italy',
-      'NL': 'Netherlands',
-      'BE': 'Belgium',
-      'PT': 'Portugal',
-      'PL': 'Poland',
-      'SE': 'Sweden',
-      'NO': 'Norway',
-      'DK': 'Denmark',
-      'CH': 'Switzerland',
-      'AT': 'Austria',
-      'AU': 'Australia',
-      'NZ': 'New Zealand',
-      'CA': 'Canada',
-      'AE': 'UAE',
-      'ZA': 'South Africa',
-      'JP': 'Japan',
-    };
-
-    return names[code] ?? code;
-  }
-
-  /// The dark card: vehicle on top, reminder underneath.
-  ///
-  /// One card rather than two, because the reminder is ABOUT the vehicle
-  /// above it. Split into separate cards they read as two unrelated
-  /// facts, and the reminder loses the only context that explains which
-  /// car it belongs to.
-  Widget _garageCard(ThemeProvider theme) {
-    final vehicle = _vehicle!;
-    final garageId = vehicle['id']?.toString();
+  /// One car: its photograph, what it is, and what is due on it.
+  Widget _garageCard(ThemeProvider theme, GarageCar car) {
+    final garageId = car.vehicle['id']?.toString();
 
     return Material(
       color: _card(context),
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          InkWell(
-            onTap: garageId == null
-                ? null
-                : () => Navigator.pushNamed(
-                    context,
-                    AppRoutes.vehicleDetail,
-                    arguments: {'garageId': garageId},
-                  ),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Row(
+      child: InkWell(
+        onTap: garageId == null
+            ? null
+            : () => Navigator.pushNamed(
+                context,
+                AppRoutes.vehicleDetail,
+                arguments: {'garageId': garageId},
+              ),
+        child: Column(
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: _vehicleThumb(vehicle),
+                  _vehiclePhoto(car.vehicle),
+                  Positioned(
+                    top: 10,
+                    right: 10,
+                    // Says which shelf this came from. Without it the
+                    // row would present a car somebody only wishes
+                    // they owned exactly like the one on their drive.
+                    child: _shelfBadge(car.isDream ? 'Dream' : 'Current'),
                   ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          // Says which shelf this came from. Without it
-                          // the card would present a car somebody only
-                          // wishes they owned as the one in their
-                          // garage.
-                          _isDream ? 'DREAM GARAGE' : 'YOUR GARAGE',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 1.1,
-                            color: theme.primaryColor,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        // Body face, not the condensed heading one.
-                        //
-                        // A vehicle name is DATA — "Ford Mustang Mach 1
-                        // Auto 5.0L Petrol" — not a title the screen is
-                        // announcing. Condensed capitals made it read as
-                        // a banner and cost it the mixed case that tells
-                        // the trim apart from the model. "YOUR GARAGE"
-                        // above it is the heading here; this is what the
-                        // heading is about.
-                        Text(
-                          _vehicleName(vehicle),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            // 15.5 from 17, and w900 from w800.
-                            //
-                            // The hierarchy in this card is carried by
-                            // weight, not size: at 15.5 the name is a
-                            // point above the reminder line under it
-                            // and three above the YOUR GARAGE label, so
-                            // what makes it the thing you read first is
-                            // that it is the heaviest, not the biggest.
-                            // At 17 it was both, which made the card
-                            // feel top-heavy.
-                            //
-                            // w900 is a real weight in DM Sans, not a
-                            // request that falls back — the family ships
-                            // 100 through 900. Asking for a weight a
-                            // family does not have gets you the nearest
-                            // one it does, which here would have been
-                            // w700 and LIGHTER than before.
-                            fontSize: 15.5,
-                            height: 1.25,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: -0.1,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  _likesPill(theme, _likes(vehicle)),
                 ],
               ),
             ),
-          ),
+            _garageStrip(
+              theme,
+              title: _vehicleName(car.vehicle),
+              subtitle: _carSubtitle(car),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
-          // Only when there is one. An empty reminder strip would be a
-          // row of furniture explaining that nothing is due.
-          if (_reminder != null) _reminderStrip(theme, garageId),
+  /// What the card says under the name.
+  ///
+  /// Days rather than a date: "Next reminder due in 24 days" is the
+  /// thing somebody acts on, and a date makes them do the subtraction
+  /// themselves. Only owned cars have reminders at all.
+  static String _carSubtitle(GarageCar car) {
+    if (car.isDream) return 'Dream car';
+
+    final due = car.reminder == null ? null : _dueDate(car.reminder!);
+    if (due == null) return 'No reminders set';
+
+    final now = DateTime.now();
+    final days = DateTime(
+      due.year,
+      due.month,
+      due.day,
+    ).difference(DateTime(now.year, now.month, now.day)).inDays;
+
+    // _nextReminder only keeps ones still ahead, so this does not have
+    // to word the overdue case — but a reminder due later today lands
+    // on 0, and "due in 0 days" is not something anybody says.
+    if (days <= 0) return 'Next reminder due today';
+    if (days == 1) return 'Next reminder due tomorrow';
+
+    return 'Next reminder due in $days days';
+  }
+
+  /// "Current" or "Dream", over the photograph.
+  Widget _shelfBadge(String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        // Dark rather than tinted: it sits on a photograph that could
+        // be any colour, and a translucent black is the one fill that
+        // keeps white type readable over all of them.
+        color: Colors.black.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
+        ),
+      ),
+    );
+  }
+
+  /// The strip along the bottom of a garage card: two lines and a
+  /// chevron. Shared, so the empty card and a real one are the same
+  /// shape and the section does not change height when the first car
+  /// is added.
+  Widget _garageStrip(
+    ThemeProvider theme, {
+    required String title,
+    required String subtitle,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 10, 14),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Body face, not the condensed heading one. A vehicle
+                // name is DATA — "Ford Mustang Mach 1 Auto 5.0L
+                // Petrol" — not a title the screen is announcing, and
+                // condensed capitals cost it the mixed case that tells
+                // the trim apart from the model.
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 16.5,
+                    height: 1.2,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.1,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 14, color: theme.subtextColor),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Icon(Icons.chevron_right, size: 22, color: theme.primaryColor),
         ],
       ),
     );
@@ -1335,100 +1978,70 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   ///
   /// Not a hidden section. An empty garage is the state the app most
   /// wants to change, and a card that simply is not there says nothing
-  /// about what the screen could do once it is filled — so this says
-  /// what is missing, what it unlocks, and offers the one tap that
-  /// fixes it.
+  /// about what the screen could do once it is filled.
   ///
-  /// The points are on the button rather than in the body copy because
-  /// that is where somebody decides, and "+500 points" is the reason
-  /// that survives being skim-read.
+  /// The points are on the card rather than in the body copy because
+  /// "+500 points" is the reason that survives being skim-read.
   Widget _emptyGarage(ThemeProvider theme) {
     return Material(
       color: _card(context),
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+      child: InkWell(
+        onTap: _addVehicle,
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              'YOUR GARAGE',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1.1,
-                color: theme.primaryColor,
-              ),
-            ),
-            const SizedBox(height: 6),
-
-            // Condensed capitals here, where the vehicle name is not:
-            // this line is the screen announcing something, not a name
-            // out of the database.
-            const DlHeading(
-              'Your garage is empty',
-              fontSize: 26,
-              color: Colors.white,
-            ),
-            const SizedBox(height: 8),
-
-            Text(
-              "Add the car you drive, or the one you're dreaming of, to "
-              'unlock reminders, groups and points.',
-              style: TextStyle(
-                fontSize: 14.5,
-                height: 1.4,
-                color: Colors.grey.shade400,
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            SizedBox(
-              width: double.infinity,
-              child: Material(
-                color: _cardInner,
-                borderRadius: BorderRadius.circular(12),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: _addVehicle,
-                  child: Container(
-                    height: 52,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      border: Border.all(color: const Color(0xFF3A3A3E)),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text(
-                          'Add a vehicle',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          // From the server, not written out. This label
-                          // and the reward it promises were two separate
-                          // numbers, and when the rewards were reduced
-                          // this one still said 500.
-                          '+${context.watch<PointsProvider>().rules.amountFor('vehicle_added')} points',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: theme.primaryColor,
-                          ),
-                        ),
-                      ],
+            Expanded(
+              child: Stack(
+                children: [
+                  Center(
+                    child: Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: theme.primaryColor, width: 2),
+                      ),
+                      child: Icon(
+                        Icons.add,
+                        size: 28,
+                        color: theme.primaryColor,
+                      ),
                     ),
                   ),
-                ),
+                  Positioned(
+                    top: 10,
+                    right: 10,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.primaryColor,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        // From the server, not written out. This label
+                        // and the reward it promises were two separate
+                        // numbers once, and when the rewards were cut
+                        // this one still said 500.
+                        '+${context.watch<PointsProvider>().rules.amountFor('vehicle_added')} points',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: _card(context),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
+            ),
+            _garageStrip(
+              theme,
+              title: 'Add your first vehicle',
+              subtitle: 'The car you drive, or your dream car',
             ),
           ],
         ),
@@ -1446,34 +2059,32 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     if (added != null && mounted) await _load();
   }
 
-  Widget _vehicleThumb(Map<String, dynamic> vehicle) {
+  /// The photograph across the top of a card.
+  Widget _vehiclePhoto(Map<String, dynamic> vehicle) {
     final url = vehicle['cover_photo']?.toString();
 
     if (url == null || url.isEmpty) {
-      return Container(
-        width: 86,
-        height: 64,
+      return ColoredBox(
         color: _cardInner,
-        child: const Icon(
-          Icons.directions_car_outlined,
-          color: Colors.white24,
-          size: 26,
+        child: const Center(
+          child: Icon(
+            Icons.directions_car_outlined,
+            color: Colors.white24,
+            size: 42,
+          ),
         ),
       );
     }
 
     return CachedNetworkImage(
       imageUrl: url,
-      // Drawn at 86. Without this it decoded the full-size photograph
-      // into a thumbnail — the single biggest waste of the lot.
-      memCacheWidth: 260,
-      width: 86,
-      height: 64,
+      // Drawn no wider than a phone. Without this it decoded the
+      // full-size photograph to fill a card — the single biggest waste
+      // on this screen.
+      memCacheWidth: 900,
       fit: BoxFit.cover,
-      placeholder: (_, _) =>
-          Container(width: 86, height: 64, color: _cardInner),
-      errorWidget: (_, _, _) =>
-          Container(width: 86, height: 64, color: _cardInner),
+      placeholder: (_, _) => const ColoredBox(color: _cardInner),
+      errorWidget: (_, _, _) => const ColoredBox(color: _cardInner),
     );
   }
 
@@ -1487,93 +2098,6 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     final name = parts.join(' ');
     return name.isEmpty ? 'Your vehicle' : name;
   }
-
-  Widget _likesPill(ThemeProvider theme, int likes) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: _cardInner,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.favorite, size: 15, color: theme.primaryColor),
-          const SizedBox(width: 6),
-          Text(
-            _formatCount(likes),
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  static String _formatCount(int n) {
-    if (n < 1000) return '$n';
-
-    final s = n.toString();
-    final buffer = StringBuffer();
-
-    for (var i = 0; i < s.length; i++) {
-      if (i > 0 && (s.length - i) % 3 == 0) buffer.write(',');
-      buffer.write(s[i]);
-    }
-
-    return buffer.toString();
-  }
-
-  Widget _reminderStrip(ThemeProvider theme, String? garageId) {
-    final due = _dueDate(_reminder!);
-
-    return InkWell(
-      onTap: garageId == null
-          ? null
-          : () => Navigator.pushNamed(
-              context,
-              AppRoutes.vehicleDetail,
-              arguments: {'garageId': garageId},
-            ),
-      child: Container(
-        decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: Color(0xFF2A2A2E))),
-        ),
-        padding: const EdgeInsets.fromLTRB(14, 13, 12, 13),
-        child: Row(
-          children: [
-            Expanded(
-              child: RichText(
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                text: TextSpan(
-                  text: 'Upcoming reminder: ',
-                  style: TextStyle(fontSize: 14.5, color: theme.subtextColor),
-                  children: [
-                    TextSpan(
-                      text: due == null ? 'soon' : _formatDate(due),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const Icon(Icons.chevron_right, size: 20, color: Colors.white54),
-          ],
-        ),
-      ),
-    );
-  }
-
-  static String _formatDate(DateTime d) =>
-      '${d.day.toString().padLeft(2, '0')}/'
-      '${d.month.toString().padLeft(2, '0')}/${d.year}';
 
   Widget _eventsSection(ThemeProvider theme) {
     if (_events.isEmpty) return const SizedBox.shrink();
@@ -2002,8 +2526,8 @@ class YourWeekPanelState extends State<YourWeekPanel> {
               ),
 
               // What the card is FOR: whether there is anything to do.
-              // "Closes 7pm" on a game already guessed would invite a
-              // tap that cannot change anything.
+              // A closing time on a game already guessed would invite
+              // a tap that cannot change anything.
               Positioned(
                 top: 12,
                 right: 12,
@@ -2099,9 +2623,23 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     }
 
     if (game.hasPlayed) return 'Guessed';
-    if (!game.isOpen) return 'Opens 7am';
 
-    return 'Closes 7pm';
+    // ── THE HOURS COME FROM THE GAME ─────────────────────────────
+    //
+    // These were "Opens 7am" and "Closes 7pm", written out. The hours
+    // live on each puzzle's row and are set when it is scheduled, so
+    // moving the game to 8am and 8pm left this badge insisting on 7 -
+    // see the note at the top of guess_screen.dart.
+    //
+    // Without a time the badge says the state alone, which is what it
+    // is really for: whether there is anything to do.
+    if (!game.isOpen) {
+      return game.opensLabel.isEmpty
+          ? 'Not open yet'
+          : 'Opens ${game.opensLabel}';
+    }
+
+    return game.closesLabel.isEmpty ? 'Open' : 'Closes ${game.closesLabel}';
   }
 
   /// Grey bars in the shape of what is coming.
@@ -2123,7 +2661,12 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        bar(96, double.infinity, 16),
+        // Your garage: its heading, then the card. Both, and at the
+        // card's real height — a 96pt placeholder under a section that
+        // draws 196 made the whole page jump when the garage landed.
+        bar(22, 180),
+        const SizedBox(height: 10),
+        bar(_garageCardHeight, double.infinity, 16),
         const SizedBox(height: 28),
         bar(22, 210),
         const SizedBox(height: 14),

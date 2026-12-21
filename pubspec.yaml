@@ -16,8 +16,8 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 4.8.7+2
-# version: 4.7.9+109
+version: 4.9.1+3
+# version: 4.9.2+113
 
 environment:
   sdk: ^3.9.2
@@ -119,6 +119,22 @@ dependencies:
     sdk: flutter
   photo_manager_image_provider: ^2.2.0
   encrypt: ^5.0.3
+  youtube_player_flutter: ^10.0.1
+  audio_service: ^0.18.19
+
+  # Short sound effects - the trivia countdown. NOT audio_service,
+  # which is above it: that one is for background media with a
+  # notification and a lock screen, and using it for a 55ms tick means
+  # claiming an audio session the phone will show controls for.
+  audioplayers: ^6.1.0
+
+  # Choosing a PDF off the phone, for a vehicle's documents. image_picker
+  # and photo_manager are both gallery-only, and an insurance certificate
+  # is almost never in the camera roll - a document picker is a native
+  # sheet on each platform and not something to hand-roll for one screen.
+  file_picker: ^8.1.7
+  local_auth: ^3.0.2
+  pdfx: ^2.11.1
 
 dev_dependencies:
   flutter_test:
@@ -189,6 +205,10 @@ flutter:
     # "Continue with Google" button -- see the note in the file.
     - assets/google-g.svg
     - assets/bg-points.jpg
+    # The trivia countdown. The directory, not each file, because the
+    # set will grow and a missing entry fails silently at runtime
+    # rather than at build time.
+    - assets/sounds/
     - assets/nav-icons/
     - assets/video01.mp4
     - assets/svgs/heart.svg
@@ -202,6 +222,7 @@ flutter:
     - assets/app-icons/06-Clubs.svg
     - assets/app-icons/06-photo.svg
     - assets/app-icons/07-groups.svg
+    - assets/app-icons/07_Video.svg
     - assets/app-icons/header-notification.svg
     - assets/app-icons/header-plus.svg
     - assets/app-icons/header-qr.svg

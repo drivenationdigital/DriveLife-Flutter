@@ -47,10 +47,11 @@ import 'package:drivelife/config/feature_flags.dart';
 import 'package:drivelife/screens/roads/add_road_screen.dart';
 import 'package:drivelife/screens/roads/roads_list_screen.dart';
 import 'package:drivelife/screens/media/new_gallery_screen.dart';
-import 'package:drivelife/screens/media/media_screen.dart';
+import 'package:drivelife/screens/watch/watch_screen.dart';
 import 'package:drivelife/services/auth_service.dart';
 import 'package:drivelife/services/firebase_messaging_service.dart';
 import 'package:drivelife/utils/navigation_helper.dart';
+import 'package:drivelife/widgets/coach_mark.dart';
 import 'package:drivelife/widgets/shared_header_actions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -68,6 +69,9 @@ class HomeTabs extends StatefulWidget {
 }
 
 class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
+  /// What the Watch coach mark points at. See [_showWhatsNew].
+  final GlobalKey _watchTabKey = GlobalKey();
+
   // int _currentIndex = 0;
   AccountType? _lastAccountType;
 
@@ -77,11 +81,17 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
   // Two levels of navigation, and they are not the same thing.
   //
   // The BOTTOM bar picks a destination: Home, Discover, Photos, Garage,
-  // Account. The TOP row picks a section WITHIN Home: For You, Events,
+  // Account. The TOP row picks a section WITHIN Home: Garage, Events,
   // Places, Groups. Sections used to be bottom tabs, which is why the two
   // lists read as though they overlap — they no longer do.
+  //
+  // The first section is called Garage, not For You. "For You" has moved
+  // down a level to the pill row inside it, where it names a feed; the
+  // section above is where somebody's own cars live, so it says so.
+  // BottomNavProvider.forYou still indexes it — that is a slot number,
+  // not the label.
   static const List<DlTopTab> _homeTabs = [
-    DlTopTab(label: 'For You', icon: 'assets/app-icons/01-Home.svg'),
+    DlTopTab(label: 'Garage', icon: 'assets/app-icons/01-Home.svg'),
     DlTopTab(label: 'Events', icon: 'assets/app-icons/02-Events.svg'),
     DlTopTab(label: 'Places', icon: 'assets/app-icons/03-Venues.svg'),
     // Tracks before Businesses: one has somewhere to go, the other is still
@@ -190,7 +200,7 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
   static const int _dHome = BottomNavProvider.home;
   static const int _dDiscover = BottomNavProvider.discover;
   static const int _dGroups = BottomNavProvider.groups;
-  static const int _dPhotos = BottomNavProvider.photos;
+  static const int _dWatch = BottomNavProvider.watch;
   static const int _dGarage = BottomNavProvider.garage;
 
   /// The destinations whose scrolling is allowed to move the bottom bar.
@@ -213,7 +223,7 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
     _dHome,
     _dGroups,
     _dGarage,
-    _dPhotos,
+    _dWatch,
   };
 
   // Garage is a destination again, in the slot Account used to hold. The
@@ -296,6 +306,13 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
     // and notifying while the tree is still building is the classic
     // way to get "setState() or markNeedsBuild() called during build".
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadPoints());
+
+    // One frame later than the others, deliberately: the nav bar has
+    // to have been laid out before its Watch item has a position to
+    // point at, and a tip measured during the first frame gets a zero
+    // rect and skips itself - permanently, because it has already
+    // been marked as seen by then.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showWhatsNew());
 
     _buildScreens();
     _reloadUserData();
@@ -422,8 +439,22 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
       // Handed the shell's scroll listener like every other
       // destination. Without it this screen scrolled in silence and
       // the bottom bar sat there through all of it.
+      // ── WATCH, WHERE THE MEDIA TAB USED TO BE ──────────────────
+      //
+      // Same slot, same feature flag, same position in the bar - the
+      // order here and the constants in BottomNavProvider are matched
+      // by INDEX, so swapping the screen rather than moving the slot
+      // is what keeps every other destination where it was.
+      //
+      // MediaScreen is still reachable on its route (routes.dart) and
+      // still owns the video sections; it is simply not a tab any
+      // more. See kShowGallerySections in media_screen.dart for what
+      // is parked inside it.
       if (FeatureFlags.mediaTab)
-        MediaScreen(chrome: _chrome)
+        // Handed the shell's scroll listener like every other
+        // destination. Without it this screen scrolled in silence and
+        // the bottom bar sat there through all of it.
+        WatchScreen(chrome: _chrome)
       else
         const SizedBox.shrink(),
 
@@ -491,10 +522,14 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
       // Positional, and matched to BottomNavProvider's constants by
       // the assert below. The order here IS the order on the bar.
       _buildHome(theme),
+      // Watch is second now. It is the only one taken from _screens
+      // rather than built here - see the note on _screens - so the
+      // skip stays where it is and only its POSITION in this list
+      // moved.
+      ..._screens.skip(3).take(1),
       _buildGarage(theme),
       _buildDiscover(),
       _buildGroups(theme),
-      ..._screens.skip(3).take(1),
     ];
 
     assert(
@@ -955,13 +990,14 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
           // is for making things, which drawing a road is.
           if (FeatureFlags.drivingRoads)
             _CreateAction(
-              label: '+ Add Route',
+              // No '+'. Every card in this menu adds something and
+              // none of the others announces it; a plus here read as
+              // a second button inside the one being tapped.
+              label: 'Add Route',
               subtitle: 'Roads worth driving',
               icon: Icons.add_road_outlined,
-              onTap: () => NavigationHelper.navigateTo(
-                context,
-                const AddRoadScreen(),
-              ),
+              onTap: () =>
+                  NavigationHelper.navigateTo(context, const AddRoadScreen()),
             ),
           _CreateAction(
             label: 'Event Manager',
@@ -974,16 +1010,15 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
             // Manager" is asking for.
             onTap: _openEventsManager,
           ),
-          // Last, and the only outlined one. See
-          // _CreateAction.outlined: it reads a ticket rather than
-          // making anything, so it is marked out — but with a gold
-          // edge rather than the black card it used to be, which
-          // shouted the difference louder than it deserved.
+          // Last, because it reads a tag rather than making
+          // anything. That used to be said with a gold border as
+          // well as with the position, and the border was doing the
+          // shouting - the menu now looks like one set of cards,
+          // which is what it is.
           _CreateAction(
             label: 'Scan QR Code',
-            subtitle: 'DriveLife vehicle tags',
+            subtitle: 'DriveLife tag',
             svg: 'assets/app-icons/header-qr.svg',
-            outlined: true,
             onTap: () => SharedHeaderIcons.scanQrCode(context),
           ),
           // Add Venue has gone from this menu. CreateVenueScreen is
@@ -1291,10 +1326,43 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
           icon: (sel) => svg('assets/nav-icons/01-home.svg', sel),
         ),
         DlNavItem(
+          label: 'Watch',
+          // app-icons, NOT nav-icons - the same split as Discover
+          // above. pubspec declares these one file at a time, so a
+          // typo here is a missing asset at runtime rather than a
+          // build error.
+          //
+          // Capital V, matching the file on disk: asset lookups are
+          // case-sensitive once bundled, whatever Windows does
+          // locally.
+          icon: (sel) => svg('assets/app-icons/07_Video.svg', sel),
+          // Pointed at once, by the coach mark that introduces the
+          // tab. See _showWhatsNew.
+          pointerKey: _watchTabKey,
+        ),
+        DlNavItem(
           label: 'Garage',
-          // A real icon at last. This was a borrowed Material glyph
-          // because assets/app-icons had no car.
-          icon: (sel) => svg('assets/nav-icons/02-garage.svg', sel),
+          // ── THE TAG BADGE LIVES HERE NOW ──────────────────────
+          //
+          // It was on the media tab, because that is where approving
+          // a photo of your car used to happen. That queue moved to
+          // Garage > My Garage, so the badge followed it - a count
+          // pointing at a tab that no longer has the thing being
+          // counted is worse than no count.
+          //
+          // Unseen rather than the whole pending queue: a badge
+          // mirroring every outstanding tag would never clear, and a
+          // dot that is always on is one people stop reading.
+          icon: (sel) => Consumer<PendingTagsProvider>(
+            builder: (context, tags, child) => _BadgedIcon(
+              count: tags.unseen,
+              color: theme.primaryColor,
+              child: child!,
+            ),
+            // A real icon at last. This was a borrowed Material glyph
+            // because assets/app-icons had no car.
+            child: svg('assets/nav-icons/02-garage.svg', sel),
+          ),
         ),
         DlNavItem(
           label: 'Map',
@@ -1311,21 +1379,6 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
           label: 'Groups',
           icon: (sel) => svg('assets/nav-icons/04-groups.svg', sel),
         ),
-        DlNavItem(
-          label: 'Media',
-          // Carries the unseen-tag count. Unseen rather than the whole
-          // pending queue: a badge mirroring every outstanding tag would
-          // never clear, and a dot that is always on is one people stop
-          // reading.
-          icon: (sel) => Consumer<PendingTagsProvider>(
-            builder: (context, tags, child) => _BadgedIcon(
-              count: tags.unseen,
-              color: theme.primaryColor,
-              child: child!,
-            ),
-            child: svg('assets/nav-icons/05-media.svg', sel),
-          ),
-        ),
         // No Search item. It moved to the For You pill row — see
         // _CustomTabBar in posts_screen.dart. 06-search.svg is still in
         // assets and still used there.
@@ -1333,10 +1386,63 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
     );
   }
 
+  /// Introduces what this release added, once.
+  ///
+  /// ── WHY THE SHELL SHOWS THESE AND NOT THE SCREENS ───────────────
+  ///
+  /// Both things worth pointing at - the Watch tab and the search
+  /// button - live in chrome this shell owns. A tip shown from inside
+  /// the For You feed would be dimming a screen that does not draw
+  /// either target, and would fire again every time somebody came
+  /// back to that tab.
+  ///
+  /// Only on Home, and only when nothing else is in the way. A
+  /// pointer at the bottom bar while a notification sheet is open
+  /// points at something covered up.
+  Future<void> _showWhatsNew() async {
+    if (!mounted || _currentIndex != 0) {
+      return;
+    }
+
+    // Read off the live feed rather than from a library-level key.
+    // That key used to be shared by every PostsScreen ever built,
+    // which is one place too many during a route change - see the note
+    // on PostsScreenState.searchKey.
+    //
+    // Null until the feed has built once. The tip is simply left out
+    // then: it points at a button that is not on screen yet, and
+    // DlCoachMarks would skip it anyway.
+    final searchKey = _postsScreenKey.currentState?.searchKey;
+
+    await DlCoachMarks.show(context, [
+      DlCoachTip(
+        id: 'watch_tab_v1',
+        target: _watchTabKey,
+        title: 'Watch',
+        body:
+            'Find and watch your favourite creators here - full videos and '
+            'clips from across DriveLife.',
+      ),
+      if (searchKey != null)
+        DlCoachTip(
+          id: 'ask_search_v1',
+          target: searchKey,
+          title: 'Search, rewritten',
+          body:
+              'Ask it a question the way you would say it - "car events near '
+              'York" or "photos of GT3s" - and it works out what you meant.',
+        ),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Provider.of<ThemeProvider>(context);
-    final accountManager = Provider.of<AccountManager>(context);
+    // Read for the subscription, not for a value: it is what makes a
+    // switch rebuild this shell, and what makes didChangeDependencies
+    // fire so the account-type check there runs at all. Removing it
+    // because nothing reads the result would silently stop both.
+    Provider.of<AccountManager>(context);
 
     // The line above already subscribes to account changes, so a switch
     // brings us here. This is the only place that notices.
@@ -1346,12 +1452,20 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
     // Subscribe so the scaffold rebuilds when the active tab changes.
     context.watch<BottomNavProvider>();
 
-    // ✅ Rebuild screens if account type changes
-    final currentAccountType = accountManager.activeAccount?.accountType;
-    if (currentAccountType != _lastAccountType) {
-      _lastAccountType = currentAccountType;
-      _buildScreens();
-    }
+    // ── THE ACCOUNT-TYPE REBUILD IS NOT DONE HERE ──────────────────
+    //
+    // It used to be, as a copy of the check in
+    // didChangeDependencies(). _buildScreens() is async in name only -
+    // every await in it is commented out - so its closing
+    // setState(() => _screens = screens) ran SYNCHRONOUSLY, from
+    // inside build(). That is markNeedsBuild during a build, and the
+    // frame it corrupts is the one where the shell is being rebuilt
+    // for a new account.
+    //
+    // didChangeDependencies() is the right place and already does it:
+    // the Provider.of above registers the dependency, so every
+    // notifyListeners() from AccountManager calls it before build()
+    // and the check there has already run by the time we get here.
 
     // Safety check
     if (_screens.isEmpty) {
@@ -1488,7 +1602,6 @@ class _CreateAction {
   /// inverted reads as the one that matters, and this is the one you
   /// use least. A gold edge on the same grey says the same thing at
   /// the right volume.
-  final bool outlined;
 
   const _CreateAction({
     required this.label,
@@ -1497,7 +1610,6 @@ class _CreateAction {
     this.svg,
     this.points,
     this.subtitle,
-    this.outlined = false,
   });
 }
 
@@ -1526,14 +1638,6 @@ class _CreateCard extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(18),
         child: Container(
-          decoration: action.outlined
-              ? BoxDecoration(
-                  // 1.5, not 1: a hairline against this grey reads as
-                  // an artefact at a glance rather than as a choice.
-                  border: Border.all(color: theme.primaryColor, width: 1.5),
-                  borderRadius: BorderRadius.circular(18),
-                )
-              : null,
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1557,11 +1661,7 @@ class _CreateCard extends StatelessWidget {
                             BlendMode.srcIn,
                           ),
                         )
-                      : Icon(
-                          action.icon,
-                          size: 24,
-                          color: theme.primaryColor,
-                        ),
+                      : Icon(action.icon, size: 24, color: theme.primaryColor),
                 ),
               ),
               const SizedBox(height: 14),

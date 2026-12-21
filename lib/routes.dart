@@ -1,4 +1,6 @@
 import 'package:drivelife/screens/guess/guess_screen.dart';
+import 'package:drivelife/screens/vote/car_vote_bracket_screen.dart';
+import 'package:drivelife/screens/vote/car_vote_screen.dart';
 import 'package:drivelife/screens/create-post/post_tag_screen.dart';
 import 'package:drivelife/screens/points/points_screen.dart';
 import 'package:drivelife/main.dart';
@@ -18,6 +20,7 @@ import 'package:drivelife/screens/events/event_admin_view_screen.dart';
 import 'package:drivelife/screens/events/event_detail_screen.dart';
 import 'package:drivelife/screens/garage/garage_list_screen.dart';
 import 'package:drivelife/screens/tracks/view_track_screen.dart';
+import 'package:drivelife/screens/media/video_link_screen.dart';
 import 'package:drivelife/screens/media/images_of_you_screen.dart';
 import 'package:drivelife/screens/media/media_screen.dart';
 import 'package:drivelife/screens/garage/vehicle_detail_screen.dart';
@@ -31,6 +34,9 @@ import 'package:drivelife/utils/deeplinks_helper.dart';
 import 'package:drivelife/widgets/auth/email_verification.dart';
 import 'package:drivelife/widgets/profile/post_detail_screen.dart';
 import 'package:drivelife/screens/auth/register/step_brands.dart';
+import 'package:drivelife/screens/recap/recap_screen.dart';
+import 'package:drivelife/screens/search/ask_screen.dart';
+import 'package:drivelife/screens/trivia/trivia_screen.dart';
 import 'package:flutter/material.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/auth/splash_screen.dart';
@@ -82,14 +88,32 @@ class AppRoutes {
   /// notification router does not have to import a screen.
   static const String postTags = '/post-tags';
   static const String vehicleDetail = '/vehicle-detail';
+
+  /// One video, opened from a shared link.
+  ///
+  /// Everything in the app pushes [VideoWatchScreen] directly, because
+  /// it already holds the video. A link holds an id and nothing else,
+  /// so this route is the one path that has to fetch first.
+  static const String videoDetail = '/video-detail';
   static const String points = '/points';
   static const String guess = '/guess';
+  static const String trivia = '/trivia';
+  static const String recap = '/recap';
+
+  /// The car vote. Named rather than pushed directly because a
+  /// notification has to reach it without the router importing a
+  /// screen.
+  static const String carVote = '/car-vote';
 
   static const String editProfile = '/edit-profile';
   static const String manageSocialLinks = '/manage-social-links';
   static const String createPost = '/create-post';
   static const String garageList = '/garage-list';
   static const String search = '/search';
+
+  // Not /search, which is the existing tabbed search over one kind of
+  // thing at a time. This is the free-text one.
+  static const String ask = '/ask';
   static const String shop = '/shop';
   static const String checkout = '/checkout';
   static const String orderSuccess = '/order-success';
@@ -403,6 +427,23 @@ class AppRoutes {
             highlightCommentId: args['highlightCommentId'],
           ),
         );
+      case ask:
+        return _slide(const AskScreen());
+      case trivia:
+        // Optional arguments: opened from the home tile there are
+        // none, from a result notification there is a tab.
+        final triviaArgs = settings.arguments as Map<String, dynamic>?;
+
+        return _slide(
+          TriviaScreen(
+            tab: int.tryParse('${triviaArgs?['tab'] ?? 0}') ?? 0,
+          ),
+        );
+      case recap:
+        // No arguments. The recap is always about the person signed
+        // in, and a recap that could be asked for by user id is a
+        // recap somebody else can read.
+        return _slide(const RecapScreen());
       case guess:
         // Optional arguments: opened from the home card there are
         // none, from a result notification there is a tab, and from a
@@ -414,11 +455,24 @@ class AppRoutes {
             date: guessArgs?['date'] as String?,
           ),
         );
+      case carVote:
+        // 'bracket' from the winner notification, which is sent when
+        // the season is over and there is nothing left to vote on.
+        // Anything else opens today's matchups.
+        final voteArgs = settings.arguments as Map<String, dynamic>?;
+        return _slide(
+          voteArgs?['view'] == 'bracket'
+              ? const CarVoteBracketScreen()
+              : const CarVoteScreen(),
+        );
       case points:
         return _slide(const PointsScreen());
       case vehicleDetail:
         final args = settings.arguments as Map<String, dynamic>;
         return _slide(VehicleDetailScreen(garageId: args['garageId']));
+      case videoDetail:
+        final args = settings.arguments as Map<String, dynamic>;
+        return _slide(VideoLinkScreen(postId: '${args['postId']}'));
       default:
         debugPrint('⚠️ [AppRoutes] No route defined for: ${settings.name}');
         return _slide(

@@ -43,6 +43,35 @@ class InteractionsAPI {
     }
   }
 
+  /// Repost a post, or take the repost back. One route does both.
+  ///
+  /// Returns the state the server ended in - `is_reposted` and
+  /// `reposts_count` - so a card that got out of step corrects itself
+  /// rather than staying wrong until the feed reloads. Null means the
+  /// call never landed, and the caller puts its own figures back.
+  static Future<Map<String, dynamic>?> maybeRepostPost(String postId) async {
+    try {
+      final user = await _auth.getUser();
+      final token = await _auth.getToken();
+      if (user == null || token == null) return null;
+
+      final response = await http.post(
+        Uri.parse('$_baseUrl/toggle-repost-post'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'user_id': user['id'], 'post_id': postId}),
+      );
+
+      final data = jsonDecode(response.body);
+
+      return data is Map<String, dynamic> && data['success'] == true
+          ? data
+          : null;
+    } catch (e) {
+      debugPrint('Error reposting post: $e');
+      return null;
+    }
+  }
+
   static Future<CommentsResponse> fetchComments(String postId) async {
     try {
       final user = await _auth.getUser();

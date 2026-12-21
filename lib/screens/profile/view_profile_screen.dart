@@ -12,7 +12,7 @@ import 'package:drivelife/screens/garage/garage_list_screen.dart';
 import 'package:drivelife/widgets/garage/vehicle_card.dart';
 import 'package:drivelife/screens/profile/edit_profile_settings_screen.dart';
 import 'package:drivelife/screens/profile/followers_screen.dart';
-import 'package:drivelife/widgets/profile/post_detail_screen.dart';
+import 'package:drivelife/screens/profile/profile_posts_screen.dart';
 import 'package:drivelife/widgets/profile/profile_avatar.dart';
 import 'package:drivelife/widgets/image_viewer_screen.dart';
 import 'package:flutter/material.dart';
@@ -1039,6 +1039,7 @@ class _ViewProfileScreenState extends State<ViewProfileScreen>
               // when it IS the whole tab.
               emptyFillsViewport: _taggedPhotos.isEmpty,
               emptyLabel: 'Nothing tagged yet',
+              tagged: true,
             ),
           ],
         );
@@ -1220,6 +1221,11 @@ class _ViewProfileScreenState extends State<ViewProfileScreen>
     bool emptyFillsViewport = true,
     String emptyLabel = 'No posts yet',
     List<Map<String, dynamic>> galleryPhotos = const [],
+    // Which run of posts this grid is showing. Carried through to the
+    // tile so that opening one hands the reader the right feed, and
+    // keeps paging it from where this grid got to rather than from
+    // page one.
+    bool tagged = false,
   }) {
     // ✅ Show skeleton loading when initially loading posts
     if (posts.isEmpty &&
@@ -1291,7 +1297,7 @@ class _ViewProfileScreenState extends State<ViewProfileScreen>
 
             final postIndex = index - galleryPhotos.length;
             if (postIndex < posts.length) {
-              return _buildPostTile(posts[postIndex], theme);
+              return _buildPostTile(posts, postIndex, theme, tagged: tagged);
             }
 
             // ✅ Show loading skeleton at bottom when loading more
@@ -1334,12 +1340,50 @@ class _ViewProfileScreenState extends State<ViewProfileScreen>
     );
   }
 
-  Widget _buildPostTile(Post post, ThemeProvider theme) {
-    return GestureDetector(
-      onTap: () => NavigationHelper.navigateTo(
-        context,
-        PostDetailScreen(postId: post.id),
+  /// Open the posts feed at [index].
+  ///
+  /// Paging carries over: the feed is told the page this grid would ask
+  /// for next and whether there is one, so scrolling past the bottom of
+  /// what the grid had continues the same sequence instead of fetching
+  /// page one again and showing the first nine twice.
+  Future<void> _openPost(
+    List<Post> posts,
+    int index, {
+    bool tagged = false,
+  }) async {
+    final userId = _userProfile?['id'];
+    if (userId == null) return;
+
+    final changed = await NavigationHelper.navigateTo<bool>(
+      context,
+      ProfilePostsScreen(
+        userId: userId is int ? userId : int.tryParse('$userId') ?? 0,
+        posts: posts,
+        initialIndex: index,
+        tagged: tagged,
+        nextPage: tagged ? _taggedPage : _postsPage,
+        hasMore: tagged ? _hasMoreTagged : _hasMorePosts,
       ),
+    );
+
+    // Something was deleted in there, so this grid is now showing a
+    // tile with nothing behind it.
+    if (changed == true && mounted) _refreshProfile();
+  }
+
+  Widget _buildPostTile(
+    List<Post> posts,
+    int index,
+    ThemeProvider theme, {
+    bool tagged = false,
+  }) {
+    final post = posts[index];
+
+    return GestureDetector(
+      // The whole run, opened at this tile, rather than this post on
+      // its own. Reading the next one was back, tap, back, tap - and
+      // the grid lost its place every time.
+      onTap: () => _openPost(posts, index, tagged: tagged),
       child: Container(
         decoration: BoxDecoration(
           color: theme.cardColor,
