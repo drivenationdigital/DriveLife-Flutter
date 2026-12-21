@@ -607,7 +607,7 @@ class _GaragePlate extends StatelessWidget {
               // nothing to gain from decoding beyond it. PostCard caps
               // its own feed images the same way.
               memCacheWidth: 1200,
-              placeholder: (_, _) => Container(color: const Color(0xFFF0F0F0)),
+              placeholder: (_, _) => Container(color: _skel(context)),
               errorWidget: (_, _, _) => const _NoPhoto(),
             )
           else
@@ -689,7 +689,7 @@ class _GroupRow extends StatelessWidget {
                       // a thumbnail is most of a megabyte for nothing.
                       memCacheWidth: 160,
                       placeholder: (_, _) =>
-                          Container(color: const Color(0xFFEDEDED)),
+                          Container(color: _skel(context)),
                       errorWidget: (_, _, _) =>
                           _GroupBadge(accent: accent),
                     )
@@ -754,18 +754,28 @@ class _GroupBadge extends StatelessWidget {
 }
 
 /// Stands in for a photograph that is missing or will not load.
+/// The grey a photograph sits on before it loads.
+///
+/// Hardcoded light greys are the one thing a dark feed cannot absorb:
+/// the placeholder is drawn first and largest, so an unthemed one is a
+/// white rectangle flashing on every card as the list scrolls.
+Color _skel(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+    ? const Color(0xFF2A2A2A)
+    : const Color(0xFFF0F0F0);
+
 class _NoPhoto extends StatelessWidget {
   const _NoPhoto();
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: const Color(0xFFF0F0F0),
+      color: _skel(context),
       alignment: Alignment.center,
       child: Icon(
         Icons.directions_car_outlined,
         size: 34,
-        color: Colors.grey.shade400,
+        color: Theme.of(context).hintColor,
       ),
     );
   }
@@ -870,7 +880,7 @@ class _Tile extends StatelessWidget {
           imageUrl: url,
           fit: BoxFit.cover,
           memCacheWidth: decodeWidth,
-          placeholder: (_, _) => Container(color: const Color(0xFFF4F4F4)),
+          placeholder: (_, _) => Container(color: _skel(context)),
           errorWidget: (_, _, _) => const _NoPhoto(),
         ),
         if (overlay != null)
@@ -922,7 +932,9 @@ class _ResponseButton extends StatelessWidget {
     final accent = theme.primaryColor;
 
     return Material(
-      color: emphasis ? accent.withValues(alpha: 0.10) : const Color(0xFFF4F4F4),
+      color: emphasis
+          ? accent.withValues(alpha: 0.10)
+          : theme.surfaceColor,
       borderRadius: BorderRadius.circular(10),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -935,7 +947,7 @@ class _ResponseButton extends StatelessWidget {
               Icon(
                 icon,
                 size: 15,
-                color: emphasis ? accent : const Color(0xFF6B6B6B),
+                color: emphasis ? accent : theme.subtextColor,
               ),
               const SizedBox(width: 6),
               Flexible(
@@ -946,7 +958,7 @@ class _ResponseButton extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
-                    color: emphasis ? accent : const Color(0xFF6B6B6B),
+                    color: emphasis ? accent : theme.subtextColor,
                   ),
                 ),
               ),

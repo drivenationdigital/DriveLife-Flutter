@@ -307,7 +307,7 @@ class _WatchStripState extends State<WatchStrip> {
             fit: StackFit.expand,
             children: [
               if (video.thumbnailUrl.isEmpty)
-                Container(color: Colors.grey.shade300)
+                Container(color: dl.skeletonColor)
               else
                 CachedNetworkImage(
                   imageUrl: video.thumbnailUrl,
@@ -317,9 +317,9 @@ class _WatchStripState extends State<WatchStrip> {
                   // for pixels nothing can draw.
                   memCacheWidth: decodeWidthFor(context, logicalWidth: 272),
                   fadeInDuration: const Duration(milliseconds: 120),
-                  placeholder: (_, _) => Container(color: Colors.grey.shade300),
+                  placeholder: (_, _) => Container(color: dl.skeletonColor),
                   errorWidget: (_, _, _) =>
-                      Container(color: Colors.grey.shade300),
+                      Container(color: dl.skeletonColor),
                 ),
 
               // The gradient is what makes white text legible over a

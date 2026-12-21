@@ -122,7 +122,15 @@ class _AppUpdateTileState extends State<AppUpdateTile> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: Material(
-        color: const Color(0xFF0B0B0B),
+        // Near-black in the light feed, where it is meant to stand out.
+        // On a #121212 page that is DARKER than the page, so the card
+        // loses its edge and the tile reads as loose text. Same pair
+        // your_week.dart uses for its black cards: lighter than what it
+        // sits on, whichever way round the theme is. The white text on
+        // it is correct either way.
+        color: theme.isDarkMode
+            ? const Color(0xFF232326)
+            : const Color(0xFF0B0B0B),
         borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

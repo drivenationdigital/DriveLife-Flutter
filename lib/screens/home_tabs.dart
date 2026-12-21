@@ -1042,7 +1042,7 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
                     height: 4,
                     margin: const EdgeInsets.only(bottom: 18),
                     decoration: BoxDecoration(
-                      color: Colors.grey.shade300,
+                      color: Theme.of(context).dividerColor,
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -1922,14 +1922,14 @@ class _HeaderAccount extends StatelessWidget {
                     : Container(
                         width: _face,
                         height: _face,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFF4F4F4),
+                        decoration: BoxDecoration(
+                          color: Provider.of<ThemeProvider>(context).surfaceColor,
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.person_outline,
                           size: 17,
-                          color: Color(0xFF111111),
+                          color: Provider.of<ThemeProvider>(context).textColor,
                         ),
                       ),
               ),
@@ -2007,8 +2007,10 @@ class _PointsPill extends StatelessWidget {
                 // for something only the digits are waiting on.
                 if (!loaded)
                   Shimmer.fromColors(
-                    baseColor: Colors.grey.shade300,
-                    highlightColor: Colors.grey.shade100,
+                    baseColor: theme.skeletonColor,
+                    highlightColor: theme.isDarkMode
+                        ? const Color(0xFF3A3A3A)
+                        : Colors.grey.shade100,
                     child: Container(
                       // About as wide as a four-figure balance. Close
                       // enough that the pill does not visibly resize

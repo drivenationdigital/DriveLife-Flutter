@@ -330,8 +330,14 @@ class _Badge extends StatelessWidget {
         color: const Color(0xFFE53935),
         borderRadius: BorderRadius.circular(9),
         // A ring in the row's own colour, so the pill reads as sitting on
-        // top of the chip rather than being part of it.
-        border: Border.all(color: Colors.white, width: 2),
+        // top of the chip rather than being part of it. Which is why it
+        // cannot be a hardcoded white: in dark mode that is the one
+        // colour the row is NOT, and the ring stops reading as a cutout
+        // and starts reading as a white outline somebody drew on.
+        border: Border.all(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          width: 2,
+        ),
       ),
       alignment: Alignment.center,
       child: Text(

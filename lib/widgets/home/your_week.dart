@@ -132,6 +132,18 @@ class YourWeekPanelState extends State<YourWeekPanel> {
       : _cardBlackLight;
   static const Color _cardInner = Color(0xFF232326);
 
+  /// The loading-block and image-placeholder grey.
+  ///
+  /// #EDEDED reads as a gap in the light feed and as a flashbulb on a
+  /// #121212 page - and a placeholder is the FIRST thing drawn, so that
+  /// flash is what dark mode opens with. The same two values the theme
+  /// defines for skeletons; a static helper because the methods that
+  /// draw placeholders take no provider.
+  static Color _skel(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+      ? const Color(0xFF2A2A2A)
+      : const Color(0xFFEDEDED);
+
   /// Every car in the garage, owned ones first, each with its own next
   /// reminder already looked up.
   ///
@@ -607,7 +619,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     }
 
     return Material(
-      color: const Color(0xFF0B0B0B),
+      color: _card(context),
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -676,7 +688,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     const gold = Color(0xFFAE9159);
 
     return Material(
-      color: const Color(0xFF0B0B0B),
+      color: _card(context),
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -1010,12 +1022,12 @@ class YourWeekPanelState extends State<YourWeekPanel> {
                 // tall enough that three spots filled the screen.
                 width: 56,
                 height: 44,
-                color: const Color(0xFFEDEDED),
+                color: theme.skeletonColor,
                 child: (spot.image ?? '').isEmpty
                     ? Icon(
                         Icons.directions_car_outlined,
                         size: 22,
-                        color: Colors.grey.shade400,
+                        color: theme.subtextColor,
                       )
                     : CachedNetworkImage(
                         imageUrl: spot.image!,
@@ -1048,7 +1060,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 13.5,
-                      color: Colors.grey.shade600,
+                      color: theme.subtextColor,
                     ),
                   ),
                 ],
@@ -1184,7 +1196,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
     return SizedBox(
       width: _venueCardWidth,
       child: Material(
-        color: Colors.white,
+        color: theme.cardColor,
         borderRadius: BorderRadius.circular(14),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -1205,7 +1217,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
                         fit: BoxFit.cover,
                         memCacheWidth: 900,
                         placeholder: (_, _) =>
-                            Container(color: const Color(0xFFEFEFEF)),
+                            Container(color: theme.skeletonColor),
                         errorWidget: (_, _, _) => _venuePlaceholder(),
                       )
                     : _venuePlaceholder(),
@@ -1219,11 +1231,11 @@ class YourWeekPanelState extends State<YourWeekPanel> {
                       venue.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.2,
-                        color: Color(0xFF111111),
+                        color: theme.textColor,
                       ),
                     ),
                     if (meta.isNotEmpty) ...[
@@ -1232,10 +1244,10 @@ class YourWeekPanelState extends State<YourWeekPanel> {
                         meta,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
-                          color: Color(0xFF8A8A8A),
+                          color: theme.subtextColor,
                         ),
                       ),
                     ],
@@ -1251,8 +1263,12 @@ class YourWeekPanelState extends State<YourWeekPanel> {
 
   Widget _venuePlaceholder() {
     return Container(
-      color: const Color(0xFFEFEFEF),
-      child: Icon(Icons.place_outlined, size: 26, color: Colors.grey.shade400),
+      color: _skel(context),
+      child: Icon(
+        Icons.place_outlined,
+        size: 26,
+        color: Theme.of(context).hintColor,
+      ),
     );
   }
 
@@ -1269,7 +1285,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
   /// the least claim to.
   Widget _runAClub(ThemeProvider theme) {
     return Material(
-      color: const Color(0xFFF2F2F2),
+      color: theme.surfaceColor,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -1282,14 +1298,14 @@ class YourWeekPanelState extends State<YourWeekPanel> {
                 width: 56,
                 height: 56,
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: theme.cardColor,
                   borderRadius: BorderRadius.circular(14),
                 ),
                 alignment: Alignment.center,
-                child: const Icon(
+                child: Icon(
                   Icons.verified_user_outlined,
                   size: 26,
-                  color: Color(0xFF111113),
+                  color: theme.textColor,
                 ),
               ),
               const SizedBox(width: 14),
@@ -1300,12 +1316,12 @@ class YourWeekPanelState extends State<YourWeekPanel> {
                   children: [
                     // Not a DlHeading. Headings here are uppercase, and
                     // "RUN A CLUB?" shouts a question nobody asked.
-                    const Text(
+                    Text(
                       'Run a club?',
                       style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF111113),
+                        color: theme.textColor,
                       ),
                     ),
                     const SizedBox(height: 3),
@@ -1315,14 +1331,14 @@ class YourWeekPanelState extends State<YourWeekPanel> {
                       style: TextStyle(
                         fontSize: 14.5,
                         height: 1.35,
-                        color: Colors.grey.shade600,
+                        color: theme.subtextColor,
                       ),
                     ),
                   ],
                 ),
               ),
               const SizedBox(width: 8),
-              Icon(Icons.chevron_right, size: 22, color: Colors.grey.shade500),
+              Icon(Icons.chevron_right, size: 22, color: theme.subtextColor),
             ],
           ),
         ),
@@ -2315,7 +2331,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
       placeholder: (_, _) => Container(
         height: _imageHeight,
         width: 232,
-        color: const Color(0xFFEDEDED),
+        color: _skel(context),
       ),
       errorWidget: (_, _, _) => Container(
         height: _imageHeight,
@@ -2653,7 +2669,7 @@ class YourWeekPanelState extends State<YourWeekPanel> {
       height: height,
       width: width,
       decoration: BoxDecoration(
-        color: const Color(0xFFEDEDED),
+        color: _skel(context),
         borderRadius: BorderRadius.circular(radius),
       ),
     );
