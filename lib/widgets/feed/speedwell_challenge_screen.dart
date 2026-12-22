@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/api/offers_api_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_html/flutter_html.dart';
@@ -140,6 +141,8 @@ class _SpeedwellChallengeScreenState extends State<SpeedwellChallengeScreen> {
       child: imageUrl != null
           ? Image.network(
               imageUrl,
+              // Decoded for no wider than the screen; the source can be far wider.
+              cacheWidth: decodeWidthFor(context),
               fit: BoxFit.cover,
               width: double.infinity,
               errorBuilder: (_, __, ___) => _heroPlaceholder(),
@@ -365,6 +368,9 @@ class _SpeedwellChallengeScreenState extends State<SpeedwellChallengeScreen> {
     if (d.qrUrl != null && d.qrUrl!.isNotEmpty) {
       return Image.network(
         d.qrUrl!,
+        // Decoded for a 220pt box. Without this the SOURCE
+        // size is decoded and held, at four bytes a pixel.
+        cacheWidth: decodeWidthAt(context, 220),
         width: 220,
         height: 220,
         fit: BoxFit.contain,

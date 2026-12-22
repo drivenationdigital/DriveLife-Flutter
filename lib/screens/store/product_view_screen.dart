@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/api/drivelife_api_service.dart';
 import 'package:drivelife/providers/cart_provider.dart';
 import 'package:drivelife/providers/theme_provider.dart';
@@ -556,6 +557,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                   tag: 'product-image-${_product!.id}-$index',
                   child: Image.network(
                     _galleryImages[index],
+                    // Decoded for no wider than the screen; the source can be far wider.
+                    cacheWidth: decodeWidthFor(context),
                     fit: BoxFit.contain,
                     errorBuilder: (_, _, _) => Container(
                       color: const Color(0xFFF0F0F0),
@@ -631,6 +634,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                       borderRadius: BorderRadius.circular(7),
                       child: Image.network(
                         _galleryImages[index],
+                        // Decoded for no wider than the screen; the source can be far wider.
+                        cacheWidth: decodeWidthFor(context),
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) => Container(
                           color: const Color(0xFFF0F0F0),

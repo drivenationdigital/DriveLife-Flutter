@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -364,8 +365,7 @@ class _MediaScreenState extends State<MediaScreen>
             padding: const EdgeInsets.only(top: 8, bottom: 24),
             physics: const AlwaysScrollableScrollPhysics(),
             children: [
-              if (kShowGallerySections)
-                _SearchRow(onGalleryCreated: _loadAll),
+              if (kShowGallerySections) _SearchRow(onGalleryCreated: _loadAll),
               // Uploads in flight, above everything. They are the one
               // thing on this screen somebody is actively waiting on.
               const VideoUploadTiles(),
@@ -1327,6 +1327,8 @@ class _NetworkThumb extends StatelessWidget {
 
     return CachedNetworkImage(
       imageUrl: source,
+      // Decoded for no wider than the screen; the source can be far wider.
+      memCacheWidth: decodeWidthFor(context),
       width: width,
       height: height,
       fit: BoxFit.cover,

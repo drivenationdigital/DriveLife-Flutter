@@ -3354,6 +3354,8 @@ class _Face extends StatelessWidget {
             )
           : CachedNetworkImage(
               imageUrl: url,
+              // Decoded for no wider than the screen; the source can be far wider.
+              memCacheWidth: decodeWidthFor(context),
               fit: BoxFit.cover,
               // No placeholder and no spinner: the circle's own grey is
               // the placeholder, and a spinner this size in a scrolling

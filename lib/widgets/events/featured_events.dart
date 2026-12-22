@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:flutter/material.dart';
 
 /// Featured banner card with event details
@@ -42,6 +43,8 @@ class FeaturedBannerCard extends StatelessWidget {
               children: [
                 Image.network(
                   imageUrl,
+                  // Decoded for no wider than the screen; the source can be far wider.
+                  cacheWidth: decodeWidthFor(context),
                   fit: BoxFit.cover,
                   errorBuilder: (_, __, ___) =>
                       Container(color: Colors.grey.shade800),

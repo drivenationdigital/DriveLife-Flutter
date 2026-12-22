@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -301,6 +302,8 @@ class GifPickerState extends State<GifPicker> {
                                 color: Colors.grey.shade200,
                                 child: Image.network(
                                   gif.previewUrl,
+                                  // Decoded for no wider than the screen; the source can be far wider.
+                                  cacheWidth: decodeWidthFor(context),
                                   fit: BoxFit.cover,
                                   loadingBuilder: (context, child, progress) {
                                     if (progress == null) return child;

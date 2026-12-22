@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:flutter/material.dart';
 
 const Color _gold = Color(0xFFC4A062);
@@ -33,6 +34,9 @@ class EventCard extends StatelessWidget {
               child: coverImage != null
                   ? Image.network(
                       coverImage,
+                      // Decoded for a 78pt box. Without this the SOURCE
+                      // size is decoded and held, at four bytes a pixel.
+                      cacheWidth: decodeWidthAt(context, 78),
                       width: 78,
                       height: 78,
                       fit: BoxFit.cover,

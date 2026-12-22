@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/utils/date.dart';
 import 'package:flutter/material.dart';
@@ -53,6 +54,9 @@ class TicketCard extends StatelessWidget {
             child: imageUrl != null && imageUrl!.isNotEmpty
                 ? Image.network(
                     imageUrl!,
+                    // Decoded for a 110pt box. Without this the SOURCE
+                    // size is decoded and held, at four bytes a pixel.
+                    cacheWidth: decodeWidthAt(context, 110),
                     width: 110,
                     height: 180,
                     fit: BoxFit.cover,

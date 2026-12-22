@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/videos_api.dart';
 import 'package:drivelife/models/long_video.dart';
@@ -42,8 +43,18 @@ String podcastMeta(LongVideo episode) {
 
 String _podcastDate(DateTime value) {
   const months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
   ];
 
   final local = value.toLocal();
@@ -126,9 +137,9 @@ class _PodcastScreenState extends State<PodcastScreen> {
   }
 
   Future<void> _open(LongVideo episode) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => VideoWatchScreen(video: episode)),
-    );
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => VideoWatchScreen(video: episode)));
 
     // Watching changes the view count and may fill in a duration the
     // server did not have - see dl_videos_record_view.
@@ -237,9 +248,7 @@ class _PodcastScreenState extends State<PodcastScreen> {
                   ),
                 ),
               ),
-              const Center(
-                child: _PlayCircle(size: 62, iconSize: 28),
-              ),
+              const Center(child: _PlayCircle(size: 62, iconSize: 28)),
               Positioned(
                 left: 14,
                 right: 14,
@@ -377,6 +386,8 @@ class _PodcastScreenState extends State<PodcastScreen> {
 
     return CachedNetworkImage(
       imageUrl: url,
+      // Decoded for no wider than the screen; the source can be far wider.
+      memCacheWidth: decodeWidthFor(context),
       fit: BoxFit.cover,
       placeholder: (_, __) => empty,
       errorWidget: (_, __, ___) => empty,

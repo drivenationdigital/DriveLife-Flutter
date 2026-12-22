@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/api/posts_api.dart';
 import 'package:drivelife/models/search_view_model.dart';
 import 'package:drivelife/providers/theme_provider.dart';
@@ -221,6 +222,8 @@ class _EditPostScreenState extends State<EditPostScreen> {
                   else
                     CachedNetworkImage(
                       imageUrl: media.url,
+                      // Decoded for no wider than the screen; the source can be far wider.
+                      memCacheWidth: decodeWidthFor(context),
                       fit: BoxFit.contain,
                       placeholder: (context, url) => Container(
                         color: Colors.grey.shade200,
@@ -415,6 +418,8 @@ class _EditPostScreenState extends State<EditPostScreen> {
                                 )
                         : CachedNetworkImage(
                             imageUrl: media.url,
+                            // Decoded for no wider than the screen; the source can be far wider.
+                            memCacheWidth: decodeWidthFor(context),
                             fit: BoxFit.cover,
                             placeholder: (context, url) =>
                                 Container(color: Colors.grey.shade200),

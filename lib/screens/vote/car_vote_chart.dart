@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/car_vote_api.dart';
 import 'package:drivelife/providers/theme_provider.dart';
@@ -46,7 +47,11 @@ class VoteChart extends StatelessWidget {
   /// are real vehicles with real photographs behind them.
   final void Function(VoteSubject car) onTapSubject;
 
-  const VoteChart({super.key, required this.bracket, required this.onTapSubject});
+  const VoteChart({
+    super.key,
+    required this.bracket,
+    required this.onTapSubject,
+  });
 
   static const Color _gold = Color(ThemeProvider.PRIMARY_COLOR_CODE);
   static const Color _ink = Color(0xFF101010);
@@ -140,8 +145,7 @@ class VoteChart extends StatelessWidget {
 
         // Where a round's children sit: the leaf edge for round 1,
         // otherwise the previous round's connector.
-        double childX(int round) =>
-            round == 1 ? pad + leafW : nodeX(round - 1);
+        double childX(int round) => round == 1 ? pad + leafW : nodeX(round - 1);
 
         double mirror(double x) => width - x;
 
@@ -177,10 +181,10 @@ class VoteChart extends StatelessWidget {
               // The one rule that paints the whole story gold. A later
               // round's entry_a IS the previous round's winner, so this
               // chains on its own into an unbroken run.
-              final wonA = m.winnerEntryId != null &&
-                  m.winnerEntryId == m.entryAId;
-              final wonB = m.winnerEntryId != null &&
-                  m.winnerEntryId == m.entryBId;
+              final wonA =
+                  m.winnerEntryId != null && m.winnerEntryId == m.entryAId;
+              final wonB =
+                  m.winnerEntryId != null && m.winnerEntryId == m.entryBId;
 
               segments.add(_Seg(Offset(cx, y0), Offset(px, y0), wonA));
               segments.add(_Seg(Offset(cx, y1), Offset(px, y1), wonB));
@@ -210,11 +214,17 @@ class VoteChart extends StatelessWidget {
             final halfFinal = theseRounds.last.first;
             final y = nodeY[lastRound - 1].first;
 
-            final from = half == 1 ? nodeX(lastRound) : mirror(nodeX(lastRound));
+            final from = half == 1
+                ? nodeX(lastRound)
+                : mirror(nodeX(lastRound));
             final to = half == 1 ? pad + sideW : mirror(pad + sideW);
 
             segments.add(
-              _Seg(Offset(from, y), Offset(to, y), halfFinal.winnerEntryId != null),
+              _Seg(
+                Offset(from, y),
+                Offset(to, y),
+                halfFinal.winnerEntryId != null,
+              ),
             );
           }
 
@@ -232,8 +242,8 @@ class VoteChart extends StatelessWidget {
 
               // Out, and the chart should say so: it is the most
               // interesting thing that happens to most of the field.
-              final beaten = m.winnerEntryId != null &&
-                  m.winnerEntryId != entryId;
+              final beaten =
+                  m.winnerEntryId != null && m.winnerEntryId != entryId;
 
               avatars.add(
                 Positioned(
@@ -242,7 +252,13 @@ class VoteChart extends StatelessWidget {
                   top: y - (leafW / 2),
                   width: leafW,
                   height: leafW,
-                  child: _avatar(car, size: leafW, beaten: beaten, open: m.isOpen),
+                  child: _avatar(
+                    context,
+                    car,
+                    size: leafW,
+                    beaten: beaten,
+                    open: m.isOpen,
+                  ),
                 ),
               );
             }
@@ -277,9 +293,7 @@ class VoteChart extends StatelessWidget {
                       top: 0,
                       width: centreW,
                       height: chartH,
-                      child: Center(
-                        child: _centre(decider, centreW),
-                      ),
+                      child: Center(child: _centre(context, decider, centreW)),
                     ),
                 ],
               ),
@@ -291,7 +305,7 @@ class VoteChart extends StatelessWidget {
   }
 
   /// The final, in the middle, with the two halves arriving either side.
-  Widget _centre(VoteMatchup decider, double centreW) {
+  Widget _centre(BuildContext context, VoteMatchup decider, double centreW) {
     final a = bracket.subject(decider.entryAId);
     final b = bracket.subject(decider.entryBId);
     final winner = bracket.season?.winner;
@@ -314,17 +328,21 @@ class VoteChart extends StatelessWidget {
         ),
         const SizedBox(height: 5),
         _avatar(
+          context,
           a,
           size: size,
-          beaten: decider.winnerEntryId != null &&
+          beaten:
+              decider.winnerEntryId != null &&
               decider.winnerEntryId != decider.entryAId,
           open: decider.isOpen,
         ),
         const SizedBox(height: 4),
         _avatar(
+          context,
           b,
           size: size,
-          beaten: decider.winnerEntryId != null &&
+          beaten:
+              decider.winnerEntryId != null &&
               decider.winnerEntryId != decider.entryBId,
           open: decider.isOpen,
         ),
@@ -353,6 +371,7 @@ class VoteChart extends StatelessWidget {
   /// because the whole appeal of a bracket drawn on day one is seeing
   /// the shape of what has not happened yet.
   Widget _avatar(
+    BuildContext context,
     VoteSubject? car, {
     required double size,
     required bool beaten,
@@ -373,6 +392,8 @@ class VoteChart extends StatelessWidget {
           )
         : CachedNetworkImage(
             imageUrl: car.photo,
+            // Decoded for its box - the caller already states the size.
+            memCacheWidth: decodeWidthAt(context, size),
             fit: BoxFit.cover,
             placeholder: (_, __) => Container(color: _tile),
             errorWidget: (_, __, ___) => Container(color: _tile),
@@ -381,10 +402,7 @@ class VoteChart extends StatelessWidget {
     final tile = Container(
       decoration: BoxDecoration(
         borderRadius: radius,
-        border: Border.all(
-          color: open ? _gold : _line,
-          width: open ? 2 : 1,
-        ),
+        border: Border.all(color: open ? _gold : _line, width: open ? 2 : 1),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(size * 0.22 - 1),

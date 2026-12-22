@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:flutter/material.dart';
 
 /// Loading state for search
@@ -89,6 +90,8 @@ class SearchResultCard extends StatelessWidget {
                   child: event['thumbnail'] != null
                       ? Image.network(
                           event['thumbnail'],
+                          // Decoded for its box.
+                          cacheWidth: decodeWidthAt(context, 90),
                           fit: BoxFit.cover,
                           errorBuilder: (_, __, ___) => Container(
                             color: Colors.grey.shade300,

@@ -38,6 +38,23 @@ int decodeWidthFor(
   return clampDecodeWidth(pixels, min: min, max: max);
 }
 
+/// How wide to decode an image whose drawn size the LAYOUT fixes.
+///
+/// [decodeWidthFor]'s floor of 320 is there because a width MEASURED
+/// mid-layout is briefly zero or one, and a decode pinned at that size
+/// under the full-size key is worse than a large one. A literal in the
+/// source cannot do that, so an avatar drawn at 24 may be decoded at
+/// 24 points' worth of pixels and no more.
+///
+/// That floor is the whole reason this exists: applied to the small
+/// fixed boxes around the app it would have decoded a 10px club badge
+/// at 320, which is most of the waste it was meant to prevent.
+int decodeWidthAt(BuildContext context, double logicalWidth) =>
+    clampDecodeWidth(
+      logicalWidth * MediaQuery.devicePixelRatioOf(context),
+      min: 1,
+    );
+
 /// The arithmetic of [decodeWidthFor], without a BuildContext.
 ///
 /// Separate so it can be tested directly: the interesting behaviour is

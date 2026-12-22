@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/models/driving_road.dart';
 import 'package:drivelife/screens/roads/road_detail_screen.dart';
 import 'package:drivelife/theme/dl_type.dart';
@@ -109,11 +110,7 @@ class VehicleRoadsList extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(32, 48, 32, 32),
         child: Column(
           children: [
-            const Icon(
-              Icons.route_rounded,
-              size: 42,
-              color: Color(0xFFD5D5D5),
-            ),
+            const Icon(Icons.route_rounded, size: 42, color: Color(0xFFD5D5D5)),
             const SizedBox(height: 14),
             const Text(
               'No roads yet',
@@ -192,6 +189,8 @@ class RoadRow extends StatelessWidget {
                   child: road.coverUrl.isNotEmpty
                       ? Image.network(
                           road.coverUrl,
+                          // Decoded for its box.
+                          cacheWidth: decodeWidthAt(context, 86),
                           fit: BoxFit.cover,
                           errorBuilder: (_, __, ___) => _Placeholder(accent),
                         )
@@ -243,10 +242,7 @@ class RoadRow extends StatelessWidget {
                   ],
                 ),
               ),
-              const Icon(
-                Icons.chevron_right_rounded,
-                color: Color(0xFFBDBDBD),
-              ),
+              const Icon(Icons.chevron_right_rounded, color: Color(0xFFBDBDBD)),
             ],
           ),
         ),

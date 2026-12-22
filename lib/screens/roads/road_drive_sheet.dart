@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/api/garage_api.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/providers/user_provider.dart';
@@ -32,11 +33,8 @@ class RoadDriveSheet {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (_) => _Body(
-        roadTitle: roadTitle,
-        vehicleId: vehicleId,
-        droveOn: droveOn,
-      ),
+      builder: (_) =>
+          _Body(roadTitle: roadTitle, vehicleId: vehicleId, droveOn: droveOn),
     );
   }
 }
@@ -197,9 +195,7 @@ class _BodyState extends State<_Body> {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 22),
                   child: Center(
-                    child: CircularProgressIndicator(
-                      color: theme.primaryColor,
-                    ),
+                    child: CircularProgressIndicator(color: theme.primaryColor),
                   ),
                 )
               else if (_vehicles.isEmpty)
@@ -344,8 +340,18 @@ class _BodyState extends State<_Body> {
 
   static String _monthYear(DateTime when) {
     const months = [
-      'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December',
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
     ];
 
     return '${months[when.month - 1]} ${when.year}';
@@ -393,6 +399,8 @@ class _VehicleRow extends StatelessWidget {
                   child: image.isNotEmpty
                       ? Image.network(
                           image,
+                          // Decoded for its box.
+                          cacheWidth: decodeWidthAt(context, 52),
                           fit: BoxFit.cover,
                           errorBuilder: (_, __, ___) =>
                               const ColoredBox(color: Color(0xFFEDEDED)),
@@ -413,9 +421,7 @@ class _VehicleRow extends StatelessWidget {
                 ),
               ),
               Icon(
-                selected
-                    ? Icons.check_circle_rounded
-                    : Icons.circle_outlined,
+                selected ? Icons.check_circle_rounded : Icons.circle_outlined,
                 size: 21,
                 color: selected ? accent : const Color(0xFFD5D5D5),
               ),

@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 
 import 'package:drivelife/api/search_api.dart';
@@ -35,10 +36,7 @@ const Color _gold = Color(0xFFAE9159);
   // from PHP as strings about as often as numbers, so the shape here
   // is chosen to match what each screen declares, not what the JSON
   // happened to hold.
-  'vehicles' => (
-    name: AppRoutes.vehicleDetail,
-    arguments: {'garageId': '$id'},
-  ),
+  'vehicles' => (name: AppRoutes.vehicleDetail, arguments: {'garageId': '$id'}),
   'users' => (name: AppRoutes.viewProfile, arguments: {'userId': id}),
   'events' => (
     name: AppRoutes.eventDetail,
@@ -656,6 +654,8 @@ class SearchImage extends StatelessWidget {
       borderRadius: BorderRadius.circular(radius),
       child: Image.network(
         image,
+        // Decoded for no wider than the screen; the source can be far wider.
+        cacheWidth: decodeWidthFor(context),
         fit: BoxFit.cover,
         // Sized by the parent, so width and height are deliberately
         // absent: double.infinity makes it fill the tile.
@@ -804,9 +804,7 @@ class SearchThinking extends StatefulWidget {
       return 'Reading your question';
     }
 
-    final labels = reading.labels.isNotEmpty
-        ? reading.labels
-        : reading.kinds;
+    final labels = reading.labels.isNotEmpty ? reading.labels : reading.kinds;
 
     if (labels.isEmpty) {
       return 'Searching';
@@ -1361,11 +1359,17 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SearchReveal(step: step++, child: SearchExplainer(outcome: outcome)),
+        SearchReveal(
+          step: step++,
+          child: SearchExplainer(outcome: outcome),
+        ),
 
         for (final group in outcome.groups) ...[
           const SizedBox(height: 20),
-          SearchReveal(step: step++, child: SearchGroupHeading(group: group)),
+          SearchReveal(
+            step: step++,
+            child: SearchGroupHeading(group: group),
+          ),
           const SizedBox(height: 10),
           // Revealed as one block per group rather than per tile: a
           // grid whose halves arrive separately reads as a layout
@@ -1487,9 +1491,7 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
                   border: InputBorder.none,
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                  hintText: ready
-                      ? 'Ask another question'
-                      : 'Searching...',
+                  hintText: ready ? 'Ask another question' : 'Searching...',
                   hintStyle: TextStyle(
                     fontSize: 14.5,
                     color: theme.subtextColor,
@@ -1508,9 +1510,7 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
               final can = ready && value.text.trim().isNotEmpty;
 
               return Material(
-                color: can
-                    ? _gold
-                    : theme.subtextColor.withValues(alpha: 0.22),
+                color: can ? _gold : theme.subtextColor.withValues(alpha: 0.22),
                 shape: const CircleBorder(),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
@@ -1532,7 +1532,6 @@ class _AskResultsScreenState extends State<AskResultsScreen> {
       ),
     );
   }
-
 }
 
 /// Found nothing.
@@ -1645,7 +1644,8 @@ class SearchNothing extends StatelessWidget {
           const SizedBox(height: 12),
           SearchNote(
             icon: Icons.event_rounded,
-            text: 'Dates searched: '
+            text:
+                'Dates searched: '
                 '${searchDateRange(intent.from!, intent.to!)}',
           ),
         ],
@@ -1713,11 +1713,7 @@ class SearchNothing extends StatelessWidget {
 /// under an answer that found nothing, where anything with weight
 /// would read as a result.
 class _Pill extends StatelessWidget {
-  const _Pill({
-    required this.label,
-    required this.onTap,
-    required this.theme,
-  });
+  const _Pill({required this.label, required this.onTap, required this.theme});
 
   final String label;
   final VoidCallback onTap;
@@ -1838,4 +1834,3 @@ class SearchProblem extends StatelessWidget {
     );
   }
 }
-

@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/config/feature_flags.dart';
 import 'package:flutter/material.dart';
 import 'package:drivelife/widgets/nav/dl_haptics.dart';
@@ -913,6 +914,8 @@ class _EventDetailScreenState extends State<EventDetailScreen>
                       )
                     : Image.network(
                         faces[i].image,
+                        // Decoded for no wider than the screen; the source can be far wider.
+                        cacheWidth: decodeWidthFor(context),
                         fit: BoxFit.cover,
                         // An avatar that will not load is a grey circle,
                         // never a broken page.

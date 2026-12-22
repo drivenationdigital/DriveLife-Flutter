@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -517,6 +518,8 @@ class _AddModificationScreenState extends State<AddModificationScreen> {
                     ? Image.file(_imageFile!, fit: BoxFit.cover)
                     : Image.network(
                         _existingImageUrl!,
+                        // Decoded for no wider than the screen; the source can be far wider.
+                        cacheWidth: decodeWidthFor(context),
                         fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) => Container(
                           color: _tile,

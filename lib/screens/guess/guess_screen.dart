@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:async';
 import 'dart:ui' show ImageFilter;
@@ -449,7 +450,6 @@ class _GuessScreenState extends State<GuessScreen>
     }
   }
 
-
   /// Say what the server said.
   ///
   /// [fallback] is only for a request that never got an answer - a
@@ -858,7 +858,6 @@ class _GuessScreenState extends State<GuessScreen>
                 const Icon(Icons.check_circle_rounded, color: gold, size: 22),
             ],
           ),
-
         ],
       ),
     );
@@ -1261,16 +1260,18 @@ class _GuessScreenState extends State<GuessScreen>
               ? 'Out of time - the answer comes later'
               : 'Out of time - answer at ${game.closesLabel}')
         : switch ((game.isClosed, game.hasPlayed)) {
-      (true, true) =>
-        shown
-            ? (game.myCorrect == true ? 'You got it right' : 'Not this time')
-            : 'The results are in',
-      (true, false) => 'You did not play today',
-      (false, true) =>
-        game.closesLabel.isEmpty
-            ? 'Locked in - back later'
-            : 'Locked in - back at ${game.closesLabel}',
-      (false, false) => 'Pick one below',
+            (true, true) =>
+              shown
+                  ? (game.myCorrect == true
+                        ? 'You got it right'
+                        : 'Not this time')
+                  : 'The results are in',
+            (true, false) => 'You did not play today',
+            (false, true) =>
+              game.closesLabel.isEmpty
+                  ? 'Locked in - back later'
+                  : 'Locked in - back at ${game.closesLabel}',
+            (false, false) => 'Pick one below',
           };
 
     final colour = shown && game.hasPlayed
@@ -2011,6 +2012,8 @@ class _GuessScreenState extends State<GuessScreen>
     return ClipOval(
       child: CachedNetworkImage(
         imageUrl: url,
+        // Decoded for no wider than the screen; the source can be far wider.
+        memCacheWidth: decodeWidthFor(context),
         width: size,
         height: size,
         fit: BoxFit.cover,
@@ -2049,6 +2052,8 @@ class _GuessScreenState extends State<GuessScreen>
 
     return CachedNetworkImage(
       imageUrl: url,
+      // Decoded for no wider than the screen; the source can be far wider.
+      memCacheWidth: decodeWidthFor(context),
       width: width,
       height: height,
       fit: BoxFit.cover,

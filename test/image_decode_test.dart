@@ -1,4 +1,5 @@
 import 'package:drivelife/utils/image_decode.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// What size a feed photo is decoded at.
@@ -54,5 +55,69 @@ void main() {
   test('the caller can set its own bounds', () {
     // An avatar wants nothing like a feed photo's ceiling.
     expect(clampDecodeWidth(500, min: 64, max: 132), 132);
+  });
+
+  group('a box whose size the layout fixes', () {
+    // decodeWidthAt is for a width written in the source rather than
+    // measured, so the floor that protects a mid-layout zero does not
+    // apply and a small box may decode small.
+
+    testWidgets('a 10pt badge decodes at 10pt, not at the 320 floor', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+
+      var width = -1;
+
+      await tester.pumpWidget(
+        Builder(
+          builder: (context) {
+            width = decodeWidthAt(context, 10);
+            return const SizedBox();
+          },
+        ),
+      );
+
+      expect(width, 30);
+    });
+
+    testWidgets('it still scales with the screen', (tester) async {
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+
+      var width = -1;
+
+      await tester.pumpWidget(
+        Builder(
+          builder: (context) {
+            width = decodeWidthAt(context, 100);
+            return const SizedBox();
+          },
+        ),
+      );
+
+      expect(width, 200);
+    });
+
+    testWidgets('and it keeps the ceiling', (tester) async {
+      // The ceiling is what protects memory on a big screen, so it
+      // survives even when the drawn size is honestly enormous.
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+
+      var width = -1;
+
+      await tester.pumpWidget(
+        Builder(
+          builder: (context) {
+            width = decodeWidthAt(context, 2000);
+            return const SizedBox();
+          },
+        ),
+      );
+
+      expect(width, 1400);
+    });
   });
 }

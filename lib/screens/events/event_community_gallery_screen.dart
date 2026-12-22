@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/providers/gallery_upload_provider.dart';
 import 'dart:io';
 import 'package:drivelife/models/event_media.dart';
@@ -196,6 +197,8 @@ class _EventCommunityGalleryScreenState
                             widget.eventCoverUrl!.isNotEmpty
                         ? CachedNetworkImage(
                             imageUrl: widget.eventCoverUrl!,
+                            // Decoded for its box.
+                            memCacheWidth: decodeWidthAt(context, 48),
                             fit: BoxFit.cover,
                           )
                         : Container(

@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/widgets/points/points_reward.dart';
 import 'package:drivelife/widgets/garage/photo_matches_sheet.dart';
 import 'dart:async';
@@ -2174,6 +2175,8 @@ class _AddVehicleScreenState extends State<AddVehicleScreen> {
                           size: tile,
                           child: Image.network(
                             '${existing[i]['url']}',
+                            // Decoded for no wider than the screen; the source can be far wider.
+                            cacheWidth: decodeWidthFor(context),
                             width: tile,
                             height: tile,
                             fit: BoxFit.cover,

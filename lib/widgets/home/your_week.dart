@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/screens/create-post/create_post_screen.dart';
 import 'package:drivelife/api/places_api.dart';
 import 'package:drivelife/main.dart' show BottomNavProvider;
@@ -2291,6 +2292,8 @@ class YourWeekPanelState extends State<YourWeekPanel> {
 
     return CachedNetworkImage(
       imageUrl: url,
+      // Decoded for a 232pt box, not at the source's size.
+      memCacheWidth: decodeWidthAt(context, 232),
       height: _imageHeight,
       width: 232,
       fit: BoxFit.cover,
@@ -2461,6 +2464,8 @@ class YourWeekPanelState extends State<YourWeekPanel> {
               else
                 CachedNetworkImage(
                   imageUrl: game.image,
+                  // Decoded for no wider than the screen; the source can be far wider.
+                  memCacheWidth: decodeWidthFor(context),
                   fit: BoxFit.cover,
                   placeholder: (_, _) => const ColoredBox(color: _cardInner),
                   errorWidget: (_, _, _) => const ColoredBox(color: _cardInner),

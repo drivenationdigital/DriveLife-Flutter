@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/api/offers_api_service.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:flutter/material.dart';
@@ -114,6 +115,8 @@ class _OfferRedemptionScreenState extends State<OfferRedemptionScreen> {
       child: imageUrl != null
           ? Image.network(
               imageUrl,
+              // Decoded for no wider than the screen; the source can be far wider.
+              cacheWidth: decodeWidthFor(context),
               fit: BoxFit.cover,
               width: double.infinity,
               errorBuilder: (_, __, ___) => _heroPlaceholder(),
@@ -320,6 +323,9 @@ class _OfferRedemptionScreenState extends State<OfferRedemptionScreen> {
     if (d.qrUrl != null && d.qrUrl!.isNotEmpty) {
       return Image.network(
         d.qrUrl!,
+        // Decoded for a 260pt box. Without this the SOURCE
+        // size is decoded and held, at four bytes a pixel.
+        cacheWidth: decodeWidthAt(context, 260),
         width: 260,
         height: 260,
         fit: BoxFit.contain,

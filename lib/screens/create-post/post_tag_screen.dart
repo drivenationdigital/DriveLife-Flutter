@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 import 'package:drivelife/main.dart' show navigatorKey;
 import 'package:drivelife/api/garage_api.dart';
@@ -1203,6 +1204,9 @@ class _PostTagScreenState extends State<PostTagScreen> {
             ClipOval(
               child: Image.network(
                 imageUrl,
+                // Decoded for a 24pt box. Without this the SOURCE
+                // size is decoded and held, at four bytes a pixel.
+                cacheWidth: decodeWidthAt(context, 24),
                 width: 24,
                 height: 24,
                 fit: BoxFit.cover,
@@ -1787,9 +1791,9 @@ class _PickerSheetState<T> extends State<_PickerSheet<T>> {
   }
 
   void _done() {
-    Navigator.of(context).pop(
-      _pool.where((o) => _selected.contains(widget.idOf(o))).toList(),
-    );
+    Navigator.of(
+      context,
+    ).pop(_pool.where((o) => _selected.contains(widget.idOf(o))).toList());
   }
 
   @override

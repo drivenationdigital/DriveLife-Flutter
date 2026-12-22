@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/car_vote_api.dart';
 import 'package:drivelife/providers/theme_provider.dart';
@@ -86,14 +87,18 @@ class VoteStandingsList extends StatelessWidget {
           // The first ones are the result and get a picture. After
           // that it is a list to find your own car in.
           i < headlines && bands[i].isSingle
-              ? _headline(bands[i], first: showWinner && i == 0)
+              ? _headline(context, bands[i], first: showWinner && i == 0)
               : _band(bands[i]),
       ],
     );
   }
 
   /// Winner and runner-up, with the car on show.
-  Widget _headline(VoteStanding standing, {required bool first}) {
+  Widget _headline(
+    BuildContext context,
+    VoteStanding standing, {
+    required bool first,
+  }) {
     final car = standing.subjects.first;
 
     return Container(
@@ -117,7 +122,7 @@ class VoteStandingsList extends StatelessWidget {
                   child: SizedBox(
                     width: first ? 84 : 62,
                     height: first ? 63 : 47,
-                    child: _photo(car),
+                    child: _photo(context, car),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -257,7 +262,7 @@ class VoteStandingsList extends StatelessWidget {
     );
   }
 
-  Widget _photo(VoteSubject car) {
+  Widget _photo(BuildContext context, VoteSubject car) {
     if (car.photo.isEmpty) {
       return Container(
         color: _tile,
@@ -273,6 +278,8 @@ class VoteStandingsList extends StatelessWidget {
 
     return CachedNetworkImage(
       imageUrl: car.photo,
+      // Decoded for no wider than the screen; the source can be far wider.
+      memCacheWidth: decodeWidthFor(context),
       fit: BoxFit.cover,
       placeholder: (_, __) => Container(color: _tile),
       errorWidget: (_, __, ___) => Container(color: _tile),

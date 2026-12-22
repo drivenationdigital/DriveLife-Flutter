@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:io' show Platform;
 import 'package:drivelife/api/orders_api_services.dart';
 import 'package:drivelife/api/stripe_api_service.dart';
@@ -773,6 +774,8 @@ class _HybridCheckoutScreenState extends State<HybridCheckoutScreen> {
                                     child: item.image.isNotEmpty
                                         ? Image.network(
                                             item.image,
+                                            // Decoded for no wider than the screen; the source can be far wider.
+                                            cacheWidth: decodeWidthFor(context),
                                             fit: BoxFit.cover,
                                             errorBuilder: (_, _, _) =>
                                                 Container(

@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/api/drivelife_api_service.dart';
 import 'package:drivelife/providers/cart_provider.dart';
 import 'package:drivelife/providers/location_access_provider.dart';
@@ -288,6 +289,9 @@ class _ShopScreenState extends State<ShopScreen>
                     borderRadius: BorderRadius.circular(8),
                     child: Image.network(
                       product.image,
+                      // Decoded for a 80pt box. Without this the SOURCE
+                      // size is decoded and held, at four bytes a pixel.
+                      cacheWidth: decodeWidthAt(context, 80),
                       width: 80,
                       height: 80,
                       fit: BoxFit.cover,
@@ -815,6 +819,8 @@ class _ShopScreenState extends State<ShopScreen>
                                 borderRadius: BorderRadius.circular(8),
                                 child: Image.network(
                                   item.image,
+                                  // Decoded for no wider than the screen; the source can be far wider.
+                                  cacheWidth: decodeWidthFor(context),
                                   fit: BoxFit.cover,
                                   errorBuilder: (_, _, _) => Container(
                                     color: const Color(0xFFF0F0F0),
@@ -1646,6 +1652,8 @@ class _ShopScreenState extends State<ShopScreen>
                     borderRadius: BorderRadius.circular(12),
                     child: Image.network(
                       product.image,
+                      // Decoded for no wider than the screen; the source can be far wider.
+                      cacheWidth: decodeWidthFor(context),
                       fit: BoxFit.cover,
                       width: double.infinity,
                       errorBuilder: (_, _, _) => Container(

@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 
 import 'package:drivelife/api/roads_api.dart';
@@ -296,10 +297,7 @@ class _RoadsListScreenState extends State<RoadsListScreen>
       // then repeats whatever fell across the boundary.
       final seen = _roads.map((r) => r.id).toSet();
 
-      _roads = [
-        ..._roads,
-        ...page.roads.where((r) => !seen.contains(r.id)),
-      ];
+      _roads = [..._roads, ...page.roads.where((r) => !seen.contains(r.id))];
 
       _offset += page.roads.length;
       _hasMore = page.hasMore;
@@ -421,8 +419,7 @@ class _RoadsListScreenState extends State<RoadsListScreen>
               // Not on My Routes: somebody has a handful of their own
               // roads, and a filter row over five rows is more chrome
               // than content.
-              if (!_mine)
-                SliverToBoxAdapter(child: _filterRow(theme)),
+              if (!_mine) SliverToBoxAdapter(child: _filterRow(theme)),
 
               // Pinned, like the tab row on Places: the one control
               // that changes what the list IS should not have to be
@@ -608,8 +605,7 @@ class _RoadsListScreenState extends State<RoadsListScreen>
         for (final sort in RoadSort.values)
           // Nearest needs somewhere to measure from. Offering it
           // without one is offering a button that does nothing.
-          if (sort != RoadSort.nearest || _from != null)
-            (sort, sort.label),
+          if (sort != RoadSort.nearest || _from != null) (sort, sort.label),
       ],
       current: _sort,
       accent: theme.primaryColor,
@@ -970,6 +966,8 @@ class _RoadCard extends StatelessWidget {
                   child: road.coverUrl.isNotEmpty
                       ? Image.network(
                           road.coverUrl,
+                          // Decoded for its box.
+                          cacheWidth: decodeWidthAt(context, 92),
                           fit: BoxFit.cover,
                           errorBuilder: (_, __, ___) => _Placeholder(accent),
                         )
@@ -1021,10 +1019,7 @@ class _RoadCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const Icon(
-                Icons.chevron_right_rounded,
-                color: Color(0xFFBDBDBD),
-              ),
+              const Icon(Icons.chevron_right_rounded, color: Color(0xFFBDBDBD)),
             ],
           ),
         ),

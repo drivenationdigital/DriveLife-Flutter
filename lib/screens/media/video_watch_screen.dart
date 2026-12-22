@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -1988,6 +1989,8 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
             // letterboxed picture is a visible jump on every open.
             CachedNetworkImage(
               imageUrl: _video.thumbnailUrl,
+              // Decoded for no wider than the screen; the source can be far wider.
+              memCacheWidth: decodeWidthFor(context),
               fit: BoxFit.contain,
               errorWidget: (_, __, ___) =>
                   const ColoredBox(color: Color(0xFF1C1C1C)),
@@ -2491,11 +2494,7 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
                     // a system font at w900 is a different shape, not
                     // a bolder version of the same one. Every other
                     // section heading in the app already uses this.
-                    DlHeading(
-                      'CHAPTERS',
-                      fontSize: 20,
-                      color: theme.textColor,
-                    ),
+                    DlHeading('CHAPTERS', fontSize: 20, color: theme.textColor),
                     const SizedBox(width: 9),
                     // The count as a chip rather than a bare number,
                     // so it reads as a quantity of the thing named
@@ -2707,20 +2706,21 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
 
     if (url.isEmpty) return;
 
-    final opened = await launchUrl(
-      Uri.parse('$url?sub_confirmation=1'),
-      mode: LaunchMode.externalApplication,
-    ).catchError((Object e) {
-      debugPrint('[video] subscribe launch failed: $e');
+    final opened =
+        await launchUrl(
+          Uri.parse('$url?sub_confirmation=1'),
+          mode: LaunchMode.externalApplication,
+        ).catchError((Object e) {
+          debugPrint('[video] subscribe launch failed: $e');
 
-      return false;
-    });
+          return false;
+        });
 
     if (opened || !mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Could not open YouTube.')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Could not open YouTube.')));
   }
 
   /// Artwork, title and who it is by - the podcast-player row.
@@ -2916,11 +2916,7 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
             // Same face and size as CHAPTERS above it - they are
             // the two section headings on this page and were two
             // different styles.
-            DlHeading(
-              'COMMENTS',
-              fontSize: 20,
-              color: theme.textColor,
-            ),
+            DlHeading('COMMENTS', fontSize: 20, color: theme.textColor),
             if (total > 0)
               TextButton(
                 onPressed: _openComments,
@@ -2958,10 +2954,7 @@ class _VideoWatchScreenState extends State<VideoWatchScreen>
               // the thing to tap, and now looks like it.
               child: Text.rich(
                 TextSpan(
-                  style: TextStyle(
-                    color: theme.subtextColor,
-                    fontSize: 13.5,
-                  ),
+                  style: TextStyle(color: theme.subtextColor, fontSize: 13.5),
                   children: [
                     const TextSpan(text: 'No comments yet. '),
                     TextSpan(

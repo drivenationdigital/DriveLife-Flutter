@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/routes.dart';
 import 'package:drivelife/screens/media/gallery_view_screen.dart';
 import 'package:drivelife/screens/media/images_of_you_screen.dart';
@@ -773,7 +774,7 @@ class _NotificationTile extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            _buildRightWidget(isFollow, following, userId, postMedia),
+            _buildRightWidget(context, isFollow, following, userId, postMedia),
             if (isInvite) ...[
               const SizedBox(width: 8),
               _buildInviteAcceptButton(
@@ -979,6 +980,7 @@ class _NotificationTile extends StatelessWidget {
   }
 
   Widget _buildRightWidget(
+    BuildContext context,
     bool isFollow,
     bool following,
     int userId,
@@ -1004,6 +1006,9 @@ class _NotificationTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
         child: Image.network(
           postMedia,
+          // Decoded for a 50pt box. Without this the SOURCE
+          // size is decoded and held, at four bytes a pixel.
+          cacheWidth: decodeWidthAt(context, 50),
           width: 50,
           height: 50,
           fit: BoxFit.cover,

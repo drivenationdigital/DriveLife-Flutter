@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/garage_api.dart';
 import 'package:drivelife/providers/theme_provider.dart';
@@ -430,6 +431,8 @@ class _UpgradesScreenState extends State<UpgradesScreen> {
             if (image != null)
               CachedNetworkImage(
                 imageUrl: image,
+                // Decoded for no wider than the screen; the source can be far wider.
+                memCacheWidth: decodeWidthFor(context),
                 height: 170,
                 width: double.infinity,
                 fit: BoxFit.cover,

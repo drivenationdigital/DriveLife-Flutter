@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -980,6 +981,8 @@ class _WatchScreenState extends State<WatchScreen> {
                           )
                         : CachedNetworkImage(
                             imageUrl: playlist.coverUrl,
+                            // Decoded for no wider than the screen; the source can be far wider.
+                            memCacheWidth: decodeWidthFor(context),
                             fit: BoxFit.cover,
                             placeholder: (_, __) =>
                                 ColoredBox(color: videoBlockColour(theme)),
@@ -1803,6 +1806,8 @@ class _WatchScreenState extends State<WatchScreen> {
   Widget _thumbnail(String url) {
     return CachedNetworkImage(
       imageUrl: url,
+      // Decoded for no wider than the screen; the source can be far wider.
+      memCacheWidth: decodeWidthFor(context),
       fit: BoxFit.cover,
       // No spinner. A thumbnail that flickers a loader on every scroll
       // is noisier than one that simply arrives.
@@ -2146,6 +2151,8 @@ class _Avatar extends StatelessWidget {
       return ClipOval(
         child: CachedNetworkImage(
           imageUrl: avatarUrl,
+          // Decoded for no wider than the screen; the source can be far wider.
+          memCacheWidth: decodeWidthFor(context),
           fit: BoxFit.cover,
           // The initials underneath while it loads and if it fails,
           // rather than a grey disc or a broken-image glyph.

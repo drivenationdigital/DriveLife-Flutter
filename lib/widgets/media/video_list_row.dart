@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/models/long_video.dart';
 import 'package:drivelife/providers/theme_provider.dart';
@@ -59,7 +60,7 @@ class VideoListRow extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    _thumbnail(theme),
+                    _thumbnail(context, theme),
 
                     // Where it came from. Only on a YouTube video - a
                     // DriveLife upload carries no badge, because the
@@ -216,12 +217,7 @@ class VideoListRow extends StatelessWidget {
     );
   }
 
-  Widget _note(
-    ThemeProvider theme,
-    IconData icon,
-    String label,
-    Color colour,
-  ) {
+  Widget _note(ThemeProvider theme, IconData icon, String label, Color colour) {
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Row(
@@ -246,13 +242,15 @@ class VideoListRow extends StatelessWidget {
     );
   }
 
-  Widget _thumbnail(ThemeProvider theme) {
+  Widget _thumbnail(BuildContext context, ThemeProvider theme) {
     final empty = ColoredBox(color: videoBlockColour(theme));
 
     if (video.thumbnailUrl.isEmpty) return empty;
 
     return CachedNetworkImage(
       imageUrl: video.thumbnailUrl,
+      // Decoded for no wider than the screen; the source can be far wider.
+      memCacheWidth: decodeWidthFor(context),
       fit: BoxFit.cover,
       placeholder: (_, __) => empty,
       errorWidget: (_, __, ___) => empty,

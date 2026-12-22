@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/routes.dart';
@@ -247,6 +248,8 @@ class _GroupActivityCardState extends State<GroupActivityCard> {
                     aspectRatio: 16 / 10,
                     child: CachedNetworkImage(
                       imageUrl: _image!,
+                      // Decoded for no wider than the screen; the source can be far wider.
+                      memCacheWidth: decodeWidthFor(context),
                       fit: BoxFit.cover,
                       placeholder: (_, _) =>
                           Container(color: const Color(0xFFF4F4F4)),

@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:io';
 import 'package:drivelife/api/profile_api.dart';
 import 'package:drivelife/providers/theme_provider.dart';
@@ -425,6 +426,8 @@ class _EditProfileImagesScreenState extends State<EditProfileImagesScreen> {
                 borderRadius: BorderRadius.circular(8),
                 child: Image.network(
                   currentUrl,
+                  // Decoded for no wider than the screen; the source can be far wider.
+                  cacheWidth: decodeWidthFor(context),
                   fit: BoxFit.cover,
                   loadingBuilder: (context, child, loadingProgress) {
                     if (loadingProgress == null) return child;

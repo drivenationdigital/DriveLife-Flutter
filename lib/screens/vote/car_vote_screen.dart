@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -628,6 +629,8 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
                   )
                 : CachedNetworkImage(
                     imageUrl: option.photo,
+                    // Decoded for no wider than the screen; the source can be far wider.
+                    memCacheWidth: decodeWidthFor(context),
                     fit: BoxFit.cover,
                     placeholder: (_, __) => Container(color: _tile),
                     errorWidget: (_, __, ___) => Container(color: _tile),
@@ -763,6 +766,8 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
                         )
                       : CachedNetworkImage(
                           imageUrl: car.photo,
+                          // Decoded for no wider than the screen; the source can be far wider.
+                          memCacheWidth: decodeWidthFor(context),
                           fit: BoxFit.cover,
                           placeholder: (_, __) => Container(color: _tile),
                           errorWidget: (_, __, ___) => Container(
@@ -1141,6 +1146,8 @@ class _CarVoteScreenState extends State<CarVoteScreen> {
               aspectRatio: 16 / 9,
               child: CachedNetworkImage(
                 imageUrl: car.photo,
+                // Decoded for no wider than the screen; the source can be far wider.
+                memCacheWidth: decodeWidthFor(context),
                 fit: BoxFit.cover,
                 placeholder: (_, __) => Container(color: _tile),
                 errorWidget: (_, __, ___) => Container(color: _tile),

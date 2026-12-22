@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/cloudflare_images.dart';
 import 'package:drivelife/api/garage_api.dart';
@@ -160,11 +161,7 @@ class PhotosScreen extends StatefulWidget {
   /// cover first.
   final List<Map<String, dynamic>> photos;
 
-  const PhotosScreen({
-    super.key,
-    required this.garageId,
-    required this.photos,
-  });
+  const PhotosScreen({super.key, required this.garageId, required this.photos});
 
   @override
   State<PhotosScreen> createState() => _PhotosScreenState();
@@ -423,6 +420,8 @@ class _PhotosScreenState extends State<PhotosScreen> {
                         aspectRatio: 4 / 3,
                         child: CachedNetworkImage(
                           imageUrl: _url(cover),
+                          // Decoded for no wider than the screen; the source can be far wider.
+                          memCacheWidth: decodeWidthFor(context),
                           fit: BoxFit.cover,
                           width: double.infinity,
                           errorWidget: (_, _, _) =>
@@ -483,6 +482,8 @@ class _PhotosScreenState extends State<PhotosScreen> {
                           borderRadius: BorderRadius.circular(14),
                           child: CachedNetworkImage(
                             imageUrl: _url(rest[i] as Map<String, dynamic>),
+                            // Decoded for no wider than the screen; the source can be far wider.
+                            memCacheWidth: decodeWidthFor(context),
                             width: side,
                             height: side,
                             fit: BoxFit.cover,

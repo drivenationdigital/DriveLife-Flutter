@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/api/orders_api_services.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/providers/user_provider.dart';
@@ -360,6 +361,9 @@ class _MyOrdersTabState extends State<MyOrdersTab> {
                       borderRadius: BorderRadius.circular(4),
                       child: Image.network(
                         firstItem['image'],
+                        // Decoded for a 60pt box. Without this the SOURCE
+                        // size is decoded and held, at four bytes a pixel.
+                        cacheWidth: decodeWidthAt(context, 60),
                         width: 60,
                         height: 60,
                         fit: BoxFit.cover,

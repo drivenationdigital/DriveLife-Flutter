@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/widgets/media/tagged_photos_grid.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/garage_reminders_service.dart';
@@ -1269,6 +1270,8 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
                       )
                     : CachedNetworkImage(
                         imageUrl: url,
+                        // Decoded for no wider than the screen; the source can be far wider.
+                        memCacheWidth: decodeWidthFor(context),
                         fit: BoxFit.cover,
                         width: _thumbSide,
                         height: _thumbSide,
@@ -1378,6 +1381,8 @@ class _VehicleDetailScreenState extends State<VehicleDetailScreen>
                           )
                         : CachedNetworkImage(
                             imageUrl: url,
+                            // Decoded for no wider than the screen; the source can be far wider.
+                            memCacheWidth: decodeWidthFor(context),
                             fit: BoxFit.cover,
                             width: double.infinity,
                             errorWidget: (_, _, _) => Icon(

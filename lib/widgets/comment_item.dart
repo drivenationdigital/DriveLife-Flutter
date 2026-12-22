@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/routes.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/widgets/formatted_text.dart';
@@ -451,6 +452,8 @@ class _CommentItemState extends State<CommentItem> {
                             color: Colors.grey.shade100,
                             child: Image.network(
                               c['image_url'].toString(),
+                              // Decoded for no wider than the screen; the source can be far wider.
+                              cacheWidth: decodeWidthFor(context),
                               fit: BoxFit.cover,
                               loadingBuilder: (context, child, progress) {
                                 if (progress == null) return child;
@@ -503,6 +506,8 @@ class _CommentItemState extends State<CommentItem> {
                             color: Colors.grey.shade100,
                             child: Image.network(
                               c['gif_url'].toString(),
+                              // Decoded for no wider than the screen; the source can be far wider.
+                              cacheWidth: decodeWidthFor(context),
                               fit: BoxFit.cover,
                               loadingBuilder: (context, child, progress) {
                                 if (progress == null) return child;

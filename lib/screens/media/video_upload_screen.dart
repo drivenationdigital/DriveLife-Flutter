@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -564,6 +565,8 @@ class _VideoUploadScreenState extends State<VideoUploadScreen> {
               aspectRatio: 16 / 9,
               child: Image.network(
                 'https://i.ytimg.com/vi/$id/hqdefault.jpg',
+                // Decoded for no wider than the screen; the source can be far wider.
+                cacheWidth: decodeWidthFor(context),
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => const ColoredBox(
                   color: Color(0xFFF2F2F2),

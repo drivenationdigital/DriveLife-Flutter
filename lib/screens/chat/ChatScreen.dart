@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -1058,6 +1059,8 @@ class _ChatScreenState extends State<ChatScreen> {
               borderRadius: BorderRadius.circular(10),
               child: CachedNetworkImage(
                 imageUrl: _groupImage!,
+                // Decoded for a 36pt box, not at the source's size.
+                memCacheWidth: decodeWidthAt(context, 36),
                 width: 36,
                 height: 36,
                 fit: BoxFit.cover,
@@ -1370,6 +1373,10 @@ class _ChatScreenState extends State<ChatScreen> {
                                           ),
                                           child: CachedNetworkImage(
                                             imageUrl: _photoUrl(msg.imageUrl!),
+                                            // Decoded for no wider than the screen; the source can be far wider.
+                                            memCacheWidth: decodeWidthFor(
+                                              context,
+                                            ),
                                             fit: BoxFit.contain,
                                             placeholder: (_, _) => Container(
                                               width: 210,

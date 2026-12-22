@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/components/post_card.dart';
 import 'package:drivelife/api/global_groups_api.dart';
@@ -495,6 +496,8 @@ class _GlobalGroupScreenState extends State<GlobalGroupScreen>
           height: 36,
           child: CachedNetworkImage(
             imageUrl: url!,
+            // Decoded for its box.
+            memCacheWidth: decodeWidthAt(context, 36),
             fit: BoxFit.cover,
             errorWidget: (_, _, _) => Container(
               color: theme.cardColor,

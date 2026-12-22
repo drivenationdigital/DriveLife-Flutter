@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/club_api_service.dart';
 import 'package:drivelife/api/global_groups_api.dart';
@@ -1336,6 +1337,8 @@ class _GroupsScreenState extends State<GroupsScreen>
               if ((group.image ?? '').isNotEmpty)
                 CachedNetworkImage(
                   imageUrl: group.image!,
+                  // Decoded for no wider than the screen; the source can be far wider.
+                  memCacheWidth: decodeWidthFor(context),
                   fit: BoxFit.cover,
                   errorWidget: (_, _, _) => const SizedBox.shrink(),
                 ),
@@ -1602,6 +1605,8 @@ class _GroupsScreenState extends State<GroupsScreen>
             if ((group.image ?? '').isNotEmpty)
               CachedNetworkImage(
                 imageUrl: group.image!,
+                // Decoded for no wider than the screen; the source can be far wider.
+                memCacheWidth: decodeWidthFor(context),
                 fit: BoxFit.cover,
                 errorWidget: (_, _, _) => const SizedBox.shrink(),
               ),
@@ -1725,6 +1730,8 @@ class _GroupsScreenState extends State<GroupsScreen>
                       )
                     : CachedNetworkImage(
                         imageUrl: group.image!,
+                        // Decoded for no wider than the screen; the source can be far wider.
+                        memCacheWidth: decodeWidthFor(context),
                         fit: BoxFit.cover,
                       ),
               ),
