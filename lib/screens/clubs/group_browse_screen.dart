@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/global_groups_api.dart';
 import 'package:drivelife/providers/theme_provider.dart';
@@ -183,6 +184,8 @@ class _GroupBrowseScreenState extends State<GroupBrowseScreen> {
                       )
                     : CachedNetworkImage(
                         imageUrl: group.image!,
+                        // Decoded for no wider than the screen; the source can be far wider.
+                        memCacheWidth: decodeWidthFor(context),
                         fit: BoxFit.cover,
                         errorWidget: (_, _, _) =>
                             Container(color: theme.cardColor),

@@ -288,6 +288,41 @@ class PostsAPI {
     return [];
   }
 
+  /// Everybody who reposted a post, newest first.
+  ///
+  /// The whole list, not only the people the reader follows - that
+  /// shorter list is the row of faces on the card, and comes down with
+  /// the post itself.
+  static Future<List<Map<String, dynamic>>> loadReposts({
+    required String postId,
+  }) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$_baseUrl/wp-json/app/v1/post-reposts/$postId'),
+        headers: {'Content-Type': 'application/json'},
+      );
+
+      if (response.statusCode != 200) {
+        debugPrint('Failed to fetch reposts: ${response.statusCode}');
+        return [];
+      }
+
+      final data = jsonDecode(response.body);
+
+      // A list, or nothing. An error shape drawn as an empty list is
+      // "no reposts yet", which is not what happened.
+      return data is List
+          ? data
+                .whereType<Map>()
+                .map((r) => Map<String, dynamic>.from(r))
+                .toList()
+          : [];
+    } catch (e) {
+      debugPrint('Error fetching reposts: $e');
+      return [];
+    }
+  }
+
   /// The poll on a post, or null when it has none.
   ///
   /// Asked for by the comments sheet rather than carried on the post: the feed
@@ -512,6 +547,60 @@ class PostsAPI {
     } catch (e) {
       print('Error fetching taggable entities: $e');
       return [];
+    }
+  }
+
+  /// The empty answer, typed. A bare const [] in a record field
+  /// infers as `List<dynamic>` and will not fit the return type.
+  static const List<Map<String, dynamic>> _noTagTargets = [];
+
+  /// Vehicles and people, in one search.
+  ///
+  /// Backs the Vehicles & Users card on the tagging screen. The server
+  /// matches a registration by prefix and a person by handle or
+  /// display name, and a username match returns BOTH the person and
+  /// the cars in their garage - see dl_tag_search in tag.php.
+  ///
+  /// Dream cars are never in the answer. A photograph cannot contain a
+  /// car somebody has not got.
+  ///
+  /// Returns two empty lists on any failure. A tagging search that
+  /// throws would take out the whole sheet, and the local list of the
+  /// user's own garage is still usable without it.
+  static Future<
+    ({List<Map<String, dynamic>> users, List<Map<String, dynamic>> vehicles})
+  >
+  searchTagTargets({required String query, required int userId}) async {
+    List<Map<String, dynamic>> listOf(dynamic raw) => (raw is List)
+        ? raw
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+        : <Map<String, dynamic>>[];
+
+    try {
+      final response = await http.post(
+        Uri.parse('$_baseUrl/wp-json/app/v2/tag-search'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({'search': query, 'user_id': userId}),
+      );
+
+      if (response.statusCode != 200) {
+        return (users: _noTagTargets, vehicles: _noTagTargets);
+      }
+
+      final data = json.decode(response.body);
+
+      if (data is! Map) return (users: _noTagTargets, vehicles: _noTagTargets);
+
+      return (
+        users: listOf(data['users']),
+        vehicles: listOf(data['vehicles']),
+      );
+    } catch (e) {
+      debugPrint('[PostsAPI] tag search failed: $e');
+
+      return (users: _noTagTargets, vehicles: _noTagTargets);
     }
   }
 

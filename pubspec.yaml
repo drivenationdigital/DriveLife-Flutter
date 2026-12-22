@@ -16,8 +16,9 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 4.8.6+6
+# version: 4.8.6+6
 # version: 4.8.0+110
+version: 4.9.3+114
 
 environment:
   sdk: ^3.9.2
@@ -35,6 +36,10 @@ dependencies:
   video_player_web: ^2.0.16
   cached_network_image: ^3.3.1
   visibility_detector: ^0.4.0+2
+  # Stops the screen dimming while a long-form video plays. Flutter
+  # has no built-in for this and it is two native calls per platform,
+  # so a tiny well-kept package beats a hand-rolled method channel.
+  wakelock_plus: ^1.2.8
   flutter_secure_storage: ^9.2.2
   pinch_zoom_release_unzoom: ^1.0.1
   provider: ^6.1.5+1
@@ -126,6 +131,27 @@ dependencies:
   # isAutoRenewing on the purchase, and that is the only way either
   # store tells us whether a subscription has been cancelled.
   in_app_purchase_android: ^0.5.0
+  youtube_player_flutter: ^10.0.1
+  audio_service: ^0.18.19
+
+  # Short sound effects - the trivia countdown. NOT audio_service,
+  # which is above it: that one is for background media with a
+  # notification and a lock screen, and using it for a 55ms tick means
+  # claiming an audio session the phone will show controls for.
+  audioplayers: ^6.1.0
+
+  # Choosing a PDF off the phone, for a vehicle's documents. image_picker
+  # and photo_manager are both gallery-only, and an insurance certificate
+  # is almost never in the camera roll - a document picker is a native
+  # sheet on each platform and not something to hand-roll for one screen.
+  file_picker: ^8.1.7
+  local_auth: ^3.0.2
+  pdfx: ^2.11.1
+  # The store rating sheet, for RatePrompt. Not hand-rolled: a rating
+  # without leaving the app is a platform API on both sides, and the
+  # link-out alternative needs the numeric App Store id, which lives
+  # in App Store Connect rather than in this repo.
+  in_app_review: ^2.0.12
 
 dev_dependencies:
   flutter_test:
@@ -196,6 +222,10 @@ flutter:
     # "Continue with Google" button -- see the note in the file.
     - assets/google-g.svg
     - assets/bg-points.jpg
+    # The trivia countdown. The directory, not each file, because the
+    # set will grow and a missing entry fails silently at runtime
+    # rather than at build time.
+    - assets/sounds/
     - assets/nav-icons/
     - assets/video01.mp4
     - assets/svgs/heart.svg
@@ -209,6 +239,7 @@ flutter:
     - assets/app-icons/06-Clubs.svg
     - assets/app-icons/06-photo.svg
     - assets/app-icons/07-groups.svg
+    - assets/app-icons/07_Video.svg
     - assets/app-icons/header-notification.svg
     - assets/app-icons/header-plus.svg
     - assets/app-icons/header-qr.svg

@@ -1,5 +1,6 @@
 import 'package:app_links/app_links.dart';
 import 'package:drivelife/providers/theme_provider.dart';
+import 'package:drivelife/utils/video_links.dart';
 import 'package:drivelife/services/qr_scanner.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -365,6 +366,30 @@ class DeepLinkHandler {
             'galleryId': galleryId,
             if (photoId != null) 'photoId': photoId,
           },
+        );
+        return;
+      }
+
+      // VIDEO — /video/:postId or ?dl-video=:postId, the link the
+      // watch screen's share button sends for a DriveLife upload.
+      //
+      // Like the vehicle below it, this does not require a session. A
+      // shared video is the most likely thing to reach somebody who
+      // has never opened the app, which is the entire point of
+      // sharing one.
+      //
+      // Only OUR uploads arrive here. A YouTube video is shared as a
+      // youtu.be link and never becomes a DriveLife one - see
+      // videoShareUri, which writes the links this reads.
+      final videoId = videoIdFrom(uri);
+      if (videoId != null) {
+        debugPrint('🔗 [DeepLink] Video ID: $videoId');
+
+        navigatorKey.currentState?.pushNamed(
+          AppRoutes.videoDetail,
+          // The screen fetches it: a link carries an id and nothing
+          // else, so there is no title or thumbnail to pass through.
+          arguments: {'postId': videoId},
         );
         return;
       }

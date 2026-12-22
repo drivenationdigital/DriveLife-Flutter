@@ -27,6 +27,14 @@ class VehicleGuess {
   final String colour;
   final String body;
 
+  /// "car", "bike", or empty when the photographs did not settle it.
+  ///
+  /// Asked for separately from [body] rather than inferred from it. A
+  /// body of "Motorbike" does say so, but "Other" is the answer for a
+  /// trike, a quad and a sidecar outfit, and all three belong on the
+  /// bike side of the form.
+  final String vehicleType;
+
   /// The number plate, uppercased with the spaces out, or empty.
   ///
   /// ── READ, NOT RECALLED, AND STILL THE RISKIEST FIELD ────────────
@@ -75,6 +83,7 @@ class VehicleGuess {
     this.year = '',
     this.colour = '',
     this.body = '',
+    this.vehicleType = '',
     this.confidence = '',
     this.registration = '',
     this.imagesUsed = 0,
@@ -108,6 +117,7 @@ class VehicleGuess {
     year: year,
     colour: colour,
     body: body,
+    vehicleType: vehicleType,
     confidence: confidence,
     registration: registration ?? this.registration,
     imagesUsed: imagesUsed,
@@ -148,6 +158,7 @@ class VehicleGuess {
       year: read('year'),
       colour: read('colour'),
       body: read('body'),
+      vehicleType: read('vehicle_type'),
       confidence: read('confidence'),
       registration: read('registration'),
       imagesUsed: int.tryParse(read('images_used')) ?? 0,
@@ -256,12 +267,33 @@ class VehicleGuess {
     var out = value.toLowerCase().trim();
 
     const accents = <String, String>{
-      'á': 'a', 'à': 'a', 'â': 'a', 'ä': 'a', 'ã': 'a', 'å': 'a',
-      'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
-      'í': 'i', 'ì': 'i', 'î': 'i', 'ï': 'i',
-      'ó': 'o', 'ò': 'o', 'ô': 'o', 'ö': 'o', 'õ': 'o', 'ø': 'o',
-      'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u',
-      'ç': 'c', 'ñ': 'n', 'ß': 'ss',
+      'á': 'a',
+      'à': 'a',
+      'â': 'a',
+      'ä': 'a',
+      'ã': 'a',
+      'å': 'a',
+      'é': 'e',
+      'è': 'e',
+      'ê': 'e',
+      'ë': 'e',
+      'í': 'i',
+      'ì': 'i',
+      'î': 'i',
+      'ï': 'i',
+      'ó': 'o',
+      'ò': 'o',
+      'ô': 'o',
+      'ö': 'o',
+      'õ': 'o',
+      'ø': 'o',
+      'ú': 'u',
+      'ù': 'u',
+      'û': 'u',
+      'ü': 'u',
+      'ç': 'c',
+      'ñ': 'n',
+      'ß': 'ss',
     };
 
     accents.forEach((from, to) => out = out.replaceAll(from, to));

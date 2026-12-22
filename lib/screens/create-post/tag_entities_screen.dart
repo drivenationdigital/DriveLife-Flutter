@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 import 'dart:ui';
 import 'package:drivelife/api/posts_api.dart';
@@ -547,6 +548,8 @@ class _TagPill extends StatelessWidget {
             child: hasImage
                 ? Image.network(
                     tag.imageUrl!,
+                    // Decoded for no wider than the screen; the source can be far wider.
+                    cacheWidth: decodeWidthFor(context),
                     fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) => Icon(
                       _iconForTagType(tag.type),
@@ -672,6 +675,8 @@ class _SearchResultTile extends StatelessWidget {
                 child: hasImage
                     ? Image.network(
                         imageUrl,
+                        // Decoded for no wider than the screen; the source can be far wider.
+                        cacheWidth: decodeWidthFor(context),
                         fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) =>
                             Icon(_fallbackIcon, color: Colors.grey.shade500),

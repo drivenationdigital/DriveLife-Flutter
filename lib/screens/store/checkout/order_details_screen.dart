@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/api/orders_api_services.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:flutter/material.dart';
@@ -227,6 +228,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               borderRadius: BorderRadius.circular(8),
               child: Image.network(
                 item['image'],
+                // Decoded for a 80pt box. Without this the SOURCE
+                // size is decoded and held, at four bytes a pixel.
+                cacheWidth: decodeWidthAt(context, 80),
                 width: 80,
                 height: 80,
                 fit: BoxFit.cover,

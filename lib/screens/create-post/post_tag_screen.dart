@@ -1,3 +1,6 @@
+import 'package:drivelife/utils/image_decode.dart';
+import 'dart:async';
+import 'package:drivelife/main.dart' show navigatorKey;
 import 'package:drivelife/api/garage_api.dart';
 import 'package:drivelife/config/feature_flags.dart';
 import 'package:drivelife/api/posts_api.dart';
@@ -251,6 +254,15 @@ class _PostTagScreenState extends State<PostTagScreen> {
       if (!mounted) return;
 
       setState(() {
+        // Read BEFORE the lists are emptied, and before _tagIds is -
+        // it is the record of what the server was known to hold, and
+        // the whole judgement depends on it. See unsavedTags.
+        final held = unsavedTags([
+          ..._events,
+          ..._vehicles,
+          ..._people,
+        ], _tagIds);
+
         _events.clear();
         _vehicles.clear();
         _people.clear();
@@ -337,6 +349,31 @@ class _PostTagScreenState extends State<PostTagScreen> {
             _vehicles.add(labelled);
             _tagIds['car:${held.id}'] = tagId;
           }
+        }
+
+        // ── BACK ON, UNLESS THE SERVER NOW HAS THEM ────────────────
+        //
+        // A suggestion that was written while this reload was in
+        // flight comes back in `tags` as well, so the same car would
+        // otherwise appear twice - once from the server and once from
+        // here. Matched on the id, or on the plate when there is no
+        // id, which is the case for a registration that matches
+        // nobody's garage.
+        for (final tag in held) {
+          final list = switch (tag.type) {
+            'event' => _events,
+            'user' => _people,
+            _ => _vehicles,
+          };
+
+          final already = list.any(
+            (other) => tag.id.isNotEmpty
+                ? other.id == tag.id
+                : tag.registration.isNotEmpty &&
+                      other.registration == tag.registration,
+          );
+
+          if (!already) list.add(tag);
         }
       });
     } catch (e) {
@@ -489,10 +526,15 @@ class _PostTagScreenState extends State<PostTagScreen> {
       setState(() {
         _garage = (rows ?? const [])
             .whereType<Map>()
-            .map(
-              (r) =>
-                  _GarageVehicle.fromMap(Map<String, dynamic>.from(r), handle),
-            )
+            .map((r) => Map<String, dynamic>.from(r))
+            // A dream car is one somebody WANTS. It cannot be in a
+            // photograph, so it cannot be tagged in one - and offering
+            // it here is how a post ends up claiming a car that does
+            // not exist. primary_car == '2' is the same flag the
+            // garage shelves use, and the server drops them from the
+            // search for the same reason.
+            .where((r) => '${r['primary_car'] ?? ''}' != '2')
+            .map((r) => _GarageVehicle.fromMap(r, handle))
             .where((v) => v.id.isNotEmpty)
             .toList();
         _garageLoaded = true;
@@ -524,7 +566,7 @@ class _PostTagScreenState extends State<PostTagScreen> {
     final offers = held.where(_isOffer).length;
 
     if (offers == held.length) {
-      return '$offers found — tap + to add';
+      return '$offers found - tap + to add';
     }
 
     final tagged = held.length - offers;
@@ -548,45 +590,97 @@ class _PostTagScreenState extends State<PostTagScreen> {
   /// The post is already live, so a failure here loses the tags, not the
   /// post — reported in place rather than trapping anybody on a screen
   /// whose work is already published.
-  Future<void> _share() async {
+  /// Closes the screen. The tags finish saving behind it.
+  ///
+  /// ── WHY THIS DOES NOT WAIT ─────────────────────────────────────
+  ///
+  /// Saving tags is two or three round trips, and there is nothing on
+  /// the other side of them for the person to do: the post is already
+  /// live, the tags are already chosen, and every decision has been
+  /// made. Holding a spinner in front of somebody while the app
+  /// finishes its filing is asking them to watch it work.
+  ///
+  /// Editing still waits, because there IS something on the other
+  /// side - it returns a result to the post it came from, and that
+  /// screen reloads from it. Returning true before the save landed
+  /// would reload the old tags.
+  ///
+  /// ── WHAT HAPPENS IF IT FAILS AFTER THEY HAVE GONE ──────────────
+  ///
+  /// The message is shown on whatever screen they have landed on, via
+  /// the root navigator rather than this one's context - this widget
+  /// is disposed by then and its ScaffoldMessenger with it. Nothing
+  /// is lost: the post is live either way and the tags can be added
+  /// again from it.
+  Future<void> _done() async {
     if (_saving) return;
-
-    setState(() => _saving = true);
 
     final userId = _userId(context);
 
-    try {
-      await _persist(userId);
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() => _saving = false);
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Your post is live, but the tags did not save. '
-            '${'$e'.replaceFirst('Exception: ', '')}',
-          ),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
-
-    if (!mounted) return;
-
-    // Editing came from a post, so it goes back to THAT — popping to the
-    // root would throw somebody out of the venue tab they were reading.
-    //
-    // Posting came through the whole create flow, which there is nothing
-    // to return to: the composer is gone and the post is already live.
+    // ── EDITING: THE OLD BEHAVIOUR, DELIBERATELY ─────────────────
     if (widget.editing) {
-      Navigator.of(context).pop(true);
+      setState(() => _saving = true);
+
+      try {
+        await _persist(userId);
+      } catch (e) {
+        if (!mounted) return;
+
+        setState(() => _saving = false);
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Your post is live, but the tags did not save. '
+              '${'$e'.replaceFirst('Exception: ', '')}',
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+
+        return;
+      }
+
+      if (mounted) Navigator.of(context).pop(true);
+
       return;
     }
+
+    // ── POSTING: OUT FIRST, SAVE AFTER ───────────────────────────
+    //
+    // _persist reads only widget.postId and the tag lists, and calls
+    // the API - no setState, no context, no mounted check - so it is
+    // safe to let it run on after this State is disposed. Anything
+    // it needed from the tree would have to be captured here first.
+    final save = _persist(userId);
 
     Navigator.of(context).popUntil((route) => route.isFirst);
+
+    unawaited(
+      save.catchError((Object e) {
+        debugPrint('[PostTag] tags did not save: $e');
+
+        // Read AFTER the gap on purpose: the point is whatever
+        // screen they are on NOW, which is not knowable earlier.
+        // Null-checked, and maybeOf rather than of, so a moment with
+        // no messenger in the tree drops the message instead of
+        // throwing on a screen that has nothing to do with tagging.
+        final root = navigatorKey.currentContext;
+
+        if (root == null) return;
+
+        // ignore: use_build_context_synchronously
+        ScaffoldMessenger.maybeOf(root)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Your post is live, but the tags did not save. '
+              '${'$e'.replaceFirst('Exception: ', '')}',
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }),
+    );
   }
 
   @override
@@ -603,16 +697,28 @@ class _PostTagScreenState extends State<PostTagScreen> {
           elevation: 0,
           scrolledUnderElevation: 0,
           shape: const Border(bottom: BorderSide(color: _line)),
-          leading: TextButton.icon(
-            onPressed: () => Navigator.of(context).maybePop(),
-            icon: const Icon(Icons.chevron_left, color: _ink, size: 24),
-            label: const Text(
-              'Back',
-              style: TextStyle(color: _ink, fontSize: 16),
-            ),
-            style: TextButton.styleFrom(padding: EdgeInsets.zero),
-          ),
-          leadingWidth: 96,
+          // ── NO WAY BACK, BECAUSE THERE IS NOTHING TO GO BACK TO ──
+          //
+          // On the posting path the post is already live by the time
+          // this screen opens - the composer has gone and the upload
+          // has finished. Back therefore did not undo anything; it
+          // walked out of tagging and left the post exactly as
+          // posted, which is what Done does, except Done says so.
+          //
+          // Editing still has somewhere to return to, and keeps it.
+          automaticallyImplyLeading: widget.editing,
+          leading: widget.editing
+              ? TextButton.icon(
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.chevron_left, color: _ink, size: 24),
+                  label: const Text(
+                    'Back',
+                    style: TextStyle(color: _ink, fontSize: 16),
+                  ),
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                )
+              : null,
+          leadingWidth: widget.editing ? 96 : 0,
           centerTitle: true,
           title: Text(
             widget.editing ? 'Edit tags' : 'Tag your post',
@@ -629,7 +735,7 @@ class _PostTagScreenState extends State<PostTagScreen> {
                 // Live even while checking: somebody who does not want any
                 // of this should not have to wait for a lookup to finish
                 // before they can post.
-                onPressed: _saving ? null : _share,
+                onPressed: _saving ? null : _done,
                 style: FilledButton.styleFrom(
                   backgroundColor: (_checking || _saving)
                       ? _gold.withValues(alpha: 0.55)
@@ -653,7 +759,10 @@ class _PostTagScreenState extends State<PostTagScreen> {
                         ),
                       )
                     : Text(
-                        widget.editing ? 'Save' : 'Share',
+                        // 'Share' promised something that had already
+                        // happened - the post went live before this
+                        // screen opened. Done is what the button does.
+                        widget.editing ? 'Save' : 'Done',
                         style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
@@ -768,7 +877,7 @@ class _PostTagScreenState extends State<PostTagScreen> {
               : _location == null
               ? 'Add a location'
               : (widget.editing && _location!.guessed
-                    ? 'Found nearby — tap + to add'
+                    ? 'Found nearby - tap + to add'
                     : '1 tagged'),
           onAdd: _pickLocation,
           chips: [
@@ -817,62 +926,74 @@ class _PostTagScreenState extends State<PostTagScreen> {
 
         const SizedBox(height: 12),
 
+        // ── ONE CARD FOR BOTH ───────────────────────────────────────
+        //
+        // Vehicles and people used to be two cards, which asked a
+        // question nobody can answer before they start typing: is the
+        // thing I want to tag a car or a person? Searching a handle
+        // returns that person AND the cars in their garage, so the
+        // split was making people guess which box to look in.
+        //
+        // Dream cars are in neither half - see _loadGarage.
         _card(
-          icon: Icons.directions_car_outlined,
-          title: 'Garage Vehicles',
+          icon: Icons.local_offer_outlined,
+          title: 'Vehicles & Users',
           count: _scanning
               ? 'Checking your photos for vehicles…'
-              : _countLabel(_vehicles, 'Add a vehicle'),
+              : _targetCountLabel(),
           // Only while the scan is actually running. A finished scan that
           // found nothing is a result, not a reason to keep spinning.
           busy: _scanning,
-          onAdd: _pickVehicles,
-          chips: _vehicles
-              .map(
-                (v) => _chip(
-                  label: v.label,
-                  guessed: _guessedIds.contains(v.id),
-                  offer: _isOffer(v),
-                  imageUrl: v.imageUrl,
-                  onRemove: () => setState(() {
-                    _vehicles.remove(v);
-                    _dismissed.add('car:${v.id}');
-                  }),
-                ),
-              )
-              .toList(),
-        ),
-
-        const SizedBox(height: 12),
-
-        // ── PEOPLE, AND PHOTO BY PHOTO ──────────────────────────────
-        //
-        // The + here opens the per-photo tagger rather than a list,
-        // because a person is tagged at a POSITION on a particular
-        // photo — which a flat picker cannot express, and which is why
-        // everything added from one used to land on the first image.
-        //
-        // It tags cars that way too, so it is also the way to put a
-        // plate on the right photo rather than on the post.
-        _card(
-          icon: Icons.person_outline,
-          title: 'People & photos',
-          count: _people.isEmpty
-              ? 'Tag people in your photos'
-              : '${_people.length} tagged',
-          onAdd: _tagPhotos,
-          chips: _people
-              .map(
-                (u) => _chip(
-                  label: u.label,
-                  imageUrl: u.imageUrl,
-                  onRemove: () => setState(() {
-                    _people.remove(u);
-                    _dismissed.add('user:${u.id}');
-                  }),
-                ),
-              )
-              .toList(),
+          onAdd: _pickTargets,
+          chips: [
+            ..._vehicles.map(
+              // No sparkle. It marked a tag the scan had added without
+              // being asked, which mattered when the only way a car
+              // could appear was by being found - now that the same
+              // card is also where cars are chosen by hand, a mark on
+              // half of them is noise.
+              (v) => _chip(
+                label: v.label,
+                offer: _isOffer(v),
+                imageUrl: v.imageUrl,
+                onRemove: () => setState(() {
+                  _vehicles.remove(v);
+                  _dismissed.add('car:${v.id}');
+                }),
+              ),
+            ),
+            ..._people.map(
+              (u) => _chip(
+                label: u.label,
+                imageUrl: u.imageUrl,
+                onRemove: () => setState(() {
+                  _people.remove(u);
+                  _dismissed.add('user:${u.id}');
+                }),
+              ),
+            ),
+          ],
+          // ── AND THE WAY TO PUT ONE ON A PHOTO ────────────────────
+          //
+          // Kept, because a flat list cannot say WHERE on an image
+          // somebody is, and that is the whole of what the per-photo
+          // tagger does. It is a second action rather than the +,
+          // since tagging the post is the common case and pointing at
+          // a face is the deliberate one.
+          footer: TextButton.icon(
+            onPressed: _tagPhotos,
+            icon: const Icon(Icons.photo_outlined, size: 18),
+            label: const Text(
+              'Tag on a photo',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+            ),
+            style: TextButton.styleFrom(
+              foregroundColor: _gold,
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(0, 34),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
         ),
       ],
     );
@@ -981,6 +1102,9 @@ class _PostTagScreenState extends State<PostTagScreen> {
     required VoidCallback onAdd,
     required List<Widget> chips,
     bool busy = false,
+
+    /// A second, quieter action under the chips.
+    Widget? footer,
   }) {
     return Container(
       decoration: BoxDecoration(
@@ -1051,6 +1175,7 @@ class _PostTagScreenState extends State<PostTagScreen> {
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: chips),
           ],
+          ?footer,
         ],
       ),
     );
@@ -1079,6 +1204,9 @@ class _PostTagScreenState extends State<PostTagScreen> {
             ClipOval(
               child: Image.network(
                 imageUrl,
+                // Decoded for a 24pt box. Without this the SOURCE
+                // size is decoded and held, at four bytes a pixel.
+                cacheWidth: decodeWidthAt(context, 24),
                 width: 24,
                 height: 24,
                 fit: BoxFit.cover,
@@ -1205,36 +1333,85 @@ class _PostTagScreenState extends State<PostTagScreen> {
     });
   }
 
-  Future<void> _pickVehicles() async {
-    final chosen = await _openPicker<_GarageVehicle>(
-      title: 'Tag garage vehicles',
-      hint: 'Search your garage',
-      // Same reason, and it matters more here: TagEntitiesScreen can
-      // tag ANY car by registration, including one that is in nobody's
-      // garage — so a tagged car is often not in this list at all.
-      options: _withHeld(
-        _garage,
-        _vehicles,
-        (t) => _GarageVehicle(
-          id: t.id,
-          label: t.label,
-          registration: t.registration,
-          imageUrl: t.imageUrl,
-        ),
-      ),
-      selected: _vehicles.map((v) => v.id).toSet(),
+  /// "2 tagged", counting both halves of the merged card.
+  String _targetCountLabel() {
+    final cars = _countLabel(_vehicles, '');
+    final people = _people.length;
+
+    if (cars.isEmpty && people == 0) {
+      return 'Add a vehicle or tag someone';
+    }
+
+    if (people == 0) return cars;
+
+    final folk = people == 1 ? '1 person' : '$people people';
+
+    return cars.isEmpty ? '$folk tagged' : '$cars, $folk';
+  }
+
+  /// The merged picker: your own garage, plus whatever the search finds.
+  ///
+  /// ── WHAT IS IN THE LIST BEFORE ANYBODY TYPES ───────────────────
+  ///
+  /// The user's own vehicles, because tagging your own car in your own
+  /// post is the single most common thing this screen is used for and
+  /// it should not need a search. Dream cars are not among them.
+  ///
+  /// ── AND WHAT TYPING ADDS ───────────────────────────────────────
+  ///
+  /// Everything else: any vehicle by plate, any person by handle, and
+  /// a handle also brings back that person's cars. That is a server
+  /// search - see dl_tag_search - because the app holds one garage and
+  /// the answer has to cover all of them.
+  Future<void> _pickTargets() async {
+    final userId = _userId(context);
+
+    final chosen = await _openPicker<_TagTarget>(
+      title: 'Tag vehicles & users',
+      hint: 'Search a plate or a username',
+      // Anything already tagged is added to the options even when the
+      // search would not find it. A picker can only return what it was
+      // given, so a tag missing from the list is not in `chosen` when
+      // Done is tapped - and tapping Done would silently delete it.
+      options: [
+        ..._garage.map(_TagTarget.fromGarage),
+        for (final v in _vehicles)
+          if (!_garage.any((g) => g.id == v.id)) _TagTarget.fromTag(v, 'car'),
+        for (final u in _people) _TagTarget.fromTag(u, 'user'),
+      ],
+      selected: {
+        ..._vehicles.map((v) => 'car:${v.id}'),
+        ..._people.map((u) => 'user:${u.id}'),
+      },
       single: false,
-      labelOf: (v) => v.label,
-      detailOf: (v) => v.detail,
-      idOf: (v) => v.id,
+      labelOf: (t) => t.label,
+      detailOf: (t) => t.detail,
+      idOf: (t) => t.key,
       empty: _garageLoaded
-          ? 'Nothing in your garage yet.'
+          ? 'Search a registration or a username.'
           : 'Loading your garage…',
-      leadingOf: (v) =>
-          const Icon(Icons.directions_car_outlined, color: _gold, size: 20),
+      leadingOf: (t) => Icon(
+        t.kind == 'user' ? Icons.person_outline : Icons.directions_car_outlined,
+        color: _gold,
+        size: 20,
+      ),
+      remoteSearch: (query) async {
+        final found = await PostsAPI.searchTagTargets(
+          query: query,
+          userId: userId,
+        );
+
+        return [
+          ...found.vehicles.map(_TagTarget.fromSearchVehicle),
+          ...found.users.map(_TagTarget.fromSearchUser),
+        ];
+      },
     );
 
     if (chosen == null || !mounted) return;
+
+    final cars = chosen.where((t) => t.kind == 'car').toList();
+    final folk = chosen.where((t) => t.kind == 'user').toList();
 
     setState(() {
       // Chosen by hand, so no longer guesses — without this a picked
@@ -1242,15 +1419,16 @@ class _PostTagScreenState extends State<PostTagScreen> {
       // italics and was filtered straight back out of the save. Events
       // and locations already did this; vehicles did not, which is why
       // those two worked and this one did not.
-      _guessedIds.removeAll(chosen.map((v) => v.id));
+      _guessedIds.removeAll(cars.map((v) => v.id));
 
       // And it is plainly not dismissed any more.
-      _dismissed.removeAll(chosen.map((v) => 'car:${v.id}'));
+      _dismissed.removeAll(cars.map((v) => 'car:${v.id}'));
+      _dismissed.removeAll(folk.map((u) => 'user:${u.id}'));
 
       _vehicles
         ..clear()
         ..addAll(
-          chosen.map(
+          cars.map(
             (v) =>
                 _existing(_vehicles, v.id) ??
                 TaggedEntity(
@@ -1260,6 +1438,25 @@ class _PostTagScreenState extends State<PostTagScreen> {
                   label: v.label,
                   imageUrl: v.imageUrl,
                   registration: v.registration,
+                ),
+          ),
+        );
+
+      // Rebuilt the same way, and for the same reason: a person
+      // already tagged on a particular photo keeps that position
+      // rather than being flattened onto the post.
+      _people
+        ..clear()
+        ..addAll(
+          folk.map(
+            (u) =>
+                _existing(_people, u.id) ??
+                TaggedEntity(
+                  index: 0,
+                  id: u.id,
+                  type: 'user',
+                  label: u.label,
+                  imageUrl: u.imageUrl,
                 ),
           ),
         );
@@ -1288,6 +1485,7 @@ class _PostTagScreenState extends State<PostTagScreen> {
   String _idOfOption(dynamic option) {
     if (option is TagSuggestion) return option.id;
     if (option is _GarageVehicle) return option.id;
+    if (option is _TagTarget) return option.key;
     return '';
   }
 
@@ -1316,6 +1514,10 @@ class _PostTagScreenState extends State<PostTagScreen> {
     required String Function(T) idOf,
     required Widget Function(T) leadingOf,
     String empty = 'Nothing found near your photos.',
+
+    /// Asks the server as well, for pickers whose answer is bigger
+    /// than anything the app is holding.
+    Future<List<T>> Function(String query)? remoteSearch,
   }) {
     return showModalBottomSheet<List<T>>(
       context: context,
@@ -1332,7 +1534,86 @@ class _PostTagScreenState extends State<PostTagScreen> {
         idOf: idOf,
         leadingOf: leadingOf,
         empty: empty,
+        remoteSearch: remoteSearch,
       ),
+    );
+  }
+}
+
+/// Anything the merged card can tag: a vehicle or a person.
+///
+/// One type for both so the picker can hold a single list. [kind] is
+/// the tag type the server uses - 'car' or 'user' - and [key] carries
+/// it, because a vehicle and a user can share an id and a picker keyed
+/// on the bare number would treat them as the same row.
+class _TagTarget {
+  final String id;
+  final String kind;
+  final String label;
+  final String detail;
+  final String registration;
+  final String? imageUrl;
+
+  const _TagTarget({
+    required this.id,
+    required this.kind,
+    required this.label,
+    this.detail = '',
+    this.registration = '',
+    this.imageUrl,
+  });
+
+  String get key => '$kind:$id';
+
+  factory _TagTarget.fromGarage(_GarageVehicle v) => _TagTarget(
+    id: v.id,
+    kind: 'car',
+    label: v.label,
+    detail: v.detail.isEmpty ? 'In your garage' : v.detail,
+    registration: v.registration,
+    imageUrl: v.imageUrl,
+  );
+
+  factory _TagTarget.fromTag(TaggedEntity t, String kind) => _TagTarget(
+    id: t.id,
+    kind: kind,
+    label: t.label,
+    registration: t.registration,
+    imageUrl: t.imageUrl,
+  );
+
+  factory _TagTarget.fromSearchVehicle(Map<String, dynamic> map) {
+    final plate = '${map['registration'] ?? ''}'.trim();
+    final name = '${map['vehicle_name'] ?? ''}'.trim();
+
+    final owner = map['owner'];
+    final handle = owner is Map ? '${owner['username'] ?? ''}'.trim() : '';
+
+    return _TagTarget(
+      id: '${map['entity_id'] ?? ''}',
+      kind: 'car',
+      // "DR12 LFE (@drivelife)" - the plate identifies the car and the
+      // handle says whose it is. Make and model only stand in for a
+      // vehicle with no plate on record.
+      label: plate.isNotEmpty
+          ? (handle.isEmpty ? plate : '$plate (@$handle)')
+          : name,
+      detail: plate.isNotEmpty ? name : '',
+      registration: plate,
+      imageUrl: '${map['image'] ?? ''}'.isEmpty ? null : '${map['image']}',
+    );
+  }
+
+  factory _TagTarget.fromSearchUser(Map<String, dynamic> map) {
+    final handle = '${map['name'] ?? ''}'.trim();
+    final display = '${map['display_name'] ?? ''}'.trim();
+
+    return _TagTarget(
+      id: '${map['entity_id'] ?? ''}',
+      kind: 'user',
+      label: display.isNotEmpty ? display : handle,
+      detail: handle.isEmpty ? '' : '@$handle',
+      imageUrl: '${map['image'] ?? ''}'.isEmpty ? null : '${map['image']}',
     );
   }
 }
@@ -1387,6 +1668,7 @@ class _PickerSheet<T> extends StatefulWidget {
   final String Function(T) idOf;
   final Widget Function(T) leadingOf;
   final String empty;
+  final Future<List<T>> Function(String query)? remoteSearch;
 
   const _PickerSheet({
     required this.title,
@@ -1399,6 +1681,7 @@ class _PickerSheet<T> extends StatefulWidget {
     required this.idOf,
     required this.leadingOf,
     required this.empty,
+    this.remoteSearch,
   });
 
   @override
@@ -1413,10 +1696,76 @@ class _PickerSheetState<T> extends State<_PickerSheet<T>> {
   late final Set<String> _selected = {...widget.selected};
   final TextEditingController _search = TextEditingController();
 
+  /// Everything this sheet has ever been able to show, local options
+  /// and search results together.
+  ///
+  /// Done reads THIS rather than the options it was handed. A result
+  /// that came back from the server is not in those, so returning them
+  /// would quietly drop every pick made from a search - which is most
+  /// of them, on a picker whose list starts at your own garage.
+  late final List<T> _pool = [...widget.options];
+
+  /// The last answer from the server, in the order it arrived.
+  List<T> _found = const [];
+
+  bool _searching = false;
+
+  Timer? _debounce;
+
+  /// Guards against a slow answer for an old query landing after a
+  /// newer one and replacing it.
+  int _requestId = 0;
+
   @override
   void dispose() {
+    _debounce?.cancel();
     _search.dispose();
     super.dispose();
+  }
+
+  void _onQueryChanged(String raw) {
+    setState(() {});
+
+    if (widget.remoteSearch == null) return;
+
+    _debounce?.cancel();
+
+    final query = raw.trim();
+
+    // Two characters, matching the server. Below that it refuses, and
+    // firing anyway only costs a round trip to be told so.
+    if (query.length < 2) {
+      setState(() {
+        _found = const [];
+        _searching = false;
+      });
+
+      return;
+    }
+
+    _debounce = Timer(
+      const Duration(milliseconds: 350),
+      () => _runSearch(query),
+    );
+  }
+
+  Future<void> _runSearch(String query) async {
+    final id = ++_requestId;
+
+    setState(() => _searching = true);
+
+    final found = await widget.remoteSearch!(query);
+
+    if (!mounted || id != _requestId) return;
+
+    setState(() {
+      _searching = false;
+      _found = found;
+
+      final known = _pool.map(widget.idOf).toSet();
+
+      _pool.addAll(found.where((f) => !known.contains(widget.idOf(f))));
+    });
   }
 
   List<T> get _shown {
@@ -1424,19 +1773,27 @@ class _PickerSheetState<T> extends State<_PickerSheet<T>> {
 
     if (query.isEmpty) return widget.options;
 
-    return widget.options
+    final local = widget.options
         .where(
           (o) =>
               widget.labelOf(o).toLowerCase().contains(query) ||
               widget.detailOf(o).toLowerCase().contains(query),
         )
         .toList();
+
+    if (_found.isEmpty) return local;
+
+    // What is already on the phone first - that is the user's own
+    // garage, and a plate they own should not be below a stranger's.
+    final seen = local.map(widget.idOf).toSet();
+
+    return [...local, ..._found.where((f) => !seen.contains(widget.idOf(f)))];
   }
 
   void _done() {
-    Navigator.of(context).pop(
-      widget.options.where((o) => _selected.contains(widget.idOf(o))).toList(),
-    );
+    Navigator.of(
+      context,
+    ).pop(_pool.where((o) => _selected.contains(widget.idOf(o))).toList());
   }
 
   @override
@@ -1504,7 +1861,8 @@ class _PickerSheetState<T> extends State<_PickerSheet<T>> {
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
               child: TextField(
                 controller: _search,
-                onChanged: (_) => setState(() {}),
+                onChanged: _onQueryChanged,
+                textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
                   hintText: widget.hint,
                   hintStyle: const TextStyle(color: _muted, fontSize: 15),
@@ -1519,13 +1877,34 @@ class _PickerSheetState<T> extends State<_PickerSheet<T>> {
                 ),
               ),
             ),
+            if (_searching)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 10),
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    valueColor: AlwaysStoppedAnimation(_gold),
+                  ),
+                ),
+              ),
             Expanded(
               child: shown.isEmpty
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 40),
                         child: Text(
-                          widget.empty,
+                          // Not "nothing found" while it is still
+                          // looking. A search that has not come back
+                          // yet has found nothing in the same sense
+                          // that an unopened envelope is empty.
+                          _searching
+                              ? 'Searching…'
+                              : (_search.text.trim().length >= 2 &&
+                                        widget.remoteSearch != null
+                                    ? 'Nothing matched that.'
+                                    : widget.empty),
                           textAlign: TextAlign.center,
                           style: const TextStyle(color: _muted, fontSize: 15),
                         ),

@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/data/vehicle_suggestions.dart';
 import 'dart:async';
 import 'dart:io';
@@ -400,6 +401,9 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                   ? Image.network(
                       imageUrl,
                       fit: BoxFit.cover,
+                      // Decoded for a 32pt box. Without this the SOURCE
+                      // size is decoded and held, at four bytes a pixel.
+                      cacheWidth: decodeWidthAt(context, 32),
                       width: 32,
                       height: 32,
                       errorBuilder: (_, __, ___) => avatarFallback,
@@ -2692,6 +2696,8 @@ class _PeopleTagChip extends StatelessWidget {
             child: avatarUrl != null && avatarUrl!.isNotEmpty
                 ? Image.network(
                     avatarUrl!,
+                    // Decoded for no wider than the screen; the source can be far wider.
+                    cacheWidth: decodeWidthFor(context),
                     fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) =>
                         const Icon(Icons.person, size: 14, color: Colors.white),

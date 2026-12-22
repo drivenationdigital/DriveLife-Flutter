@@ -176,12 +176,10 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
                   },
                 );
               },
-              onLikeChanged: (isLiked) {
-                if (!mounted) return;
-                setState(() {
-                  _post!['is_liked'] = isLiked;
-                  _post!['likes_count'] += isLiked ? 1 : -1;
-                });
+              // PostCard keeps this map up to date itself - see
+              // _writeBack there. This only redraws.
+              onLikeChanged: (_) {
+                if (mounted) setState(() {});
               },
             ),
           ),

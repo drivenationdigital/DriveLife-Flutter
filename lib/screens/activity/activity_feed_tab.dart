@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/activity_feed_api.dart';
 import 'package:drivelife/models/activity_item.dart';
@@ -353,7 +354,8 @@ class _ActivityFeedTabState extends State<ActivityFeedTab> {
           children: [
             GroupEmptyNote(
               title: 'Not available',
-              body: 'The activity feed could not be loaded. It is still '
+              body:
+                  'The activity feed could not be loaded. It is still '
                   'being tested, so this is expected on most accounts.',
               theme: theme,
             ),
@@ -665,13 +667,13 @@ class _ActivityCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _header(),
-                if (item.image != null) _photo(),
+                if (item.image != null) _photo(context),
                 _body(),
               ],
             ),
           ),
           _actions(),
-          if (kept) _relatedSection(),
+          if (kept) _relatedSection(context),
         ],
       ),
     );
@@ -681,7 +683,7 @@ class _ActivityCard extends StatelessWidget {
   ///
   /// Only ever shown once somebody has tapped Interested — it is an
   /// answer to that tap, not something to offer unprompted.
-  Widget _relatedSection() {
+  Widget _relatedSection(BuildContext context) {
     if (relatedLoading) {
       return Container(
         padding: const EdgeInsets.symmetric(vertical: 18),
@@ -752,7 +754,7 @@ class _ActivityCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const SizedBox(height: 2),
-          ...set.items.map(_relatedRow),
+          ...set.items.map((r) => _relatedRow(context, r)),
           if (!set.located) ...[
             const SizedBox(height: 6),
             Text(
@@ -798,7 +800,7 @@ class _ActivityCard extends StatelessWidget {
     );
   }
 
-  Widget _relatedRow(ActivityRelated related) {
+  Widget _relatedRow(BuildContext context, ActivityRelated related) {
     return InkWell(
       onTap: () => onRelatedTap(related),
       child: Padding(
@@ -818,6 +820,8 @@ class _ActivityCard extends StatelessWidget {
                 child: related.image != null
                     ? CachedNetworkImage(
                         imageUrl: related.image!,
+                        // Decoded for its box.
+                        memCacheWidth: decodeWidthAt(context, 42),
                         fit: BoxFit.cover,
                         placeholder: (_, _) =>
                             Container(color: const Color(0xFFEFEFEF)),
@@ -1001,11 +1005,13 @@ class _ActivityCard extends StatelessWidget {
     }
   }
 
-  Widget _photo() {
+  Widget _photo(BuildContext context) {
     return AspectRatio(
       aspectRatio: 16 / 10,
       child: CachedNetworkImage(
         imageUrl: item.image!,
+        // Decoded for no wider than the screen; the source can be far wider.
+        memCacheWidth: decodeWidthFor(context),
         fit: BoxFit.cover,
         placeholder: (_, _) => Container(color: const Color(0xFFF4F4F4)),
         errorWidget: (_, _, _) => Container(

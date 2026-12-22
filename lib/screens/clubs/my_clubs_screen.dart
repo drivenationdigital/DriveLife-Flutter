@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 import 'package:drivelife/models/my_clubs.dart';
 import 'package:drivelife/providers/location_access_provider.dart';
@@ -1460,6 +1461,9 @@ class _ClubCard extends StatelessWidget {
               child: club.logo != null
                   ? Image.network(
                       club.logo!,
+                      // Decoded for a 56pt box. Without this the SOURCE
+                      // size is decoded and held, at four bytes a pixel.
+                      cacheWidth: decodeWidthAt(context, 56),
                       width: 56,
                       height: 56,
                       fit: BoxFit.cover,

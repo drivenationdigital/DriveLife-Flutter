@@ -731,6 +731,7 @@ class _TicketSelectionScreenState extends State<TicketSelectionScreen> {
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
       children: [
         TicketTheme.pageHeader(
+          context: context,
           // The organiser's checkout logo where they set one, which is what
           // the web checkout shows; the event's own cover otherwise, so the
           // header is never bare.

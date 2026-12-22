@@ -150,7 +150,24 @@ class UserService {
       );
 
       print('📥 [UserService] Follow response: ${response.statusCode}');
-      return response.statusCode == 200;
+
+      if (response.statusCode != 200) return false;
+
+      // A 200 is not enough on its own. This endpoint answers its own
+      // failures with a 200 and an `error` key in the body - "Follower
+      // or Following user not found", "Error following user" - so a
+      // bare status check reads a failure as a follow, and whichever
+      // button was pressed settles on a state the server never wrote.
+      try {
+        final body = jsonDecode(response.body);
+
+        if (body is Map && body['error'] != null) return false;
+      } catch (_) {
+        // A 200 with a body that will not parse: take it at its word
+        // rather than failing a follow that most likely landed.
+      }
+
+      return true;
     } catch (e) {
       print('❌ [UserService] Error following user: $e');
       return false;

@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/api/drivelife_api_service.dart';
 import 'package:drivelife/providers/cart_provider.dart';
 import 'package:drivelife/providers/location_access_provider.dart';
@@ -9,6 +10,7 @@ import 'package:drivelife/screens/store/product_view_screen.dart';
 import 'package:drivelife/services/location_service.dart';
 import 'package:drivelife/widgets/shared_header_actions.dart';
 import 'package:flutter/material.dart';
+import 'package:drivelife/widgets/nav/dl_bottom_nav.dart';
 import 'package:drivelife/widgets/nav/dl_haptics.dart';
 import 'package:provider/provider.dart';
 import 'package:drivelife/models/banner_model.dart';
@@ -287,6 +289,9 @@ class _ShopScreenState extends State<ShopScreen>
                     borderRadius: BorderRadius.circular(8),
                     child: Image.network(
                       product.image,
+                      // Decoded for a 80pt box. Without this the SOURCE
+                      // size is decoded and held, at four bytes a pixel.
+                      cacheWidth: decodeWidthAt(context, 80),
                       width: 80,
                       height: 80,
                       fit: BoxFit.cover,
@@ -814,6 +819,8 @@ class _ShopScreenState extends State<ShopScreen>
                                 borderRadius: BorderRadius.circular(8),
                                 child: Image.network(
                                   item.image,
+                                  // Decoded for no wider than the screen; the source can be far wider.
+                                  cacheWidth: decodeWidthFor(context),
                                   fit: BoxFit.cover,
                                   errorBuilder: (_, _, _) => Container(
                                     color: const Color(0xFFF0F0F0),
@@ -1185,6 +1192,13 @@ class _ShopScreenState extends State<ShopScreen>
                   ],
                 ),
               ),
+
+              // Room for the floating bottom bar, which the shell draws
+              // OVER this tab rather than above it. Without it the
+              // Proceed to Checkout button sits underneath the bar and
+              // cannot be tapped at all - you could read the total and
+              // not pay it, which is the whole screen gone.
+              SizedBox(height: DlBottomNav.clearance(context)),
             ],
           ),
         );
@@ -1355,7 +1369,9 @@ class _ShopScreenState extends State<ShopScreen>
                 !_isLoadingProducts)
               _buildPagination(),
 
-            const SizedBox(height: 16),
+            // Was a flat 16, which left the last row of products - and
+            // the pager, when there is one - under the bar.
+            SizedBox(height: DlBottomNav.clearance(context)),
           ],
         ),
       ),
@@ -1636,6 +1652,8 @@ class _ShopScreenState extends State<ShopScreen>
                     borderRadius: BorderRadius.circular(12),
                     child: Image.network(
                       product.image,
+                      // Decoded for no wider than the screen; the source can be far wider.
+                      cacheWidth: decodeWidthFor(context),
                       fit: BoxFit.cover,
                       width: double.infinity,
                       errorBuilder: (_, _, _) => Container(

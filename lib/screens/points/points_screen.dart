@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/points_api.dart';
 import 'package:drivelife/providers/points_provider.dart';
@@ -430,6 +431,8 @@ class _PointsScreenState extends State<PointsScreen> {
     return ClipOval(
       child: CachedNetworkImage(
         imageUrl: entry.avatar,
+        // Decoded for no wider than the screen; the source can be far wider.
+        memCacheWidth: decodeWidthFor(context),
         width: size,
         height: size,
         fit: BoxFit.cover,

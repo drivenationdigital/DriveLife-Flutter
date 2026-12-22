@@ -2,8 +2,10 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/garage_api.dart';
 import 'package:drivelife/models/user_model.dart';
 import 'package:drivelife/providers/account_provider.dart';
+import 'package:drivelife/providers/pending_tags_provider.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/screens/garage/add_vehicle_screen.dart';
+import 'package:drivelife/screens/media/images_of_you_screen.dart';
 import 'package:drivelife/utils/navigation_helper.dart';
 import 'package:drivelife/widgets/garage/vehicle_card.dart';
 import 'package:drivelife/widgets/nav/chrome_visibility.dart';
@@ -199,6 +201,100 @@ class _GarageListScreenState extends State<GarageListScreen>
 
   // ── layout ───────────────────────────────────────────────────────────
 
+  /// The way in to approving photos of your cars.
+  ///
+  /// Hidden entirely when there is nothing waiting. An empty queue
+  /// with a cheerful "nothing to review" is a row that costs space on
+  /// every visit to say nothing.
+  Widget _imagesOfYouCard(ThemeProvider theme) {
+    final pending = context.watch<PendingTagsProvider>().pending;
+
+    if (pending == 0) return const SizedBox.shrink();
+
+    // ── EQUAL ABOVE AND BELOW, WHICH IS NOT 14 AND 14 ────────────
+    //
+    // This was top 4, bottom 14, and it sat hard against the tabs
+    // with a canyon under it. The numbers do not read that way
+    // because only one of the two gaps is ours:
+    //
+    //   above = this padding alone              = 4
+    //   below = this padding + the shelf pills' = 14 + 16 = 30
+    //
+    // _shelfPills carries its own 16 all round, so anything put here
+    // is added to it. 16 and 0 therefore produces 16 and 16 - the
+    // gaps match, and both match the 16 every other edge on this
+    // screen uses.
+    //
+    // Setting both to the same number is the obvious fix and the
+    // wrong one: it would leave 30 underneath again.
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () async {
+          await NavigationHelper.navigateTo(
+            context,
+            const ImagesOfYouScreen(),
+          );
+
+          if (mounted) {
+            await context.read<PendingTagsProvider>().refresh();
+          }
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          decoration: BoxDecoration(
+            color: theme.primaryColor.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: theme.primaryColor.withValues(alpha: 0.35),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.photo_library_outlined,
+                size: 22,
+                color: theme.primaryColor,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Images of you',
+                      style: TextStyle(
+                        color: theme.textColor,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      pending == 1
+                          ? '1 photo waiting to be reviewed'
+                          : '$pending photos waiting to be reviewed',
+                      style: TextStyle(
+                        color: theme.subtextColor,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: theme.subtextColor,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Provider.of<ThemeProvider>(context);
@@ -318,6 +414,18 @@ class _GarageListScreenState extends State<GarageListScreen>
     final vehicles = _shelves[_shelf]!;
 
     return [
+      // ── IMAGES OF YOU, WHICH USED TO LIVE ON THE MEDIA TAB ──────
+      //
+      // Approving a photo somebody tagged your car in is a thing you
+      // do about YOUR CARS, so it belongs next to them rather than in
+      // a gallery browser. It was the one part of the media tab worth
+      // keeping while the rest of that screen is parked.
+      //
+      // Above the shelves deliberately: it is a queue with somebody
+      // waiting at the other end of it, and a queue below the fold is
+      // a queue nobody clears.
+      SliverToBoxAdapter(child: _imagesOfYouCard(theme)),
+
       SliverToBoxAdapter(child: _shelfPills(theme)),
 
       if (vehicles.isEmpty)

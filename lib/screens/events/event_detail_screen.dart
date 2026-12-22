@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/config/feature_flags.dart';
 import 'package:flutter/material.dart';
 import 'package:drivelife/widgets/nav/dl_haptics.dart';
@@ -366,6 +367,164 @@ class _EventDetailScreenState extends State<EventDetailScreen>
 
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  /// One of the two big buttons at the top of an event: an icon, a title
+  /// and a line of smaller copy under it.
+  ///
+  /// Not an ElevatedButton.icon - that lays its label out as a single line,
+  /// and the design is two.
+  Widget _primaryCta({
+    required Color background,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required Color subtitleColor,
+    required VoidCallback? onTap,
+    bool busy = false,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      child: Material(
+        color: background,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (busy)
+                  const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                else
+                  Icon(icon, size: 22, color: Colors.white),
+                const SizedBox(width: 12),
+                Flexible(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                      if (subtitle.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: subtitleColor,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The icon for an application type. Unknown types get the show-vehicle
+  /// one rather than nothing, so a type added on the server still draws.
+  IconData _applyIcon(String key) => switch (key) {
+    'car_club' => Icons.groups_rounded,
+    'trader' => Icons.storefront_rounded,
+    _ => Icons.directions_car_rounded,
+  };
+
+  /// Opens an application form, asking which kind first when the event takes
+  /// more than one. The forms are web pages on the account app and need the
+  /// organiser's own sign-in, so they leave the app for a real browser.
+  Future<void> _openApply(List<Map> options) async {
+    var option = options.first;
+
+    if (options.length > 1) {
+      final picked = await showModalBottomSheet<Map>(
+        context: context,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        builder: (sheetContext) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 20, 20, 4),
+                child: Text(
+                  'Apply to Take Part',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
+                child: Text(
+                  'What would you like to apply as?',
+                  style: TextStyle(fontSize: 14, color: Colors.black54),
+                ),
+              ),
+              for (final o in options)
+                ListTile(
+                  leading: Icon(
+                    _applyIcon((o['key'] ?? '').toString()),
+                    color: const Color(0xFF14140F),
+                  ),
+                  title: Text(
+                    (o['title'] ?? '').toString(),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text((o['description'] ?? '').toString()),
+                  trailing: const Icon(Icons.chevron_right, size: 20),
+                  onTap: () => Navigator.of(sheetContext).pop(o),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      );
+      if (picked == null) return;
+      option = picked;
+    }
+
+    final uri = Uri.tryParse(option['url'].toString());
+    var opened = false;
+    if (uri != null) {
+      opened = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      ).catchError((_) => false);
+    }
+    if (!opened && mounted) {
+      rootScaffoldMessengerKey.currentState?.showSnackBar(
+        const SnackBar(
+          content: Text(
+            "Couldn't open the application form. Please try again.",
+          ),
+        ),
+      );
     }
   }
 
@@ -755,6 +914,8 @@ class _EventDetailScreenState extends State<EventDetailScreen>
                       )
                     : Image.network(
                         faces[i].image,
+                        // Decoded for no wider than the screen; the source can be far wider.
+                        cacheWidth: decodeWidthFor(context),
                         fit: BoxFit.cover,
                         // An avatar that will not load is a grey circle,
                         // never a broken page.
@@ -1069,6 +1230,14 @@ class _EventDetailScreenState extends State<EventDetailScreen>
     final entryDetails = event['entry_details']?.toString() ?? '';
     final hasTickets = event['has_tickets'] == true;
     final ticketUrl = event['ticket_url'];
+    // Which application forms this event has open, and the sub-line that
+    // names them ("Show vehicles, clubs & traders"). Both come straight from
+    // the event endpoint; an event with none sends an empty list.
+    final applyOptions = ((event['apply_options'] as List?) ?? const [])
+        .whereType<Map>()
+        .where((o) => (o['url'] ?? '').toString().isNotEmpty)
+        .toList();
+    final applySub = (event['apply_sub'] ?? '').toString();
     final registrationRequired = event['registrationRequired'] == true;
     final eventUrl = event['event_url'] ?? '';
 
@@ -1524,52 +1693,45 @@ class _EventDetailScreenState extends State<EventDetailScreen>
                         //     ),
                         //   ),
 
-                        // Action Buttons
+                        // The two primary actions, in the same order and
+                        // with the same wording as the website's event page
+                        // (tpl-event.php): gold tickets, then dark "Apply to
+                        // Take Part".
                         if (hasTickets &&
                             ticketUrl != null &&
-                            ticketUrl.isNotEmpty)
-                          SizedBox(
-                            width: double.infinity,
-                            child: ElevatedButton.icon(
-                              onPressed: _openingTickets
-                                  ? null
-                                  : () => _openTickets(
-                                      ticketUrl,
-                                      eventTitle.toString(),
-                                      coverImage: event['cover_photo']?['url']
-                                          ?.toString(),
-                                    ),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.grey.shade900,
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 14,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                              ),
-                              icon: _openingTickets
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  : const Icon(Icons.confirmation_number),
-                              label: Text(
-                                _openingTickets ? 'Opening…' : 'Buy Tickets',
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
+                            ticketUrl.isNotEmpty) ...[
+                          _primaryCta(
+                            background: theme.primaryColor,
+                            icon: Icons.confirmation_number,
+                            title: _openingTickets
+                                ? 'Opening\u2026'
+                                : 'Event Tickets',
+                            subtitle: 'Admission & Experiences',
+                            subtitleColor: Colors.white.withValues(alpha: 0.85),
+                            busy: _openingTickets,
+                            onTap: _openingTickets
+                                ? null
+                                : () => _openTickets(
+                                    ticketUrl,
+                                    eventTitle.toString(),
+                                    coverImage: event['cover_photo']?['url']
+                                        ?.toString(),
+                                  ),
                           ),
+                          const SizedBox(height: 12),
+                        ],
 
-                        if (hasTickets) const SizedBox(height: 12),
+                        if (applyOptions.isNotEmpty) ...[
+                          _primaryCta(
+                            background: const Color(0xFF14140F),
+                            icon: Icons.directions_car,
+                            title: 'Apply to Take Part',
+                            subtitle: applySub,
+                            subtitleColor: theme.primaryColor,
+                            onTap: () => _openApply(applyOptions),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
 
                         _goingButton(theme),
                         const SizedBox(height: 12),

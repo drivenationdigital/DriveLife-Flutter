@@ -1,18 +1,46 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:share_plus/share_plus.dart';
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:drivelife/api/guess_api.dart';
+import 'package:drivelife/models/game_boosts.dart';
+import 'package:drivelife/providers/points_provider.dart';
 import 'package:drivelife/providers/theme_provider.dart';
 import 'package:drivelife/routes.dart';
 import 'package:drivelife/theme/dl_type.dart';
+import 'package:drivelife/widgets/games/boost_button.dart';
 import 'package:drivelife/widgets/points/points_reward.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 /// Guess the car.
 ///
-/// One puzzle a day, four options, one guess, locked in. Opens at 7am,
-/// closes at 7pm, and the answer is revealed to everybody at once.
+/// " at 8pm", or nothing at all when the time is unknown.
+///
+/// A joiner rather than a plain interpolation, so each sentence reads
+/// correctly BOTH ways: "Answer revealed at 8pm" and, against a
+/// server that did not send the time, "Answer revealed". Writing
+/// that condition out at every call site is where a stray " at ."
+/// comes from.
+String _at(String? label) => label == null || label.isEmpty ? '' : ' at $label';
+
+/// One puzzle a day, four options, one guess, locked in. The answer is
+/// revealed to everybody at once when it closes.
+///
+/// ── NO HOUR IS WRITTEN DOWN IN THIS FILE ────────────────────────────
+///
+/// It used to say "opens at 7am, closes at 7pm", and so did about ten
+/// sentences below. Those hours are not a property of the game: they
+/// are two columns on each puzzle's row, set when it is scheduled.
+/// Moving the game to 8am and 8pm therefore changed the behaviour and
+/// left every sentence here claiming 7 - the screen contradicting
+/// itself about the single fact it exists to convey.
+///
+/// Every label now reads [GuessGame.closesLabel] or
+/// [GuessGame.opensLabel], which come from the row. Where the time is
+/// not known those are empty and the sentence is written to survive
+/// that, so it is vague rather than wrong.
 ///
 /// The server never sends the answer before close, so there is nothing
 /// in this file that could leak it — `game.answer` is simply null until
@@ -75,6 +103,14 @@ class _GuessScreenState extends State<GuessScreen>
   bool _loading = true;
   bool _sending = false;
 
+  /// A points purchase is in flight.
+  ///
+  /// Separate from [_sending], which is a guess being saved. They lock
+  /// different things: a guess in flight must not be followed by a
+  /// hint, and a hint in flight must not be followed by a guess, so
+  /// both buttons read both flags.
+  bool _buying = false;
+
   /// Finished games whose answer this person has asked to see.
   ///
   /// Per screen, not persisted. Reopening offers the reveal again,
@@ -82,14 +118,69 @@ class _GuessScreenState extends State<GuessScreen>
   /// game has left once the clock has passed 7pm.
   final Set<int> _revealed = {};
 
+  /// Ticks the thirty-second clock. One timer for the screen.
+  Timer? _tick;
+
+  /// When the clock runs out, by the device's clock.
+  ///
+  /// Derived from the server's time_left_ms at reveal, never from the
+  /// full thirty seconds, so a backgrounded app or a slow frame can
+  /// never hand somebody more time than the server will honour. Null
+  /// means no clock at all, which is NOT the same as a clock at zero.
+  DateTime? _deadline;
+
+  /// Games whose clock this screen has already started.
+  ///
+  /// The reveal is idempotent server-side, so a second call is
+  /// harmless -- but without this it would be a POST per rebuild.
+  final Set<int> _clockStarted = {};
+
+  /// A reveal is in flight.
+  bool _startingClock = false;
+
+  /// How long is left on the clock, never negative.
+  Duration get _timeLeft {
+    final at = _deadline;
+
+    if (at == null) return Duration.zero;
+
+    final left = at.difference(DateTime.now());
+
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  /// The clock has run out.
+  ///
+  /// Guarded on a deadline existing, so a game with no clock -- an
+  /// older server, or a past day being read back -- is never treated
+  /// as expired. Without that guard every untimed game would look
+  /// like a timed-out one and refuse every tap.
+  bool get _outOfTime => _deadline != null && _timeLeft <= Duration.zero;
+
   @override
   void initState() {
     super.initState();
+
+    // The clock may only start while the car is actually on screen.
+    // This screen can open straight onto the leaderboard -- a tap
+    // from a result notification does exactly that -- and starting
+    // the thirty seconds behind a tab the player is not looking at
+    // would spend their go without showing them anything.
+    _tabs.addListener(_tabChanged);
+
     _load();
+  }
+
+  void _tabChanged() {
+    if (_tabs.indexIsChanging || _tabs.index != 0) return;
+
+    _maybeStartClock(_today);
   }
 
   @override
   void dispose() {
+    _tick?.cancel();
+    _tabs.removeListener(_tabChanged);
     _tabs.dispose();
     super.dispose();
   }
@@ -137,6 +228,90 @@ class _GuessScreenState extends State<GuessScreen>
       _streak = board.streak;
       _loading = false;
     });
+
+    // After the setState, not inside it: this posts to the server and
+    // sets the game again with the deadline it hands back.
+    await _maybeStartClock(_today);
+  }
+
+  /// Start the server's clock, the first time the car is on screen.
+  ///
+  /// Only for a game that is open and not yet finished. A closed game,
+  /// a finished one and a past day are all being read rather than
+  /// played, and starting a clock on one would burn a go nobody took.
+  ///
+  /// Against a server without /guess/reveal this returns null, the
+  /// game stays untimed, and no countdown is drawn. That is what keeps
+  /// the app shippable before the endpoint is live.
+  Future<void> _maybeStartClock(GuessGame? game) async {
+    if (game == null || _startingClock) return;
+    if (!game.isOpen || game.hasPlayed || game.myDone) return;
+    if (_clockStarted.contains(game.id)) return;
+
+    // Not while they are on the leaderboard. _tabChanged() calls this
+    // again the moment they come back to the car.
+    if (_tabs.index != 0) return;
+
+    // Claimed BEFORE the await. Two loads landing together would
+    // otherwise both get past the check and post twice.
+    _clockStarted.add(game.id);
+    _startingClock = true;
+
+    final started = await GuessAPI.reveal(game.id);
+
+    if (!mounted) return;
+
+    setState(() {
+      _startingClock = false;
+
+      if (started != null) _today = started;
+    });
+
+    if (started == null || !started.onTheClock) return;
+
+    _startCountdown(started);
+  }
+
+  /// Run the bar down from whatever the SERVER says is left.
+  ///
+  /// Capped at the game's own allowance, so a stale or generous
+  /// time_left_ms cannot draw a clock longer than the one an answer
+  /// is actually checked against.
+  void _startCountdown(GuessGame game) {
+    _tick?.cancel();
+
+    final allowed = game.seconds * 1000;
+    final left = game.timeLeftMs ?? allowed;
+
+    _deadline = DateTime.now().add(
+      Duration(milliseconds: left > allowed ? allowed : left),
+    );
+
+    _tick = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      if (!mounted) return;
+
+      setState(() {});
+
+      if (_timeLeft > Duration.zero) return;
+
+      _tick?.cancel();
+      _tick = null;
+
+      // Ask the server what happened rather than deciding here. It is
+      // the one that rules on a timeout, and its answer carries
+      // timed_out, which is what the card needs in order to say "you
+      // ran out" instead of just going quiet.
+      _refreshToday();
+    });
+  }
+
+  /// Re-read today's game, leaving the rest of the screen alone.
+  Future<void> _refreshToday() async {
+    final fresh = await GuessAPI.today(date: _viewingDate);
+
+    if (!mounted || fresh == null) return;
+
+    setState(() => _today = fresh);
   }
 
   Future<void> _loadBoard() async {
@@ -154,6 +329,20 @@ class _GuessScreenState extends State<GuessScreen>
   Future<void> _guess(int choice) async {
     final game = _today;
     if (game == null || _sending || game.hasPlayed || !game.isOpen) return;
+
+    // The server would refuse this with a 409 anyway. Stopping it here
+    // means the refusal is a sentence rather than a tap that appears
+    // to work and then undoes itself.
+    if (_outOfTime) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Out of time on this one. A new car tomorrow.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+
+      return;
+    }
 
     setState(() => _sending = true);
 
@@ -192,10 +381,84 @@ class _GuessScreenState extends State<GuessScreen>
       SnackBar(
         content: Text(
           run >= 2
-              ? 'Locked in — day $run of your streak. The answer is '
-                    'revealed at 7pm.'
-              : 'Locked in. The answer is revealed at 7pm.',
+              ? 'Locked in - day $run of your streak. The answer is '
+                    'revealed${_at(played.game?.closesLabel)}.'
+              : 'Locked in. The answer is '
+                    'revealed${_at(played.game?.closesLabel)}.',
         ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  /// Spend points to cut the four options down to two.
+  ///
+  /// The two struck options come back from the server with the
+  /// refreshed game, so the screen never has to work out which are
+  /// wrong - it is not told the answer and could not.
+  ///
+  /// Nothing is reset on a refusal. The server says why in a sentence
+  /// written for the player, and that sentence is shown as it arrived
+  /// rather than being guessed at from a status code.
+  Future<void> _buyHint(ThemeProvider theme, GuessGame game) async {
+    if (_buying || _sending) return;
+
+    final allowance = game.boosts.hint;
+    if (allowance == null || !allowance.available) return;
+
+    // Captured before the dialog, not read back after it. Reaching
+    // through the context after an await is the pattern that crashes
+    // when the screen has gone, and the provider itself outlives the
+    // widget.
+    final points = context.read<PointsProvider>();
+
+    final yes = await confirmBoost(
+      context,
+      theme: theme,
+      title: 'Use a hint?',
+      body:
+          'Two wrong options are crossed out, leaving two to pick from. '
+          'It costs ${allowance.cost} points, and you get '
+          '${allowance.perWeek} a week. The win is still worth '
+          '${game.points}.',
+      confirmLabel: 'Use ${allowance.cost} points',
+      balance: points.loaded ? points.current : null,
+    );
+
+    if (!yes || !mounted) return;
+
+    setState(() => _buying = true);
+
+    final bought = await GuessAPI.buyHint(date: _viewingDate);
+    if (!mounted) return;
+
+    setState(() {
+      _buying = false;
+      if (bought.game != null) _today = bought.game;
+    });
+
+    if (!bought.result.ok) {
+      _boostRefused(bought.result, 'Could not use a hint just now.');
+      return;
+    }
+
+    // Only when points actually left the wallet. A repeat of a request
+    // that had already succeeded charges nothing, and refreshing then
+    // would re-read a balance that has not moved.
+    if (bought.result.charged) {
+      points.refresh();
+    }
+  }
+
+  /// Say what the server said.
+  ///
+  /// [fallback] is only for a request that never got an answer - a
+  /// dropped connection has no server wording to show, and inventing
+  /// "you have no points" for it would be a lie.
+  void _boostRefused(BoostPurchase result, String fallback) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.message ?? fallback),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -422,8 +685,9 @@ class _GuessScreenState extends State<GuessScreen>
         : game.isClosed
         ? 'The results are in for today\'s Guess the car on DriveLife. '
               'Think you would have got it?'
-        : "Today's Guess the car is up on DriveLife. "
-              'You have until 7pm.';
+        : "Today's Guess the car is up on DriveLife."
+              '${game.closesLabel.isEmpty ? '' : ' You have until '
+                        '${game.closesLabel}.'}';
 
     await SharePlus.instance.share(
       ShareParams(
@@ -547,45 +811,53 @@ class _GuessScreenState extends State<GuessScreen>
           width: atRisk ? 1.4 : 1,
         ),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: run >= 2 ? gold : theme.dividerColor,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.local_fire_department_rounded,
-              size: 21,
-              color: run >= 2 ? Colors.white : theme.subtextColor,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  headline,
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: theme.textColor,
-                  ),
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: run >= 2 ? gold : theme.dividerColor,
+                  shape: BoxShape.circle,
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  note,
-                  style: TextStyle(fontSize: 13.5, color: theme.subtextColor),
+                child: Icon(
+                  Icons.local_fire_department_rounded,
+                  size: 21,
+                  color: run >= 2 ? Colors.white : theme.subtextColor,
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      headline,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: theme.textColor,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      note,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: theme.subtextColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_streak.playedToday)
+                const Icon(Icons.check_circle_rounded, color: gold, size: 22),
+            ],
           ),
-          if (_streak.playedToday)
-            const Icon(Icons.check_circle_rounded, color: gold, size: 22),
         ],
       ),
     );
@@ -692,7 +964,7 @@ class _GuessScreenState extends State<GuessScreen>
                   ),
                 ),
                 Text(
-                  game.isClosed ? 'Closed' : 'Closes 7pm',
+                  game.isClosed ? 'Closed' : 'Closes${_at(game.closesLabel)}',
                   style: TextStyle(fontSize: 14.5, color: Colors.grey.shade500),
                 ),
               ],
@@ -711,54 +983,74 @@ class _GuessScreenState extends State<GuessScreen>
           ),
 
           const SizedBox(height: 18),
-          Center(child: _prompt(theme, game)),
 
-          // Under the verdict, not beside it. "Not this time" is the
-          // headline and this is the consolation, and a reader who
-          // only takes in one line should take in that one.
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Center(child: _crowdNote(theme, game)),
-          ),
+          // Nothing to prompt for before it opens. "Pick one below" is
+          // a lie when there is nothing below to pick, and the panel
+          // that replaces the options says the whole of it on its own.
+          if (!game.notYetOpen) ...[
+            Center(child: _prompt(theme, game)),
 
-          const SizedBox(height: 14),
+            // Under the verdict, not beside it. "Not this time" is the
+            // headline and this is the consolation, and a reader who
+            // only takes in one line should take in that one.
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Center(child: _crowdNote(theme, game)),
+            ),
+
+            // Above the hint, which is above the options. The clock
+            // is the thing that makes the hint worth buying, so it
+            // has to be read first.
+            _clockBar(theme, game),
+
+            // Above the options, not below them: it changes what the
+            // options look like, and an offer to change something
+            // placed after it reads as an afterthought.
+            _hintRow(theme, game),
+
+            const SizedBox(height: 14),
+          ],
 
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Column(
-              children: [
-                for (var row = 0; row < 2; row++) ...[
-                  if (row > 0) const SizedBox(height: 10),
-                  // IntrinsicHeight is what makes the stretch legal.
-                  //
-                  // CrossAxisAlignment.stretch tells a Row to force its
-                  // children to the full cross-axis extent. Inside a
-                  // Column in a ListView that extent is UNBOUNDED, so
-                  // the Row handed its children a tight infinite
-                  // height and BoxConstraints.debugAssertIsValid threw
-                  // before anything painted.
-                  //
-                  // IntrinsicHeight measures the taller of the two
-                  // options first and gives the Row that height, so
-                  // stretch has something finite to stretch to. The
-                  // alternative — dropping stretch — lets a two-line
-                  // option like "Mercedes SLR McLaren" sit taller than
-                  // the one beside it, which is the ragged pair the
-                  // mock does not have.
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (var col = 0; col < 2; col++) ...[
-                          if (col > 0) const SizedBox(width: 10),
-                          Expanded(child: _option(theme, game, row * 2 + col)),
-                        ],
+            child: game.notYetOpen
+                ? _beforeOpening(theme, game)
+                : Column(
+                    children: [
+                      for (var row = 0; row < 2; row++) ...[
+                        if (row > 0) const SizedBox(height: 10),
+                        // IntrinsicHeight is what makes the stretch legal.
+                        //
+                        // CrossAxisAlignment.stretch tells a Row to force its
+                        // children to the full cross-axis extent. Inside a
+                        // Column in a ListView that extent is UNBOUNDED, so
+                        // the Row handed its children a tight infinite
+                        // height and BoxConstraints.debugAssertIsValid threw
+                        // before anything painted.
+                        //
+                        // IntrinsicHeight measures the taller of the two
+                        // options first and gives the Row that height, so
+                        // stretch has something finite to stretch to. The
+                        // alternative — dropping stretch — lets a two-line
+                        // option like "Mercedes SLR McLaren" sit taller than
+                        // the one beside it, which is the ragged pair the
+                        // mock does not have.
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var col = 0; col < 2; col++) ...[
+                                if (col > 0) const SizedBox(width: 10),
+                                Expanded(
+                                  child: _option(theme, game, row * 2 + col),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
                       ],
-                    ),
+                    ],
                   ),
-                ],
-              ],
-            ),
           ),
 
           const SizedBox(height: 16),
@@ -772,7 +1064,7 @@ class _GuessScreenState extends State<GuessScreen>
                 Expanded(
                   child: Text(
                     !game.isClosed
-                        ? 'Answer revealed at 7pm'
+                        ? 'Answer revealed${_at(game.closesLabel)}'
                         : _revealed.contains(game.id)
                         ? 'Answer: ${game.answer ?? '—'}'
                         : 'Tap reveal to see the answer',
@@ -888,19 +1180,99 @@ class _GuessScreenState extends State<GuessScreen>
     );
   }
 
+  /// The thirty-second clock.
+  ///
+  /// Drawn only while this player is genuinely on one. A game with no
+  /// clock -- an older server, a finished go, a past day being read
+  /// back -- shows nothing at all, rather than a bar sitting full or
+  /// empty. Either of those would be a statement about time that
+  /// nothing is keeping.
+  Widget _clockBar(ThemeProvider theme, GuessGame game) {
+    if (game.hasPlayed || game.isClosed) return const SizedBox.shrink();
+    if (_deadline == null || !game.onTheClock) {
+      return const SizedBox.shrink();
+    }
+
+    final left = _timeLeft;
+    final total = game.seconds * 1000;
+
+    final fraction = total <= 0
+        ? 0.0
+        : (left.inMilliseconds / total).clamp(0.0, 1.0);
+
+    // Rounded UP, so the last fraction of a second reads "1s" rather
+    // than "0s". A clock showing zero while an answer would still be
+    // accepted is the one thing this number must never do.
+    final secondsLeft = (left.inMilliseconds / 1000).ceil();
+
+    final urgent = secondsLeft <= 5;
+    final accent = urgent ? const Color(0xFFE53935) : theme.primaryColor;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.timer_outlined,
+                size: 15,
+                color: urgent ? accent : Colors.grey.shade500,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                left <= Duration.zero ? 'Out of time' : '${secondsLeft}s left',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: urgent ? accent : Colors.grey.shade400,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: fraction,
+              minHeight: 4,
+              backgroundColor: const Color(0xFF2A2A2E),
+              valueColor: AlwaysStoppedAnimation<Color>(accent),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _prompt(ThemeProvider theme, GuessGame game) {
     final shown = _revealed.contains(game.id);
 
+    // Ran out without answering. Checked before the switch below,
+    // which would otherwise print "Pick one below" to somebody who
+    // can no longer pick anything.
+    final ranOut = !game.isClosed && game.timedOut;
+
     // "You got it right" IS the result, so it waits for the reveal too.
-    final text = switch ((game.isClosed, game.hasPlayed)) {
-      (true, true) =>
-        shown
-            ? (game.myCorrect == true ? 'You got it right' : 'Not this time')
-            : 'The results are in',
-      (true, false) => 'You did not play today',
-      (false, true) => 'Locked in — back at 7pm',
-      (false, false) => 'Pick one below',
-    };
+    final text = ranOut
+        ? (game.closesLabel.isEmpty
+              ? 'Out of time - the answer comes later'
+              : 'Out of time - answer at ${game.closesLabel}')
+        : switch ((game.isClosed, game.hasPlayed)) {
+            (true, true) =>
+              shown
+                  ? (game.myCorrect == true
+                        ? 'You got it right'
+                        : 'Not this time')
+                  : 'The results are in',
+            (true, false) => 'You did not play today',
+            (false, true) =>
+              game.closesLabel.isEmpty
+                  ? 'Locked in - back later'
+                  : 'Locked in - back at ${game.closesLabel}',
+            (false, false) => 'Pick one below',
+          };
 
     final colour = shown && game.hasPlayed
         ? (game.myCorrect == true
@@ -914,6 +1286,111 @@ class _GuessScreenState extends State<GuessScreen>
         fontSize: 16,
         fontWeight: FontWeight.w800,
         color: colour,
+      ),
+    );
+  }
+
+  /// What stands where the four options go, before the game opens.
+  ///
+  /// ── WHY NOT JUST GREY THE OPTIONS OUT ──────────────────────────
+  ///
+  /// Because they were already dead and did not look it. A tap did
+  /// nothing between midnight and the opening hour, which reads as the
+  /// app being broken rather than as the game not having started -
+  /// there is no way to tell those apart from a button that ignores
+  /// you.
+  ///
+  /// Hiding the answers has a second use: they are a day's puzzle, and
+  /// there is no reason to let somebody read the four candidates for
+  /// eight hours before they are allowed to choose.
+  ///
+  /// ── AND WHY THE HOUR IS NOT WRITTEN HERE ───────────────────────
+  ///
+  /// It comes off the game's own row - see GuessGame.opensAt. The hours
+  /// moved from 7 to 8 once already, and every sentence that had the
+  /// old one spelled out had to be found by hand. A game scheduled for
+  /// some other hour says that hour.
+  Widget _beforeOpening(ThemeProvider theme, GuessGame game) {
+    final opens = game.opensLabel;
+
+    return Container(
+      width: double.infinity,
+      // Roughly the two rows of options it stands in for, so the card
+      // does not change height when the game opens.
+      constraints: const BoxConstraints(minHeight: 134),
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF3A3A3E)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.schedule_rounded, size: 26, color: theme.primaryColor),
+          const SizedBox(height: 10),
+          Text(
+            opens.isEmpty
+                ? 'Come back later to play'
+                : 'Come back at $opens to play',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// "Use a hint - 25 pts", or what became of the one already used.
+  ///
+  /// ── WHY IT DISAPPEARS RATHER THAN GREYS OUT ─────────────────────
+  ///
+  /// Everywhere except an open, unplayed game there is nothing to buy:
+  /// after a guess is locked in a hint changes nothing, and on a closed
+  /// game it would be selling help with a question already answered.
+  /// A disabled button in those places invites a tap and explains
+  /// nothing.
+  ///
+  /// Within an open game it does the opposite and stays put when the
+  /// week's allowance is spent, because "used this week" is the answer
+  /// to why there is no hint today.
+  Widget _hintRow(ThemeProvider theme, GuessGame game) {
+    final boosts = game.boosts;
+    final allowance = boosts.hint;
+
+    if (!game.isOpen || game.hasPlayed || allowance == null) {
+      return const SizedBox.shrink();
+    }
+
+    if (boosts.hintUsed) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Center(
+          child: Text(
+            'Hint used - two options crossed out.',
+            style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Center(
+        child: BoostButton(
+          theme: theme,
+          onDark: true,
+          icon: Icons.lightbulb_outline_rounded,
+          label: 'Use a hint',
+          allowance: allowance,
+          busy: _buying,
+          onPressed: _sending ? null : () => _buyHint(theme, game),
+        ),
       ),
     );
   }
@@ -938,6 +1415,16 @@ class _GuessScreenState extends State<GuessScreen>
     final isAnswer = shown && game.answerIndex == index;
     final wrongPick = shown && chosen && !isAnswer;
 
+    // Crossed out by a paid hint. Known to be wrong, so it is drawn
+    // as spent and cannot be tapped: the whole point of paying was to
+    // stop it being a possibility, and letting a thumb land on one
+    // anyway would be selling a safety net with a hole in it.
+    //
+    // Kept visible rather than removed. Two options vanishing would
+    // reflow the grid under a thumb already on its way down, and the
+    // pair that was eliminated is worth seeing.
+    final struck = !shown && game.boosts.struck(index);
+
     final border = isAnswer
         ? const Color(0xFF4CAF50)
         : wrongPick
@@ -951,7 +1438,12 @@ class _GuessScreenState extends State<GuessScreen>
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: game.isOpen && !game.hasPlayed && !_sending
+        onTap:
+            game.isOpen &&
+                !game.hasPlayed &&
+                !_sending &&
+                !struck &&
+                !_outOfTime
             ? () => _guess(index)
             : null,
         child: Container(
@@ -960,7 +1452,7 @@ class _GuessScreenState extends State<GuessScreen>
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
             border: Border.all(
-              color: border,
+              color: struck ? const Color(0xFF2C2C30) : border,
               width: chosen || isAnswer ? 2 : 1,
             ),
             borderRadius: BorderRadius.circular(12),
@@ -972,11 +1464,17 @@ class _GuessScreenState extends State<GuessScreen>
               Text(
                 game.options[index],
                 textAlign: TextAlign.center,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
                   height: 1.2,
-                  color: Colors.white,
+                  color: struck ? Colors.white30 : Colors.white,
+                  decoration: struck ? TextDecoration.lineThrough : null,
+                  decorationColor: Colors.white30,
+                  // Said twice on purpose - struck through AND faded.
+                  // A line through text on a dark panel is easy to
+                  // miss at a glance, and this is the one state where
+                  // misreading it costs points.
                 ),
               ),
 
@@ -1096,66 +1594,66 @@ class _GuessScreenState extends State<GuessScreen>
       // a history row was missing was a way to ask it to.
       onTap: () => _viewDate(game.date),
       child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: _photo(game.image, width: 64, height: 48),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: _photo(game.image, width: 64, height: 48),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _prettyDate(game.date),
+                    style: TextStyle(fontSize: 13, color: theme.subtextColor),
+                  ),
+                  Text(
+                    game.answer ?? '—',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      color: theme.textColor,
+                    ),
+                  ),
+                  Text(
+                    solved == null
+                        ? _guessedLabel(game)
+                        : '${_guessedLabel(game)}  ·  $solved',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13.5, color: theme.subtextColor),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  _prettyDate(game.date),
-                  style: TextStyle(fontSize: 13, color: theme.subtextColor),
-                ),
-                Text(
-                  game.answer ?? '—',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  !played ? 'No guess' : (right ? 'Correct' : 'Wrong'),
                   style: TextStyle(
-                    fontSize: 15.5,
+                    fontSize: 14.5,
                     fontWeight: FontWeight.w800,
-                    color: theme.textColor,
+                    color: right ? theme.primaryColor : theme.subtextColor,
                   ),
                 ),
                 Text(
-                  solved == null
-                      ? _guessedLabel(game)
-                      : '${_guessedLabel(game)}  ·  $solved',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13.5, color: theme.subtextColor),
+                  right ? '+${game.points} pts' : '0 pts',
+                  style: TextStyle(fontSize: 13, color: theme.subtextColor),
                 ),
               ],
             ),
-          ),
-          const SizedBox(width: 10),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                !played ? 'No guess' : (right ? 'Correct' : 'Wrong'),
-                style: TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w800,
-                  color: right ? theme.primaryColor : theme.subtextColor,
-                ),
-              ),
-              Text(
-                right ? '+${game.points} pts' : '0 pts',
-                style: TextStyle(fontSize: 13, color: theme.subtextColor),
-              ),
-            ],
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }
@@ -1261,7 +1759,7 @@ class _GuessScreenState extends State<GuessScreen>
           Expanded(
             child: Text(
               "Today's results are pending. Standings update when the "
-              'answer is revealed at 7pm.',
+              'answer is revealed${_at(_today?.closesLabel)}.',
               style: TextStyle(
                 fontSize: 13.5,
                 height: 1.35,
@@ -1307,7 +1805,8 @@ class _GuessScreenState extends State<GuessScreen>
               padding: const EdgeInsets.symmetric(horizontal: 36),
               child: Text(
                 _resultsPending
-                    ? 'The first standings appear once today closes at 7pm.'
+                    ? 'The first standings appear once today '
+                          'closes${_at(_today?.closesLabel)}.'
                     : 'Nobody has guessed right yet. Be the first.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
@@ -1513,6 +2012,8 @@ class _GuessScreenState extends State<GuessScreen>
     return ClipOval(
       child: CachedNetworkImage(
         imageUrl: url,
+        // Decoded for no wider than the screen; the source can be far wider.
+        memCacheWidth: decodeWidthFor(context),
         width: size,
         height: size,
         fit: BoxFit.cover,
@@ -1551,6 +2052,8 @@ class _GuessScreenState extends State<GuessScreen>
 
     return CachedNetworkImage(
       imageUrl: url,
+      // Decoded for no wider than the screen; the source can be far wider.
+      memCacheWidth: decodeWidthFor(context),
       width: width,
       height: height,
       fit: BoxFit.cover,

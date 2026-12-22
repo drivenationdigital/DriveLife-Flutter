@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:flutter/material.dart';
 
 const Color _gold = Color(0xFFC4A062);
@@ -41,6 +42,8 @@ class AnnouncementCard extends StatelessWidget {
                   child: logoUrl != null
                       ? Image.network(
                           logoUrl!,
+                          // Decoded for no wider than the screen; the source can be far wider.
+                          cacheWidth: decodeWidthFor(context),
                           fit: BoxFit.cover,
                           errorBuilder: (_, __, ___) => _logoFallback(),
                         )

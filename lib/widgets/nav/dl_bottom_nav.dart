@@ -10,7 +10,16 @@ class DlNavItem {
   /// the account avatar, a badge — instead of a fixed asset.
   final Widget Function(bool selected) icon;
 
-  const DlNavItem({required this.label, required this.icon});
+  /// Attached to this item's cell, so something outside the bar can
+  /// find out where it is on screen - a coach mark pointing at it,
+  /// for instance. Null for every item nothing needs to point at.
+  final GlobalKey? pointerKey;
+
+  const DlNavItem({
+    required this.label,
+    required this.icon,
+    this.pointerKey,
+  });
 }
 
 /// The floating bottom navigation bar.
@@ -52,6 +61,20 @@ class DlBottomNav extends StatelessWidget {
   /// radius is half the height, so the ends stay semicircles rather than
   /// becoming rounded corners on a rectangle.
   static const double height = 64;
+
+  /// How much room a scroll view needs at its end to keep its last row
+  /// clear of this bar.
+  ///
+  /// Here rather than typed into each screen, which is the problem the
+  /// note on [height] describes: every scroll view was keeping clear of
+  /// the bar with a number somebody guessed, so raising [height] would
+  /// have quietly covered them. Read this and that stops being true.
+  ///
+  /// [height] is the bar, 24 is breathing room so the last row is not
+  /// touching it, and the view padding is the home indicator the bar
+  /// floats above.
+  static double clearance(BuildContext context) =>
+      height + 24 + MediaQuery.paddingOf(context).bottom;
 
   /// Inset of the travelling highlight from the bar's own edges.
   static const double _inset = 5;
@@ -154,6 +177,7 @@ class DlBottomNav extends StatelessWidget {
                       for (var i = 0; i < items.length; i++)
                         Expanded(
                           child: _Item(
+                            key: items[i].pointerKey,
                             item: items[i],
                             selected: i == currentIndex,
                             onTap: () {
@@ -183,6 +207,7 @@ class _Item extends StatelessWidget {
     required this.item,
     required this.selected,
     required this.onTap,
+    super.key,
   });
 
   @override

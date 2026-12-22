@@ -59,8 +59,26 @@
 		<!-- Microphone (if you record videos with sound) -->
 		<key>NSMicrophoneUsageDescription</key>
 		<string>This app needs microphone access to record videos with audio</string>
+		<!-- Face ID, for the lock in front of a vehicle's documents.
+		     Without this key iOS terminates the app the first time Face
+		     ID is asked for, rather than refusing the request. -->
+		<key>NSFaceIDUsageDescription</key>
+		<string>Face ID unlocks your vehicle documents</string>
 		<key>UIBackgroundModes</key>
 		<array>
+			<!-- Lets a long-form video keep playing its audio once the
+			     app leaves the screen.
+			
+			     This is all iOS needs for the sound itself: the
+			     video_player plugin already puts the audio session in
+			     the Playback category (FVPVideoPlayerPlugin.m) and
+			     installs no lifecycle handlers, so it does not pause
+			     itself. Without this key, though, iOS suspends the app
+			     and the audio stops with it.
+			
+			     The lock-screen controls come from audio_service - see
+			     lib/services/video_audio_handler.dart. -->
+			<string>audio</string>
 			<string>fetch</string>
 			<string>processing</string>
 			<string>remote-notification</string>
@@ -77,9 +95,26 @@
 		<string>LaunchScreen</string>
 		<key>UIMainStoryboardFile</key>
 		<string>Main</string>
+		<!-- ── PORTRAIT IS STILL THE LOCK, JUST NOT HERE ──────────
+		     The app is locked to portrait at runtime, in main.dart, and
+		     only the video player widens it - for as long as fullscreen
+		     is open and no longer.
+
+		     This list cannot do that job, because iOS treats it as the
+		     hard limit that setPreferredOrientations is intersected
+		     with. A portrait-only list meant the player's request for
+		     landscape was dropped without a word, so fullscreen on
+		     iPhone simply never rotated.
+
+		     So landscape is permitted here and refused at runtime.
+		     Taking a line out of this array would remove fullscreen
+		     rotation again; main.dart is the file to edit to change
+		     what the rest of the app allows. -->
 		<key>UISupportedInterfaceOrientations</key>
 		<array>
 			<string>UIInterfaceOrientationPortrait</string>
+			<string>UIInterfaceOrientationLandscapeLeft</string>
+			<string>UIInterfaceOrientationLandscapeRight</string>
 		</array>
 		<key>UISupportedInterfaceOrientations~ipad</key>
 		<array>

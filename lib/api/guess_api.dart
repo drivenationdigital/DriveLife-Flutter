@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:drivelife/config/app_environment.dart';
+import 'package:drivelife/models/game_boosts.dart';
 import 'package:drivelife/models/guess_crowd.dart';
 import 'package:drivelife/services/auth_service.dart';
 import 'package:flutter/foundation.dart';
@@ -16,6 +17,64 @@ class GuessGame {
   final bool isOpen;
   final bool isClosed;
   final int points;
+
+  /// When today's puzzle opens and closes.
+  ///
+  /// ── WHY THESE ARE READ AND NOT ASSUMED ─────────────────────────
+  ///
+  /// Every label about the clock used to be a hardcoded "7am" or
+  /// "7pm" - about ten of them across this screen and the home card.
+  /// The hours are not a constant: they are two columns on each
+  /// game's row, set when it is scheduled, and the server has been
+  /// sending them all along in opens_at and closes_at. The app
+  /// simply never read them.
+  ///
+  /// So moving the game to 8am and 8pm changed when it opened and
+  /// left every sentence about it saying 7, which is worse than
+  /// either time on its own - the app contradicting itself about the
+  /// one fact the screen exists to convey.
+  ///
+  /// Null when a server older than this does not send them. Every
+  /// label falls back to naming no time at all rather than guessing
+  /// one, because a sentence with no hour in it is merely vague and
+  /// a sentence with the wrong hour is wrong.
+  final DateTime? opensAt;
+  final DateTime? closesAt;
+
+  /// "8am", "7:30pm" - the clock as a person would say it.
+  ///
+  /// Empty when the time is unknown, which every caller treats as
+  /// "leave the hour out of the sentence".
+  static String clockLabel(DateTime? at) {
+    if (at == null) return '';
+
+    final hour = at.hour % 12 == 0 ? 12 : at.hour % 12;
+    final suffix = at.hour < 12 ? 'am' : 'pm';
+
+    // Minutes only when there are any. "8:00pm" is how a machine
+    // says it; nobody writing the sentence by hand would.
+    return at.minute == 0
+        ? '$hour$suffix'
+        : '$hour:${at.minute.toString().padLeft(2, '0')}$suffix';
+  }
+
+  String get opensLabel => clockLabel(opensAt);
+
+  String get closesLabel => clockLabel(closesAt);
+
+  /// Scheduled, but the clock has not reached it yet.
+  ///
+  /// The server sends two flags rather than three states: is_open is
+  /// "opens_at <= now < closes_at" and is_closed is "now >= closes_at".
+  /// Both false is the gap before the start - between midnight and the
+  /// opening hour, when today's puzzle exists and is served but cannot
+  /// be played.
+  ///
+  /// Named because the screen has to tell that gap from being open.
+  /// Reading it as "not closed, so playable" is what left the four
+  /// options on screen looking tappable at 2am when nothing would
+  /// happen if you tapped one.
+  bool get notYetOpen => !isOpen && !isClosed;
 
   /// The game's number, as shown on the home card: "#214".
   ///
@@ -54,6 +113,55 @@ class GuessGame {
   /// why nothing on the screen may assume it is there.
   final GuessCrowd crowd;
 
+  /// How long this player gets once the car is on screen, in whole
+  /// seconds. 30 by default; the server sends it so the number is
+  /// never hardcoded in two places that can disagree.
+  final int seconds;
+
+  /// Whether this player's clock has been started.
+  ///
+  /// The server stamps it the first time the car is handed over, and
+  /// the stamp is what the thirty seconds is measured from -- not
+  /// anything this app decides. Null on a server that predates the
+  /// timer, which is NOT the same as a timer at zero: it means there
+  /// is no clock at all and the old untimed behaviour applies.
+  final DateTime? revealedAt;
+
+  /// How long is left, in milliseconds, as the SERVER sees it.
+  ///
+  /// Null means there is no limit -- an older server, or a card whose
+  /// clock has not been started. The countdown starts from this
+  /// rather than from the full thirty seconds, which is what keeps
+  /// the bar and the server's own deadline in step across a
+  /// backgrounded app or a slow frame.
+  final int? timeLeftMs;
+
+  /// Finished without answering. The screen draws "you ran out"
+  /// rather than four options the server would now refuse.
+  final bool timedOut;
+
+  /// Nothing left to do on this game today, answered or timed out.
+  ///
+  /// Distinct from [isClosed]: being done does NOT earn the answer,
+  /// which waits for 8pm so that nobody can be certain of it in time
+  /// to pass it on. This is what the "come back tomorrow" card is
+  /// drawn from.
+  final bool myDone;
+
+  /// How long until the answer drops, in milliseconds, for somebody
+  /// who has finished and is waiting on it. 0 once it has.
+  ///
+  /// A duration rather than an instant, so a phone with a wrong clock
+  /// still counts down to the right moment.
+  final int? revealInMs;
+
+  /// What can be bought on this game, and what already was.
+  ///
+  /// GameBoosts.none against a server without game-boosts.php, which
+  /// offers nothing - so the screen draws no hint button rather than
+  /// one that cannot work.
+  final GameBoosts boosts;
+
   const GuessGame({
     required this.id,
     required this.date,
@@ -61,6 +169,8 @@ class GuessGame {
     required this.options,
     required this.isOpen,
     required this.isClosed,
+    this.opensAt,
+    this.closesAt,
     required this.points,
     this.number = 0,
     this.guessCount = 0,
@@ -70,7 +180,23 @@ class GuessGame {
     this.answer,
     this.revealImage = '',
     this.crowd = GuessCrowd.none,
+    this.boosts = GameBoosts.none,
+    this.seconds = 30,
+    this.revealedAt,
+    this.timeLeftMs,
+    this.timedOut = false,
+    this.myDone = false,
+    this.revealInMs,
   });
+
+  /// Whether this player is on a clock at all.
+  ///
+  /// False against a server without the timer, where the game is
+  /// untimed and the countdown must not be drawn.
+  bool get onTheClock => revealedAt != null && timeLeftMs != null;
+
+  /// Finished, but the answer is not out yet. The waiting state.
+  bool get awaitingReveal => myDone && !isClosed;
 
   bool get hasPlayed => myChoice != null;
 
@@ -108,6 +234,16 @@ class GuessGame {
     return const [];
   }
 
+  /// 'Y-m-d H:i:s' from the server, or null if it is missing or
+  /// unparseable - see the note on [opensAt].
+  static DateTime? _time(Object? value) {
+    final text = '${value ?? ''}'.trim();
+
+    if (text.isEmpty) return null;
+
+    return DateTime.tryParse(text.replaceFirst(' ', 'T'));
+  }
+
   factory GuessGame.fromMap(Map<String, dynamic> map) => GuessGame(
     id: _int(map['id']),
     date: '${map['date'] ?? ''}',
@@ -115,6 +251,12 @@ class GuessGame {
     options: _options(map['options']),
     isOpen: map['is_open'] == true,
     isClosed: map['is_closed'] == true,
+    // Site-local wall clock strings, 'Y-m-d H:i:s'. Parsed as local
+    // rather than UTC on purpose: they are the times the game is
+    // advertised at, not instants, and "closes at 8pm" has to read
+    // as 8pm to everybody.
+    opensAt: _time(map['opens_at']),
+    closesAt: _time(map['closes_at']),
     // 50, matching guess_correct in dl_points_rules(). Only reached
     // when the server sends no 'points' at all — but a fallback that
     // overstates the reward is the exact thing being guarded against.
@@ -129,6 +271,17 @@ class GuessGame {
     answer: map['answer'] == null ? null : '${map['answer']}',
     revealImage: '${map['reveal_image'] ?? ''}',
     crowd: GuessCrowd.fromMap(map['option_counts']),
+    boosts: GameBoosts.fromMap(map['boosts']),
+    seconds: _int(map['seconds'], 30),
+    revealedAt: _time(map['revealed_at']),
+    // Left null when absent, never defaulted to zero: no clock and a
+    // finished clock are opposite states.
+    timeLeftMs:
+        map['time_left_ms'] == null ? null : _int(map['time_left_ms']),
+    timedOut: map['timed_out'] == true,
+    myDone: map['my_done'] == true,
+    revealInMs:
+        map['reveal_in_ms'] == null ? null : _int(map['reveal_in_ms']),
   );
 }
 
@@ -175,6 +328,8 @@ class GuessStreak {
     best: GuessGame._int(map['best']),
     atRisk: map['at_risk'] == true,
     playedToday: map['played_today'] == true,
+    // A 'repair' block used to be read here: buying yesterday back for
+    // points. The feature is gone and the server no longer sends it.
   );
 }
 
@@ -268,6 +423,44 @@ class GuessAPI {
       return GuessGame.fromMap(Map<String, dynamic>.from(body['game'] as Map));
     } catch (e) {
       debugPrint('[Guess] today threw: $e');
+      return null;
+    }
+  }
+
+  /// Start the clock and hand over the car.
+  ///
+  /// Called once, when the car actually goes on screen. The server
+  /// stamps the moment and measures the thirty seconds from its own
+  /// clock, so calling this and then not showing anything burns the
+  /// player's go.
+  ///
+  /// Idempotent at the server: reopening the card, backgrounding the
+  /// app or retrying a dropped response all return the SAME deadline
+  /// rather than buying another thirty seconds.
+  ///
+  /// Returns null against a server without the timer, which every
+  /// caller treats as "no clock, play as before".
+  static Future<GuessGame?> reveal(int gameId) async {
+    try {
+      final headers = await _headers();
+      if (headers == null) return null;
+
+      final response = await http.post(
+        Uri.parse('$_base/wp-json/app/v2/guess/reveal'),
+        headers: headers,
+        body: jsonEncode({'game_id': gameId}),
+      );
+
+      if (response.statusCode != 200) return null;
+
+      final body = jsonDecode(response.body);
+
+      if (body is! Map || body['game'] is! Map) return null;
+
+      return GuessGame.fromMap(Map<String, dynamic>.from(body['game'] as Map));
+    } catch (e) {
+      debugPrint('[Guess] reveal threw: $e');
+
       return null;
     }
   }
@@ -401,4 +594,51 @@ class GuessAPI {
       return fallback;
     }
   }
+
+  /// Buy the 50/50 on today's game.
+  ///
+  /// Returns the refreshed game - whose `boosts.struckOptions` holds
+  /// the two to grey out - and what the server said if it refused. The
+  /// struck pair comes from the server rather than being picked here
+  /// for the obvious reason: the app is not told the answer, so it
+  /// cannot know which two are wrong.
+  ///
+  /// Safe to call twice. The second call returns the SAME pair and
+  /// charges nothing - [BoostPurchase.charged] false - because two
+  /// different pairs read together would name the answer.
+  static Future<({BoostPurchase result, GuessGame? game})> buyHint({
+    String? date,
+  }) async {
+    const fallback = (result: BoostPurchase.offline, game: null);
+
+    try {
+      final headers = await _headers();
+      if (headers == null) return fallback;
+
+      final response = await http.post(
+        Uri.parse('$_base/wp-json/app/v2/guess/hint'),
+        headers: headers,
+        body: jsonEncode(date == null ? {} : {'date': date}),
+      );
+
+      final body = jsonDecode(response.body);
+      final result = BoostPurchase.fromMap(body);
+
+      if (!result.ok) {
+        debugPrint('[Guess] hint refused: ${response.body}');
+        return (result: result, game: null);
+      }
+
+      return (
+        result: result,
+        game: (body as Map)['game'] is Map
+            ? GuessGame.fromMap(Map<String, dynamic>.from(body['game'] as Map))
+            : null,
+      );
+    } catch (e) {
+      debugPrint('[Guess] hint threw: $e');
+      return fallback;
+    }
+  }
+
 }

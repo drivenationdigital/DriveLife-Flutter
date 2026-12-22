@@ -766,6 +766,15 @@ class ChatNotifier extends ChangeNotifier {
   /// insert caused.
   final List<ChatMessage> _outbox = [];
 
+  /// Told when a message from somebody else lands while the thread is
+  /// open, and when one of ours is sent.
+  ///
+  /// Callbacks rather than audio in here. This class is the data
+  /// layer - it has a Supabase repository and no opinion about
+  /// speakers - and the screen that owns the sounds is the one that
+  /// knows whether it is on screen to make them. It also leaves this
+  /// testable without a platform: a test sets these and counts.
+
   bool _loading = true; // true only on first ever load
   bool _refreshing = false; // true when silently fetching new
   bool _sending = false;
@@ -1095,6 +1104,7 @@ class ChatNotifier extends ChangeNotifier {
 
     notifyListeners();
   }
+
   @override
   void dispose() {
     _disposed = true;

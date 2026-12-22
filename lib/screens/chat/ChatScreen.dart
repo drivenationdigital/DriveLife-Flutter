@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -86,9 +87,7 @@ class _MemberPreview extends StatelessWidget {
                   backgroundImage: m.imageUrl != null
                       ? NetworkImage(m.imageUrl!)
                       : null,
-                  child: m.imageUrl == null
-                      ? Text(_initial(m.bestName))
-                      : null,
+                  child: m.imageUrl == null ? Text(_initial(m.bestName)) : null,
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -661,7 +660,9 @@ class _ChatScreenState extends State<ChatScreen> {
       if (_extensionOf(image) == 'gif' && ext != 'gif') {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('That GIF was too large to animate — sent as a still image.'),
+            content: Text(
+              'That GIF was too large to animate — sent as a still image.',
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -1058,6 +1059,8 @@ class _ChatScreenState extends State<ChatScreen> {
               borderRadius: BorderRadius.circular(10),
               child: CachedNetworkImage(
                 imageUrl: _groupImage!,
+                // Decoded for a 36pt box, not at the source's size.
+                memCacheWidth: decodeWidthAt(context, 36),
                 width: 36,
                 height: 36,
                 fit: BoxFit.cover,
@@ -1222,8 +1225,7 @@ class _ChatScreenState extends State<ChatScreen> {
     /// the tombstone outline and the veil are their bubble, and a photo
     /// must not take it away from them.
     final bareBubble =
-        sharedLayout != null ||
-        (msg.hasImage && !msg.isDeleted && !concealed);
+        sharedLayout != null || (msg.hasImage && !msg.isDeleted && !concealed);
 
     const round = Radius.circular(20);
     const tail = Radius.circular(5);
@@ -1371,6 +1373,10 @@ class _ChatScreenState extends State<ChatScreen> {
                                           ),
                                           child: CachedNetworkImage(
                                             imageUrl: _photoUrl(msg.imageUrl!),
+                                            // Decoded for no wider than the screen; the source can be far wider.
+                                            memCacheWidth: decodeWidthFor(
+                                              context,
+                                            ),
                                             fit: BoxFit.contain,
                                             placeholder: (_, _) => Container(
                                               width: 210,
@@ -1439,7 +1445,12 @@ class _ChatScreenState extends State<ChatScreen> {
                                       // edge and under the thread's own
                                       // margin.
                                       padding: bareBubble
-                                          ? const EdgeInsets.fromLTRB(2, 0, 2, 2)
+                                          ? const EdgeInsets.fromLTRB(
+                                              2,
+                                              0,
+                                              2,
+                                              2,
+                                            )
                                           : EdgeInsets.zero,
                                       child: Text(
                                         msg.isDeleted

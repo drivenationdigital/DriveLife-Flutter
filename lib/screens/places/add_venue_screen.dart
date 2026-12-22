@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:io';
 import 'package:drivelife/api/places_api.dart';
 import 'package:drivelife/models/event_media.dart';
@@ -1264,6 +1265,8 @@ class _ImageUploadBox extends StatelessWidget {
                     child: image!.isRemote
                         ? Image.network(
                             image!.remoteUrl!,
+                            // Decoded for no wider than the screen; the source can be far wider.
+                            cacheWidth: decodeWidthFor(context),
                             width: double.infinity,
                             height: height,
                             fit: BoxFit.cover,

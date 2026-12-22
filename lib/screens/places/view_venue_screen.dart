@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/api/places_api.dart';
 import 'package:drivelife/components/post_card.dart';
 import 'package:drivelife/models/venue_view_model.dart';
@@ -574,6 +575,8 @@ class _VenueDetailScreenState extends State<VenueDetailScreen>
                       clipBehavior: Clip.antiAlias,
                       child: CachedNetworkImage(
                         imageUrl: logo,
+                        // Decoded for its box.
+                        memCacheWidth: decodeWidthAt(context, 32),
                         fit: BoxFit.cover,
                         errorWidget: (_, __, ___) =>
                             const Icon(Icons.business, color: _gold, size: 18),
@@ -671,6 +674,8 @@ class _VenueDetailScreenState extends State<VenueDetailScreen>
                 child: cover != null && cover.isNotEmpty
                     ? CachedNetworkImage(
                         imageUrl: cover,
+                        // Decoded for no wider than the screen; the source can be far wider.
+                        memCacheWidth: decodeWidthFor(context),
                         fit: BoxFit.cover,
                         placeholder: (_, __) =>
                             Container(color: Colors.grey.shade200),
@@ -791,6 +796,8 @@ class _VenueDetailScreenState extends State<VenueDetailScreen>
                   child: logo != null && logo.isNotEmpty
                       ? CachedNetworkImage(
                           imageUrl: logo,
+                          // Decoded for no wider than the screen; the source can be far wider.
+                          memCacheWidth: decodeWidthFor(context),
                           fit: BoxFit.cover,
                           errorWidget: (_, __, ___) => _buildLogoFallback(),
                         )
@@ -1195,6 +1202,8 @@ class _VenueDetailScreenState extends State<VenueDetailScreen>
               aspectRatio: 16 / 9,
               child: CachedNetworkImage(
                 imageUrl: event.thumbnail,
+                // Decoded for no wider than the screen; the source can be far wider.
+                memCacheWidth: decodeWidthFor(context),
                 fit: BoxFit.cover,
                 placeholder: (_, __) => Container(color: Colors.grey.shade200),
                 errorWidget: (_, __, ___) => Container(
@@ -1893,13 +1902,9 @@ class _VenueCommunityFeedState extends State<_VenueCommunityFeed>
                       },
                     );
                   },
-                  onLikeChanged: (isLiked) {
-                    setState(() {
-                      post['is_liked'] = isLiked;
-                      post['likes_count'] =
-                          (post['likes_count'] as int) + (isLiked ? 1 : -1);
-                    });
-                  },
+                  // PostCard keeps this map up to date itself - see
+                  // _writeBack there. This only redraws.
+                  onLikeChanged: (_) => setState(() {}),
                   onDelete: _refresh,
                 );
               }, childCount: _posts.length),

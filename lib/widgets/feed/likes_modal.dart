@@ -3,27 +3,64 @@ import 'package:drivelife/providers/theme_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-class LikesModal extends StatefulWidget {
+/// The people who did something to a post: liked it, reposted it.
+///
+/// One sheet for both, because both are the same thing on screen - a
+/// title, a count and a list of people to tap through to - and the
+/// only differences are the words and which endpoint is read.
+class PostPeopleModal extends StatefulWidget {
   final String postId;
 
-  const LikesModal({super.key, required this.postId});
+  /// 'Liked by', 'Reposted by'.
+  final String title;
+
+  /// What to say when nobody has.
+  final String emptyLabel;
+
+  /// Who to ask. Returns rows carrying user_id, username,
+  /// display_name and profile_image.
+  final Future<List<Map<String, dynamic>>> Function(String postId) load;
+
+  const PostPeopleModal({
+    super.key,
+    required this.postId,
+    required this.title,
+    required this.emptyLabel,
+    required this.load,
+  });
+
+  /// The likes sheet, which is what this was before it was two.
+  factory PostPeopleModal.likes(String postId) => PostPeopleModal(
+    postId: postId,
+    title: 'Liked by',
+    emptyLabel: 'No likes yet',
+    load: (id) => PostsAPI.loadLikes(postId: id),
+  );
+
+  /// Everybody who reposted it, newest first.
+  factory PostPeopleModal.reposts(String postId) => PostPeopleModal(
+    postId: postId,
+    title: 'Reposted by',
+    emptyLabel: 'No reposts yet',
+    load: (id) => PostsAPI.loadReposts(postId: id),
+  );
 
   @override
-  State<LikesModal> createState() => _LikesModalState();
+  State<PostPeopleModal> createState() => _PostPeopleModalState();
 }
 
-class _LikesModalState extends State<LikesModal> {
+class _PostPeopleModalState extends State<PostPeopleModal> {
   bool _isLoading = true;
   List<Map<String, dynamic>> _users = [];
 
   @override
   void initState() {
     super.initState();
-    _loadLikes();
+    _load();
   }
 
-  Future<void> _loadLikes() async {
-    final users = await PostsAPI.loadLikes(postId: widget.postId);
+  Future<void> _load() async {
+    final users = await widget.load(widget.postId);
     if (!mounted) return;
     setState(() {
       _users = users;
@@ -62,9 +99,12 @@ class _LikesModalState extends State<LikesModal> {
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
             child: Row(
               children: [
-                const Text(
-                  'Liked by',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                Text(
+                  widget.title,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 if (!_isLoading) ...[
                   const SizedBox(width: 6),
@@ -92,7 +132,7 @@ class _LikesModalState extends State<LikesModal> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 48),
               child: Text(
-                'No likes yet',
+                widget.emptyLabel,
                 style: TextStyle(color: Colors.grey.shade500, fontSize: 15),
               ),
             )
@@ -139,7 +179,11 @@ class _LikesModalState extends State<LikesModal> {
                         context,
                         '/view-profile',
                         arguments: {
-                          'userId': user['id'],
+                          // user_id, not id: that is the column the
+                          // endpoints select, and 'id' was never in
+                          // these rows - so every tap here opened a
+                          // profile screen with nothing to look up.
+                          'userId': user['user_id'] ?? user['id'],
                           'username': user['username'],
                         },
                       );

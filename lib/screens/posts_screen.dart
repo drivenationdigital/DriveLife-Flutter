@@ -11,7 +11,7 @@ import 'package:drivelife/widgets/nav/chrome_visibility.dart';
 import 'package:drivelife/api/offers_api_service.dart';
 import 'package:drivelife/providers/account_provider.dart';
 import 'package:drivelife/providers/theme_provider.dart';
-import 'package:drivelife/screens/search_screen.dart';
+import 'package:drivelife/screens/search/ask_screen.dart';
 import 'package:drivelife/providers/upload_post_provider.dart';
 import 'package:drivelife/widgets/feed/offers_banner.dart';
 import 'package:drivelife/widgets/upload_progress_card.dart';
@@ -109,6 +109,24 @@ class PostsScreenState extends State<PostsScreen>
   final GlobalKey<_PostsTabState> _latestKey = GlobalKey<_PostsTabState>();
   final GlobalKey<_PostsTabState> _followingKey = GlobalKey<_PostsTabState>();
 
+  /// What the "search is new" coach mark points at.
+  ///
+  /// ── WHY THIS IS NOT A LIBRARY-LEVEL KEY ──────────────────────────
+  ///
+  /// It was one, on the reasoning that exactly one For You feed is ever
+  /// mounted - a tab in the shell, not something pushed twice. That
+  /// holds while the app is sitting still and stops holding during a
+  /// route change: switching account does
+  /// pushNamedAndRemoveUntil(home), which BUILDS the new shell before
+  /// the old one is disposed. For that moment there are two
+  /// PostsScreens, and one GlobalKey in two places is not a warning -
+  /// the framework hands it to the newcomer and detaches the old
+  /// subtree mid-layout.
+  ///
+  /// The shell reads it through the `GlobalKey<PostsScreenState>` it
+  /// already holds, so it still needs no new handle on this widget.
+  final GlobalKey searchKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
@@ -185,9 +203,6 @@ class PostsScreenState extends State<PostsScreen>
     return YourWeekPanel(
       key: _yourWeekPanelKey,
       userId: user.id,
-      // The greeting is a hello, not a formal address — "Hey, Mark",
-      // never "Hey, Mark Jenkins".
-      firstName: user.firstName,
       // The events endpoint returns coordinates but no distance, so the
       // panel works it out from here.
       from: user.lastLocation,
@@ -330,6 +345,7 @@ class PostsScreenState extends State<PostsScreen>
                   controller: _tabController,
                   theme: theme,
                   tabs: _visibleTabs,
+                  searchKey: searchKey,
                 ),
               ),
             ),
@@ -939,10 +955,7 @@ class _PostsTabState extends State<_PostsTab> {
 
                   return Column(
                     mainAxisSize: MainAxisSize.min,
-                    children: [
-                      card,
-                      const FeedDivider(),
-                    ],
+                    children: [card, const FeedDivider()],
                   );
                 }
 
@@ -996,25 +1009,11 @@ class _PostsTabState extends State<_PostsTab> {
                         },
                       );
                     },
-                    onLikeChanged: (isLiked) {
-                      setState(() {
-                        post['is_liked'] = isLiked;
-
-                        // Parsed, not cast. `as int` threw on any endpoint
-                        // that sent the count as a string or a double, and
-                        // which endpoint filled a given post decided
-                        // whether liking it crashed.
-                        final current = switch (post['likes_count']) {
-                          final int v => v,
-                          final num v => v.toInt(),
-                          final String v => int.tryParse(v.trim()) ?? 0,
-                          _ => 0,
-                        };
-
-                        post['likes_count'] = (current + (isLiked ? 1 : -1))
-                            .clamp(0, 9999999);
-                      });
-                    },
+                    // PostCard writes is_liked and likes_count into this map
+                    // itself now - see _writeBack there. Counting again
+                    // here would count twice. This redraws whatever else
+                    // on the screen reads those fields.
+                    onLikeChanged: (_) => setState(() {}),
                     onDelete: refresh,
                   ),
                 );
@@ -1079,21 +1078,32 @@ class _CustomTabBar extends StatelessWidget {
   /// the TabBarView cannot disagree about how many there are.
   final List<PostTabType> tabs;
 
+  /// Anchors the search coach mark. Passed down rather than owned
+  /// here: this bar is a StatelessWidget and is rebuilt by an
+  /// AnimatedBuilder on every tab animation frame, so a key made in
+  /// build() would be a new one each frame.
+  final GlobalKey searchKey;
+
   const _CustomTabBar({
     required this.controller,
     required this.theme,
     required this.tabs,
+    required this.searchKey,
   });
 
-  /// "Featured" is the curated tab — same feed as the old "For You", renamed.
-  /// Order must match the TabBarView children in [PostsScreenState.build].
   /// What each feed is called on the pill.
   ///
-  /// "Featured" is the curated tab — the same feed as the old "For You",
-  /// renamed. It keeps its label even while hidden, so bringing the tab back
-  /// needs no change here.
+  /// `latest` is still everything newest-first and `following` is
+  /// still only the people they follow — only the first one's label
+  /// changed, so the section above could take the name Garage and
+  /// "For You" could come down here where it names a feed. Following
+  /// keeps its own word: there is an Activity heading INSIDE that feed
+  /// already, and a pill of the same name above it read as though the
+  /// two were the same thing.
+  ///
+  /// Order must match the TabBarView children in [PostsScreenState.build].
   static const Map<PostTabType, String> _labels = {
-    PostTabType.latest: 'Latest',
+    PostTabType.latest: 'For You',
     PostTabType.following: 'Following',
   };
 
@@ -1131,12 +1141,18 @@ class _CustomTabBar extends StatelessWidget {
   /// target.
   Widget _searchButton(BuildContext context) {
     return GestureDetector(
+      key: searchKey,
       // Pushed, not switched to. Search is something you do from where
       // you already are and come back from; the bottom bar made it a
       // place you went instead, and going back meant choosing a tab.
+      //
+      // AskScreen, not SearchScreen. This is the only search anybody
+      // reaches from the home screen now - the box that used to sit
+      // in Your Week is gone, and the old tabbed SearchScreen is
+      // still reachable from the places that link it directly.
       onTap: () => Navigator.push(
         context,
-        MaterialPageRoute<void>(builder: (_) => const SearchScreen()),
+        MaterialPageRoute<void>(builder: (_) => const AskScreen()),
       ),
       behavior: HitTestBehavior.opaque,
       child: Container(

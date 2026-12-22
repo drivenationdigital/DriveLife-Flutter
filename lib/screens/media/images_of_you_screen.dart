@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -370,6 +371,8 @@ class _PendingImageCard extends StatelessWidget {
             aspectRatio: 4 / 3,
             child: CachedNetworkImage(
               imageUrl: image.imageUrl,
+              // Decoded for no wider than the screen; the source can be far wider.
+              memCacheWidth: decodeWidthFor(context),
               fit: BoxFit.cover,
               placeholder: (_, __) => Container(color: Colors.grey.shade200),
               errorWidget: (_, __, ___) => Container(

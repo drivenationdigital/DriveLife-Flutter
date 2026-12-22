@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/api/posts_api.dart';
 import 'package:drivelife/models/post_poll.dart';
 import 'dart:async';
@@ -665,6 +666,8 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                                 borderRadius: BorderRadius.circular(10),
                                 child: Image.network(
                                   _selectedGifPreviewUrl!,
+                                  // Decoded for no wider than the screen; the source can be far wider.
+                                  cacheWidth: decodeWidthFor(context),
                                   height: 120,
                                   fit: BoxFit.cover,
                                   errorBuilder: (_, _, _) => Container(
@@ -871,7 +874,6 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
     );
   }
 }
-
 
 /// A post's poll, as it appears in the comments sheet.
 ///

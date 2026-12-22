@@ -232,6 +232,31 @@ class FeatureFlags {
   /// from where it was held.
   static const bool mediaLocationDebug = false;
 
+  /// Ask for brands on every launch, however the account answered.
+  ///
+  /// FOR TESTING THE SHEET ONLY. The prompt is designed to be seen
+  /// once, which makes it the hardest thing in the app to look at
+  /// while working on it - the usual way is to clear the meta on a
+  /// live account, which also throws away that person's answer.
+  ///
+  /// Doubly off before release: this is false, AND BrandsPrompt
+  /// ignores it outside a debug build, so leaving it true by accident
+  /// cannot reach anybody. Turning it on asks every single launch,
+  /// which is unusable for anything but testing the sheet.
+  static const bool alwaysAskBrands = false; // TEMPORARY: testing the sheet
+
+  /// Ask for a rating on every launch, whatever the timer says.
+  ///
+  /// FOR TESTING THE DIALOG ONLY. RatePrompt waits two days before its
+  /// first ask and two more after every "not now", which is correct
+  /// and makes the thing almost impossible to look at while building
+  /// it. The alternative is clearing app data and then waiting.
+  ///
+  /// Off the same two ways as [alwaysAskBrands]: this is false, AND
+  /// RatePrompt ignores it outside a debug build, so leaving it true
+  /// by accident cannot reach anybody.
+  static const bool alwaysAskRating = false; // TEMPORARY: testing the dialog
+
   /// WRITE chat messages encrypted.
   ///
   /// ── ON, AND GATED PER CONVERSATION ───────────────────────────────
@@ -289,7 +314,6 @@ class FeatureFlags {
   /// whole reason the readiness check exists rather than a flag day.
   static const bool encryptChatMessages = true;
 
-
   /// Driving roads — the roads list, the map and the submission flow.
   ///
   /// ── ON, SO A PLAIN BUILD CARRIES IT ──────────────────────────────
@@ -331,4 +355,10 @@ class FeatureFlags {
   /// Turning this off also drops the tab count on the event detail screen, so
   /// the TabController, the tabs and the TabBarView stay in agreement.
   static const bool eventCommunityGallery = true;
+
+  // The Recap has no flag here on purpose. It is switched on and off
+  // from the server - see RecapConfigAPI and the Recap page in the
+  // data admin - because the moment you want it off is usually the
+  // moment something is wrong with somebody's numbers, and that is
+  // the worst possible time to be waiting on App Store review.
 }

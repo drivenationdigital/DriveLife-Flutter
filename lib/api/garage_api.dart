@@ -1,3 +1,4 @@
+import 'package:drivelife/api/cloudflare_images.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:drivelife/services/auth_service.dart';
@@ -7,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:drivelife/config/app_environment.dart';
 import 'package:drivelife/models/vehicle_guess.dart';
+import 'package:drivelife/services/app_error_logger.dart';
 
 class GarageAPI {
   static String get _apiUrl => AppEnvironment.wordpressBase;
@@ -643,22 +645,243 @@ class GarageAPI {
     }
   }
 
-  static Future<VehicleGuess> identifyVehicle(List<Uint8List> photos) async {
-    final usable = photos.where((b) => b.isNotEmpty).toList();
+  /// Uploads scan photographs to Cloudflare and remembers them as
+  /// owned by nothing yet.
+  ///
+  /// ── WHY THEY GO TO CLOUDFLARE AND NOT TO US ────────────────────
+  ///
+  /// Because nothing about a photograph then touches our web server's
+  /// body limit. Post media has always worked this way; vehicle
+  /// scanning did not, and that is where the HTTP 413s came from -
+  /// and where an iPhone HEIC that neither compressor would open got
+  /// dropped in silence, leaving a scan with nothing to look at.
+  ///
+  /// Compression becomes an optimisation rather than a requirement:
+  /// a smaller upload is quicker, and a failure to compress costs
+  /// seconds instead of the whole scan.
+  ///
+  /// ── AND WHY THEY ARE REGISTERED ────────────────────────────────
+  ///
+  /// The vehicle these belong to does not exist yet - working out
+  /// what it is is the point of the scan. A row on the server holds
+  /// each image as unowned for an hour; creating the vehicle releases
+  /// them, and abandoning the add leaves them to be deleted. Without
+  /// that, every abandoned add left an image on Cloudflare that
+  /// nothing referenced and nothing would ever remove.
+  ///
+  /// Returns the Cloudflare ids, in the order given. A photograph
+  /// that would not upload is simply absent.
+  /// ── KEYED, NOT ORDERED ────────────────────────────────────────
+  ///
+  /// Returns a map of the caller's key to the Cloudflare id, rather
+  /// than a list in the same order. A photograph that will not upload
+  /// is simply absent, and matching two lists by index after one of
+  /// them has gaps in it is how the wrong picture gets attributed to
+  /// the wrong file.
+  ///
+  /// The caller keys by file path, so the gallery save can look up
+  /// what has already been uploaded instead of uploading it twice.
+  static Future<Map<String, String>> uploadScanPhotos(
+    List<({String key, Uint8List bytes})> photos,
+  ) async {
+    final ids = <String, String>{};
 
-    if (usable.isEmpty) return VehicleGuess.none;
+    for (final photo in photos) {
+      final id = await CloudflareImages.uploadAndGetId(
+        bytes: photo.bytes,
+        fileName: 'scan_${ids.length}.jpg',
+      );
+
+      if (id == null || id.isEmpty) {
+        debugPrint('[Garage] a scan photo did not upload');
+        continue;
+      }
+
+      ids[photo.key] = id;
+
+      // Registered individually and never awaited as a group: the
+      // scan should not wait on bookkeeping, and an image that fails
+      // to register still scans - it just shows up on the admin page
+      // as an orphan instead of being reaped on a timer.
+      unawaited(_registerTempImage(id));
+    }
+
+    return ids;
+  }
+
+  static Future<void> _registerTempImage(String mediaId) async {
+    try {
+      await http
+          .post(
+            Uri.parse('$_apiUrl/wp-json/app/v2/temp-images'),
+            headers: await _getHeaders(),
+            body: jsonEncode({'media_id': mediaId}),
+          )
+          .timeout(const Duration(seconds: 10));
+    } catch (e) {
+      debugPrint('[Garage] could not register temp image: $e');
+    }
+  }
+
+  /// Deletes scan photographs the person has decided not to use.
+  ///
+  /// Called when somebody backs out of adding a vehicle. The server
+  /// only deletes rows that are still unclaimed and still theirs, so
+  /// this cannot take a photograph off a car that was created a
+  /// moment earlier.
+  ///
+  /// Never throws and never blocks leaving the screen. If it does not
+  /// get through, the hour-long expiry still catches them - this is
+  /// the prompt path, not the only one.
+  static Future<void> releaseScanPhotos(List<String> mediaIds) async {
+    if (mediaIds.isEmpty) return;
 
     try {
-      final response = await http.post(
-        Uri.parse('$_apiUrl/wp-json/app/v2/garage/identify'),
-        headers: await _getHeaders(),
-        body: jsonEncode({
-          'photos': usable.map(base64Encode).toList(),
-        }),
-      );
+      await http
+          .post(
+            Uri.parse('$_apiUrl/wp-json/app/v2/temp-images/release'),
+            headers: await _getHeaders(),
+            body: jsonEncode({'media_ids': mediaIds}),
+          )
+          .timeout(const Duration(seconds: 12));
+    } catch (e) {
+      debugPrint('[Garage] could not release scan photos: $e');
+    }
+  }
+
+  /// Identifies a vehicle from photographs already on Cloudflare.
+  ///
+  /// The request carries ids, so it is a few hundred bytes whatever
+  /// the pictures weigh. The server fetches them and downscales for
+  /// Gemini - see garage-identify.php.
+  static Future<VehicleGuess> identifyVehicleFromMedia(
+    List<String> mediaIds,
+  ) async {
+    if (mediaIds.isEmpty) return VehicleGuess.none;
+
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$_apiUrl/wp-json/app/v2/garage/identify'),
+            headers: await _getHeaders(),
+            body: jsonEncode({'media_ids': mediaIds}),
+          )
+          .timeout(const Duration(seconds: 90));
 
       if (response.statusCode != 200) {
         debugPrint('[Garage] identify HTTP ${response.statusCode}');
+
+        unawaited(
+          AppLogger.logError(
+            error: 'identify HTTP ${response.statusCode}',
+            context: 'garage.identify',
+            meta: {'photos': mediaIds.length, 'via': 'cloudflare'},
+          ),
+        );
+
+        return VehicleGuess.none;
+      }
+
+      final body = jsonDecode(response.body);
+
+      // Same shape the bytes path reads - the endpoint is the same
+      // one, answering the same question by a different route.
+      if (body is! Map || body['vehicle'] is! Map) {
+        return VehicleGuess.none;
+      }
+
+      return VehicleGuess.fromMap(
+        Map<String, dynamic>.from(body['vehicle'] as Map),
+      );
+    } catch (e) {
+      debugPrint('[Garage] identify threw: $e');
+
+      unawaited(
+        AppLogger.logError(
+          error: 'identify threw: $e',
+          context: 'garage.identify',
+          meta: {'photos': mediaIds.length, 'via': 'cloudflare'},
+        ),
+      );
+
+      return VehicleGuess.none;
+    }
+  }
+
+  static Future<VehicleGuess> identifyVehicle(List<Uint8List> photos) async {
+    final usable = photos.where((b) => b.isNotEmpty).toList();
+
+    // Nothing to send. The caller reports this one, with the detail
+    // of what happened to each photograph - see _scanPhotos.
+    if (usable.isEmpty) return VehicleGuess.none;
+
+    try {
+      // ── MULTIPART, THE WAY POST MEDIA GOES ─────────────────────
+      //
+      // This used to base64 the photographs into a JSON body, and
+      // base64 is four characters for every three bytes - so the
+      // request was a third larger than the pictures. Two totalling
+      // 1,020,676 bytes became a 1.36MB request and came back HTTP
+      // 413 from a server that stops at 1MB, while the error log
+      // recorded 1,020,676 and looked comfortably inside it.
+      //
+      // Multipart is what the post upload path has always used, and
+      // it carries bytes as bytes. The same server limit now takes a
+      // third more picture, which is a third better identification
+      // for nothing.
+      //
+      // It is only the TRANSPORT that is borrowed from that path.
+      // Posts also upload to Cloudflare first and send an id, and
+      // this endpoint deliberately does not - see the note at the
+      // top of garage-identify.php. Scanning is a question, not a
+      // decision, and every abandoned add used to leave an image
+      // behind that nothing referenced and nothing would delete.
+      final request = http.MultipartRequest(
+        'POST',
+        Uri.parse('$_apiUrl/wp-json/app/v2/garage/identify'),
+      );
+
+      // Content-Type is set by MultipartRequest, boundary and all.
+      // Copying ours over the top produces a body no server can
+      // parse, so it is the one header that must not be forwarded.
+      final headers = await _getHeaders();
+      headers.remove('Content-Type');
+      headers.remove('content-type');
+      request.headers.addAll(headers);
+
+      for (var i = 0; i < usable.length; i++) {
+        request.files.add(
+          http.MultipartFile.fromBytes(
+            'photos[]',
+            usable[i],
+            filename: 'scan_$i.jpg',
+          ),
+        );
+      }
+
+      final sent = usable.fold<int>(0, (sum, b) => sum + b.length);
+
+      final response = await http.Response.fromStream(await request.send());
+
+      if (response.statusCode != 200) {
+        debugPrint('[Garage] identify HTTP ${response.statusCode}');
+
+        // A 401 here is a signed-out token and looks, on the screen,
+        // exactly like a car nothing recognised. Worth knowing which.
+        unawaited(
+          AppLogger.logError(
+            error: 'identify HTTP ${response.statusCode}',
+            context: 'garage.identify',
+            meta: {
+              'photos': usable.length,
+              // The number that matters for a 413.
+              // Bytes on the wire now, not base64 characters.
+              'sent_bytes': sent,
+              'bytes': usable.fold<int>(0, (sum, b) => sum + b.length),
+            },
+          ),
+        );
+
         return VehicleGuess.none;
       }
 
@@ -668,7 +891,25 @@ class GarageAPI {
         // A 200 with no vehicle is the server saying it could not tell,
         // which is not a failure. The reasons are logged, not shown:
         // "could not fetch image 2" is our problem, not the owner's.
-        debugPrint('[Garage] identify found nothing: ${body is Map ? body['why'] : body}');
+        final why = body is Map ? body['why'] : null;
+
+        debugPrint('[Garage] identify found nothing: $why');
+
+        // The server's own explanation, which is the one thing that
+        // separates "the photographs were not clear" from "the key is
+        // dead" - and which nobody can see from a user's handset.
+        unawaited(
+          AppLogger.logError(
+            error: 'identify found nothing',
+            context: 'garage.identify',
+            meta: {
+              'why': why is List ? why.join(' | ') : '$why',
+              'photos': usable.length,
+              'bytes': usable.fold<int>(0, (sum, b) => sum + b.length),
+            },
+          ),
+        );
+
         return VehicleGuess.none;
       }
 
@@ -677,6 +918,15 @@ class GarageAPI {
       );
     } catch (e) {
       debugPrint('[Garage] identify threw: $e');
+
+      unawaited(
+        AppLogger.logError(
+          error: 'identify threw: $e',
+          context: 'garage.identify',
+          meta: {'photos': usable.length},
+        ),
+      );
+
       return VehicleGuess.none;
     }
   }

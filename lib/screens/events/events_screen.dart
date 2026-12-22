@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/screens/events/events_manager_web.dart';
 import 'package:drivelife/screens/events/open_event_overview.dart';
 import 'package:drivelife/providers/account_provider.dart';
@@ -81,6 +82,7 @@ class _EventsScreenState extends State<EventsScreen>
   // Filters
   String? _selectedDate = 'anytime'; // Changed default
   List<String> _selectedCategories = [];
+
   /// National by default. Near-me opened on an empty list for anybody
   /// outside a city, and on nothing at all until the permission prompt
   /// was answered.
@@ -1354,6 +1356,8 @@ class _EventsScreenState extends State<EventsScreen>
                   child: event['thumbnail'] != null
                       ? Image.network(
                           event['thumbnail'],
+                          // Decoded for its box.
+                          cacheWidth: decodeWidthAt(context, 90),
                           fit: BoxFit.cover,
                           errorBuilder: (_, __, ___) => Container(
                             color: Colors.grey.shade300,

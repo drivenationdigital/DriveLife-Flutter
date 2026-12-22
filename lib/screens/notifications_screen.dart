@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/routes.dart';
 import 'package:drivelife/screens/media/gallery_view_screen.dart';
 import 'package:drivelife/screens/media/images_of_you_screen.dart';
@@ -205,6 +206,21 @@ class _NotificationsScreenState extends State<NotificationsScreen>
     // for the same reason a post is recognised by its post id: the type names
     // what was tagged, the data says where it is, and a type this build does
     // not know sends the reader nowhere at all.
+    // A vehicle tagged in a post waits for its owner's yes, exactly
+    // like a gallery tag, and is answered on the same screen. The
+    // post itself shows no pending tag and has no accept control, so
+    // opening it was the thing that "didn't really do anything".
+    //
+    // Safe to send every one of these here: the notification is
+    // deleted the moment the tag is answered, so one that still
+    // exists is one that still needs answering.
+    if (entityType == 'car' && notification['type'] == 'post') {
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const ImagesOfYouScreen()));
+      return;
+    }
+
     if (entityType == 'gallery' ||
         entityType == 'gallery_car' ||
         (galleryId != null && '$galleryId' != '0')) {
@@ -758,7 +774,7 @@ class _NotificationTile extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            _buildRightWidget(isFollow, following, userId, postMedia),
+            _buildRightWidget(context, isFollow, following, userId, postMedia),
             if (isInvite) ...[
               const SizedBox(width: 8),
               _buildInviteAcceptButton(
@@ -964,6 +980,7 @@ class _NotificationTile extends StatelessWidget {
   }
 
   Widget _buildRightWidget(
+    BuildContext context,
     bool isFollow,
     bool following,
     int userId,
@@ -989,6 +1006,9 @@ class _NotificationTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
         child: Image.network(
           postMedia,
+          // Decoded for a 50pt box. Without this the SOURCE
+          // size is decoded and held, at four bytes a pixel.
+          cacheWidth: decodeWidthAt(context, 50),
           width: 50,
           height: 50,
           fit: BoxFit.cover,
@@ -1033,7 +1053,12 @@ class _NotificationTile extends StatelessWidget {
         case 'comment':
           return 'comment';
         case 'car':
-          return 'car';
+          // The word people read, not the value we store. entityType
+          // stays 'car' - it is matched against all over this file
+          // and sent by the server - and only the sentence it builds
+          // changes: "liked your vehicle", "mentioned you in a
+          // vehicle".
+          return 'vehicle';
         case 'post':
         case 'tag':
           return 'post';
@@ -1049,6 +1074,11 @@ class _NotificationTile extends StatelessWidget {
         return comment != null && comment.trim().isNotEmpty
             ? '$base: "$comment"'
             : base;
+
+      // Reads the same post branch as a like on the server, because
+      // it is the same shape of thing: a mark against the post.
+      case 'repost':
+        return '$name reposted your ${typeLabel(entityType)}';
 
       case 'comment':
         if (entityType == 'gallery_photo') {
@@ -1075,7 +1105,7 @@ class _NotificationTile extends StatelessWidget {
             : base;
 
       case 'post':
-        final taggedTarget = entityType == 'car' ? 'your car' : 'you';
+        final taggedTarget = entityType == 'car' ? 'your vehicle' : 'you';
         return '$name has tagged $taggedTarget in a post';
 
       case 'tag':
@@ -1116,14 +1146,30 @@ class _NotificationTile extends StatelessWidget {
         // So the car is the sender's and the post is the reader's.
         // "tagged your car in a post" read as a stranger claiming your
         // vehicle, which is the opposite of what happened.
+        //
+        // ── AND "tagged" WAS STILL THE WRONG VERB ────────────────
+        //
+        // The owner did not tag anything. A plate match found their
+        // car on somebody else's photo and they pressed Accept -
+        // so telling the photographer that the owner tagged it
+        // credits them with the photographer's own action. It read
+        // as nonsense to the person who had just accepted.
+        //
+        // "confirmed" is true whichever way the tag arrived, placed
+        // by hand or suggested by the match, and claims only the
+        // part that is certain: the owner said yes.
+        //
+        // Kept word for word in step with notifications.php, which
+        // writes the push for the same event. Two copies of one
+        // sentence, and the push is the one nobody re-reads.
         if (!hasPost) {
           return entityType == 'car'
-              ? '$name tagged their car'
+              ? '$name confirmed their vehicle'
               : '$name tagged you';
         }
 
         return entityType == 'car'
-            ? '$name tagged their car in your post'
+            ? '$name confirmed their vehicle in your post'
             : '$name tagged you in a post';
       case 'invite':
         final clubName = entityData['club_name']?.toString() ?? 'a group';

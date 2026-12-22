@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'dart:io' show Platform;
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -197,6 +198,7 @@ abstract final class TicketTheme {
   /// Centred and quiet. The buyer already knows which event they tapped, so
   /// this says where they have arrived rather than what they are choosing.
   static Widget pageHeader({
+    required BuildContext context,
     required String eyebrow,
     required String title,
     String? subtitle,
@@ -214,6 +216,8 @@ abstract final class TicketTheme {
               borderRadius: BorderRadius.circular(10),
               child: CachedNetworkImage(
                 imageUrl: imageUrl,
+                // Decoded for no wider than the screen; the source can be far wider.
+                memCacheWidth: decodeWidthFor(context),
                 height: 96,
                 // contain, not cover: this is a logo as often as a photo, and
                 // cropping somebody's branding to fill a box is worse than

@@ -1,4 +1,6 @@
 import 'package:drivelife/screens/create-post/post_tag_screen.dart';
+import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'dart:ui';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -8,6 +10,7 @@ import 'package:drivelife/api/posts_api.dart';
 import 'package:drivelife/components/news_article_screen.dart';
 import 'package:drivelife/providers/user_provider.dart';
 import 'package:drivelife/routes.dart';
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/screens/create-post/edit_post_screen.dart';
 import 'package:drivelife/screens/hashtag_posts_screen.dart';
 import 'package:drivelife/widgets/feed/likes_modal.dart';
@@ -97,11 +100,81 @@ class _PostCardState extends State<PostCard>
     return isVenuePost && !_hasMedia;
   }
 
-  int _currentPage = 0;
+  /// Which photo is showing, as a notifier rather than State.
+  ///
+  /// It is read in exactly one place - the row of dots - and setState
+  /// rebuilt the header, the caption and the whole action row along
+  /// with it on every swipe, which is the frame that can least afford
+  /// it. The same goes for _allowSwipe and _showHeart below: each is
+  /// read once, inside the carousel.
+  ///
+  /// RepaintBoundary does not help here. It stops a repaint crossing
+  /// the boundary; it does not stop a rebuild above it.
+  final ValueNotifier<int> _currentPage = ValueNotifier<int>(0);
   bool _liked = false;
   int _likesCount = 0;
-  bool _allowSwipe = true;
-  bool _showHeart = false;
+
+  /// Reposts: the same shape as likes, because a repost IS the same
+  /// shape of thing - a mark against this post, not a copy of it. So
+  /// the count below is the post's own and the faces are people the
+  /// reader follows who reposted it.
+  bool _reposted = false;
+  int _repostsCount = 0;
+  List<Map<String, dynamic>> _repostFaces = const [];
+
+  /// Whole turns the repost icon has made.
+  ///
+  /// Always counts UP, including when the repost is taken back, so the
+  /// icon completes a spin in the same direction every time rather
+  /// than unwinding - a reversal reads as an undo of the animation
+  /// rather than as an action of its own.
+  ///
+  /// A counter and not an AnimationController: this State is a
+  /// SingleTickerProvider and the heart already has that ticker, and
+  /// AnimatedRotation needs no ticker of its own.
+  int _repostTurns = 0;
+
+  /// Off while a pinch or a tag overlay owns the gesture.
+  final ValueNotifier<bool> _allowSwipe = ValueNotifier<bool>(true);
+
+  /// The double-tap heart, mid-burst.
+  final ValueNotifier<bool> _showHeart = ValueNotifier<bool>(false);
+
+  /// A like or unlike is out and has not come back.
+  ///
+  /// maybeLikePost is ONE toggle endpoint serving both directions, so
+  /// a second gesture mid-flight sends a second toggle and the two can
+  /// land in either order - the card ends up showing the opposite of
+  /// what the server stored, until something reloads the feed.
+  ///
+  /// The guard sits in front of the setState, not just the request, so
+  /// the drawing and the sending always agree about how many toggles
+  /// happened. The cost is that a tap inside that window does nothing
+  /// at all, which is the same thing a button does while it is busy.
+  bool _likeBusy = false;
+
+  /// The people tagged across this post's photos, worked out once.
+  ///
+  /// This used to be called straight from build. It walks every tag on
+  /// every media item, allocates a Set and a List, and compiled a
+  /// fresh RegExp per tagged person - all of it again on every single
+  /// frame, for an answer that cannot change while the card is alive.
+  /// The pattern is a static field now for the same reason.
+  ///
+  /// Null on an event, where the header shows organisers instead.
+  List<Map<String, dynamic>>? _taggedUsers;
+
+  /// The header's location, built once for the same reason: a fresh
+  /// Map every build is never == the last one, so _PostHeader could
+  /// never skip a rebuild however little had changed.
+  late Map<String, dynamic> _location;
+
+  /// Takes the heart burst away 900ms after the LAST double tap.
+  ///
+  /// A bare Future.delayed per tap meant every one of them switched
+  /// _showHeart off when it came due, so double tapping twice in under
+  /// 900ms had the first timer kill the second burst partway through.
+  Timer? _heartTimer;
 
   @override
   void initState() {
@@ -109,6 +182,9 @@ class _PostCardState extends State<PostCard>
 
     _liked = widget.post['is_liked'] ?? false;
     _likesCount = _asCount(widget.post['likes_count']) ?? 0;
+    _reposted = widget.post['is_reposted'] ?? false;
+    _repostsCount = _asCount(widget.post['reposts_count']) ?? 0;
+    _repostFaces = _facesFrom(widget.post['repost_faces']);
 
     // Curated posts show "Featured" in place of the timestamp, so a post the
     // team picked weeks ago doesn't read as stale in the For You tab.
@@ -120,6 +196,10 @@ class _PostCardState extends State<PostCard>
     }
 
     _media = (widget.post['media'] ?? []) as List<dynamic>;
+
+    _taggedUsers = widget.post['is_event'] == true ? null : _getTaggedUsers();
+
+    _location = _locationFrom(widget.post);
     _hasMedia = _media.isNotEmpty;
 
     _heartController = AnimationController(
@@ -193,8 +273,37 @@ class _PostCardState extends State<PostCard>
     //
     // There is nothing to schedule anyway: the framework rebuilds this
     // widget immediately after this returns.
+    // Both of these are worked out once instead of on every build
+    // now, so a card handed a DIFFERENT post - the same element
+    // recycled onto another row - has to work them out again. They
+    // used to be rebuilt every frame, which made them accidentally
+    // immune to this.
+    if (!identical(oldWidget.post, widget.post)) {
+      _taggedUsers = widget.post['is_event'] == true ? null : _getTaggedUsers();
+      _location = _locationFrom(widget.post);
+    }
+
     _liked = widget.post['is_liked'] ?? _liked;
     _likesCount = _asCount(widget.post['likes_count']) ?? _likesCount;
+    _reposted = widget.post['is_reposted'] ?? _reposted;
+    _repostsCount = _asCount(widget.post['reposts_count']) ?? _repostsCount;
+
+    final faces = _facesFrom(widget.post['repost_faces']);
+    if (faces.isNotEmpty) _repostFaces = faces;
+  }
+
+  /// The faces on a repost row, as the server sends them.
+  ///
+  /// Anything that is not a list of maps is nothing: a feed that
+  /// predates this field, or a response that failed halfway, draws the
+  /// count alone rather than throwing inside a build.
+  static List<Map<String, dynamic>> _facesFrom(dynamic raw) {
+    if (raw is! List) return const [];
+
+    return raw
+        .whereType<Map>()
+        .map((f) => Map<String, dynamic>.from(f))
+        .toList();
   }
 
   /// A string from JSON, or null when there is nothing in it.
@@ -222,6 +331,10 @@ class _PostCardState extends State<PostCard>
 
   @override
   void dispose() {
+    _heartTimer?.cancel();
+    _currentPage.dispose();
+    _allowSwipe.dispose();
+    _showHeart.dispose();
     _heartController.dispose();
     super.dispose();
   }
@@ -290,11 +403,14 @@ class _PostCardState extends State<PostCard>
   }
 
   Future<void> _optimisticLike() async {
-    if (_liked || !mounted) return;
+    if (_liked || !mounted || _likeBusy) return;
+
+    _likeBusy = true;
 
     setState(() {
       _liked = true;
       _likesCount += 1;
+      _writeBack();
     });
     widget.onLikeChanged?.call(true);
 
@@ -305,10 +421,13 @@ class _PostCardState extends State<PostCard>
 
       if (!mounted) return;
 
+      _likeBusy = false;
+
       if (!success) {
         setState(() {
           _liked = false;
           _likesCount = (_likesCount - 1).clamp(0, 9999999);
+          _writeBack();
         });
         // false, not true. Reporting a success here left the feed's own copy
         // of the count one higher every time a like failed, and the card and
@@ -322,21 +441,110 @@ class _PostCardState extends State<PostCard>
 
     if (!mounted) return;
 
+    _likeBusy = false;
+
     if (res == null) {
       setState(() {
         _liked = false;
         _likesCount = (_likesCount - 1).clamp(0, 9999999);
+        _writeBack();
       });
       widget.onLikeChanged?.call(false);
     }
   }
 
+  /// Repost, or take it back. Drawn first, asked second.
+  ///
+  /// One method for both directions, unlike the like above - there is
+  /// no double-tap-the-photo shortcut to a repost, so there is no
+  /// second entry point that needs to know which way it is going.
+  ///
+  /// The server answers with the figures it ended on, so a card whose
+  /// count had drifted lands on the true one instead of on its own
+  /// guess. A call that never landed puts the guess back.
+  ///
+  /// ── IT WRITES BACK INTO widget.post ────────────────────────────
+  ///
+  /// Not only into this State. The map handed to this card is somebody
+  /// else's: the feed's list, the profile screen's row, and - the one
+  /// that bit - the entry PostCache is holding for this post id, which
+  /// is the same object and is served to the next screen that asks for
+  /// it within ten minutes.
+  ///
+  /// Without this, reposting on a post opened from a profile looked
+  /// like it had worked and then came back as nought, because the next
+  /// read was that stale map rather than the server. The like path has
+  /// always done the same thing through its onLikeChanged callback;
+  /// this does it here instead of asking every screen to.
+  Future<void> _toggleRepost() async {
+    if (!mounted) return;
+
+    final wasReposted = _reposted;
+    final wasCount = _repostsCount;
+
+    setState(() {
+      _reposted = !wasReposted;
+      _repostTurns += 1;
+      _repostsCount = wasReposted
+          ? (wasCount - 1).clamp(0, 9999999)
+          : wasCount + 1;
+      _writeBack();
+    });
+
+    final res = await InteractionsAPI.maybeRepostPost('${widget.post['id']}');
+
+    if (!mounted) return;
+
+    if (res == null) {
+      setState(() {
+        _reposted = wasReposted;
+        _repostsCount = wasCount;
+        _writeBack();
+      });
+      return;
+    }
+
+    setState(() {
+      _reposted = res['is_reposted'] == true;
+      _repostsCount = _asCount(res['reposts_count']) ?? _repostsCount;
+
+      // The faces are the reader's own following list crossed with the
+      // reposters, which only the server knows. Their own face is not
+      // in it either way - a row that said "reposted by you" beside a
+      // button that already says so is the same fact twice - so the
+      // list it was drawn with stays until the feed reloads.
+      _writeBack();
+    });
+  }
+
+  /// Put this card's figures back into the map it was given.
+  ///
+  /// See the note on _toggleRepost: that map is shared, and one copy of
+  /// it is in PostCache.
+  ///
+  /// Likes belong here as much as reposts do, and used not to be. Every
+  /// screen holding a feed wrote them back itself from onLikeChanged -
+  /// six copies of one line, of which four cast the count rather than
+  /// parsing it and threw on any endpoint that sent it as a string.
+  /// didUpdateWidget reads all four of these fields back OUT of the
+  /// same map, so the card was already relying on a write it did not
+  /// make.
+  void _writeBack() {
+    widget.post['is_liked'] = _liked;
+    widget.post['likes_count'] = _likesCount;
+    widget.post['is_reposted'] = _reposted;
+    widget.post['reposts_count'] = _repostsCount;
+  }
+
   Future<void> _toggleUnlike() async {
-    if (!_liked || !mounted) return;
+    if (!_liked || !mounted || _likeBusy) return;
+
+    _likeBusy = true;
 
     setState(() {
       _liked = false;
       _likesCount = (_likesCount - 1).clamp(0, 9999999);
+      _writeBack();
     });
     widget.onLikeChanged?.call(false);
 
@@ -347,10 +555,13 @@ class _PostCardState extends State<PostCard>
 
       if (!mounted) return;
 
+      _likeBusy = false;
+
       if (!success) {
         setState(() {
           _liked = true;
           _likesCount += 1;
+          _writeBack();
         });
         widget.onLikeChanged?.call(true);
       }
@@ -361,10 +572,13 @@ class _PostCardState extends State<PostCard>
 
     if (!mounted) return;
 
+    _likeBusy = false;
+
     if (res == null) {
       setState(() {
         _liked = true;
         _likesCount += 1;
+        _writeBack();
       });
       widget.onLikeChanged?.call(true);
     }
@@ -553,19 +767,28 @@ class _PostCardState extends State<PostCard>
     if (_isExternal) return;
 
     HapticFeedback.heavyImpact();
-    if (!_liked) {
-      await _optimisticLike();
-    }
 
-    if (!mounted) return;
-
-    setState(() => _showHeart = true);
+    // The burst goes up FIRST and the like goes out behind it.
+    //
+    // This used to await _optimisticLike, which is optimistic about
+    // its own state but still waits on the round trip before it
+    // returns - so the one gesture in the app whose entire point is
+    // that it answers instantly was the one waiting for the network.
+    // The tap-the-heart path never awaited it, which is why only the
+    // double tap felt slow.
+    //
+    // Nothing here needs the result: _optimisticLike draws the filled
+    // heart itself and rolls its own count back if the server refuses.
+    _showHeart.value = true;
     _heartController.forward(from: 0);
 
-    await Future.delayed(const Duration(milliseconds: 900));
-    if (mounted) {
-      setState(() => _showHeart = false);
-    }
+    unawaited(_optimisticLike());
+
+    // Replaced, not stacked: see the note on _heartTimer.
+    _heartTimer?.cancel();
+    _heartTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) _showHeart.value = false;
+    });
   }
 
   void _preloadMedia(List media, int index) {
@@ -776,6 +999,15 @@ class _PostCardState extends State<PostCard>
   }
 
   // Add this helper wherever you build the post card:
+  static Map<String, dynamic> _locationFrom(Map<String, dynamic> post) => {
+    'name': post['location'] ?? '',
+    'lat': post['lat'] ?? 0.0,
+    'lng': post['lng'] ?? 0.0,
+  };
+
+  /// "Display Name (username)" - the username in the brackets.
+  static final RegExp _bracketedName = RegExp(r'\(([^)]+)\)');
+
   List<Map<String, dynamic>> _getTaggedUsers() {
     final media = widget.post['media'] as List<dynamic>? ?? [];
     final seen = <String>{};
@@ -793,7 +1025,7 @@ class _PostCardState extends State<PostCard>
 
           // ↓ Extract username from "Display Name (username)" format
           final fullName = entity['name'] as String? ?? '';
-          final usernameMatch = RegExp(r'\(([^)]+)\)').firstMatch(fullName);
+          final usernameMatch = _bracketedName.firstMatch(fullName);
           final username =
               entity['username'] ?? usernameMatch?.group(1) ?? fullName;
 
@@ -835,9 +1067,7 @@ class _PostCardState extends State<PostCard>
                   : null,
               isVerified: widget.post['user_verified'] == true,
               // ↓ pass tagged users for regular posts
-              taggedUsers: widget.post['is_event'] != true
-                  ? _getTaggedUsers()
-                  : null,
+              taggedUsers: _taggedUsers,
               onUserTap: (userId) {
                 Navigator.pushNamed(
                   context,
@@ -846,11 +1076,7 @@ class _PostCardState extends State<PostCard>
                 );
               },
               date: _formattedDate,
-              location: {
-                'name': widget.post['location'] ?? '',
-                'lat': widget.post['lat'] ?? 0.0,
-                'lng': widget.post['lng'] ?? 0.0,
-              },
+              location: _location,
               currentUserId: user?.id,
               postUserId: widget.post['user_id'],
               isExternal: _isExternal,
@@ -898,6 +1124,12 @@ class _PostCardState extends State<PostCard>
                 },
                 onCommentTap: () => _openComments(context),
                 onShareTap: _sharePost,
+                reposted: _reposted,
+                repostTurns: _repostTurns,
+                onRepostTap: () {
+                  HapticFeedback.selectionClick();
+                  _toggleRepost();
+                },
                 isNews: false,
                 isEvent: false,
                 eventId: null,
@@ -909,33 +1141,20 @@ class _PostCardState extends State<PostCard>
               ),
             ),
 
-            // No like count on an external post. DriveLife news lives on
-            // another site and has no row to like, so the only number it
-            // could ever show is nought — which reads as "nobody liked
-            // this" rather than "this cannot be liked".
+            // No counts on an external post. DriveLife news lives on
+            // another site and has no row to like, so the only number
+            // it could ever show is nought — which reads as "nobody
+            // liked this" rather than "this cannot be liked".
             if (!_isExternal)
-              GestureDetector(
-                onTap: (_likesCount > 0 && widget.post['is_event'] != true)
-                    ? () {
-                        showModalBottomSheet(
-                          context: context,
-                          isScrollControlled: true,
-                          backgroundColor: Colors.transparent,
-                          builder: (_) => LikesModal(postId: widget.post['id']),
-                        );
-                      }
-                    : null,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Text(
-                    '$_likesCount likes',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: Colors.black,
-                    ),
-                  ),
-                ),
+              _CountsRow(
+                postId: '${widget.post['id']}',
+                likes: _likesCount,
+                reposts: _repostsCount,
+                isEvent: widget.post['is_event'] == true,
               ),
+
+            if (!_isExternal)
+              _RepostFaces(count: _repostsCount, faces: _repostFaces),
 
             // A poll on this post, directly under the likes. Without it the
             // only sign that a post asked you something was opening the
@@ -956,11 +1175,13 @@ class _PostCardState extends State<PostCard>
                   currentPage: _currentPage,
                   allowSwipe: _allowSwipe,
                   showHeart: _showHeart,
+                  // Three notifiers, so a swipe redraws the dots and
+                  // nothing else. See the note on _currentPage.
                   heartAnimation: _heartScale,
                   heartController: _heartController,
                   onPageChanged: (i) {
                     if (!mounted) return;
-                    setState(() => _currentPage = i);
+                    _currentPage.value = i;
                     _preloadMedia(_media, i);
                   },
                   onDoubleTap: _handleDoubleTap,
@@ -969,7 +1190,7 @@ class _PostCardState extends State<PostCard>
                   // rather than doing nothing.
                   onTap: widget.post['is_news'] == true ? _openArticle : null,
                   onSwipeChanged: (allow) {
-                    if (mounted) setState(() => _allowSwipe = allow);
+                    if (mounted) _allowSwipe.value = allow;
                   },
                 ),
               ),
@@ -984,6 +1205,12 @@ class _PostCardState extends State<PostCard>
                 },
                 onCommentTap: () => _openComments(context),
                 onShareTap: _sharePost,
+                reposted: _reposted,
+                repostTurns: _repostTurns,
+                onRepostTap: () {
+                  HapticFeedback.selectionClick();
+                  _toggleRepost();
+                },
                 isNews: widget.post['is_news'] == true,
                 isExternal: widget.post['is_external'] == true,
                 isEvent: widget.post['is_event'] == true,
@@ -998,33 +1225,20 @@ class _PostCardState extends State<PostCard>
               ),
             ),
 
-            // No like count on an external post. DriveLife news lives on
-            // another site and has no row to like, so the only number it
-            // could ever show is nought — which reads as "nobody liked
-            // this" rather than "this cannot be liked".
+            // No counts on an external post. DriveLife news lives on
+            // another site and has no row to like, so the only number
+            // it could ever show is nought — which reads as "nobody
+            // liked this" rather than "this cannot be liked".
             if (!_isExternal)
-              GestureDetector(
-                onTap: (_likesCount > 0 && widget.post['is_event'] != true)
-                    ? () {
-                        showModalBottomSheet(
-                          context: context,
-                          isScrollControlled: true,
-                          backgroundColor: Colors.transparent,
-                          builder: (_) => LikesModal(postId: widget.post['id']),
-                        );
-                      }
-                    : null,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Text(
-                    '$_likesCount likes',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: Colors.black,
-                    ),
-                  ),
-                ),
+              _CountsRow(
+                postId: '${widget.post['id']}',
+                likes: _likesCount,
+                reposts: _repostsCount,
+                isEvent: widget.post['is_event'] == true,
               ),
+
+            if (!_isExternal)
+              _RepostFaces(count: _repostsCount, faces: _repostFaces),
 
             // A poll on this post, directly under the likes. Without it the
             // only sign that a post asked you something was opening the
@@ -1660,9 +1874,9 @@ class _PostHeader extends StatelessWidget {
 class _MediaCarousel extends StatelessWidget {
   final List<dynamic> media;
   final double maxHeight;
-  final int currentPage;
-  final bool allowSwipe;
-  final bool showHeart;
+  final ValueListenable<int> currentPage;
+  final ValueListenable<bool> allowSwipe;
+  final ValueListenable<bool> showHeart;
   final Animation<double> heartAnimation;
   final AnimationController heartController;
   final Function(int) onPageChanged;
@@ -2001,153 +2215,34 @@ class _MediaCarousel extends StatelessWidget {
           SizedBox(
             width: double.infinity,
             height: maxHeight,
-            child: PageView.builder(
-              physics: allowSwipe
-                  ? const PageScrollPhysics()
-                  : const NeverScrollableScrollPhysics(),
-              itemCount: media.length,
-              onPageChanged: onPageChanged,
-              itemBuilder: (context, i) {
-                final item = media[i];
-                final isVideo = item['media_type'] == 'video';
-                final mediaUrl = item['media_url'];
-                final blurredUrl = item['blurred_url'];
-
-                // if blurred url is not cloudflare image, then its not blurred, so blur it
-
-                if (mediaUrl == null || mediaUrl.isEmpty) {
-                  return _buildErrorPlaceholder();
-                }
-
-                final screenW = MediaQuery.of(context).size.width;
-                final imgW = _parseDouble(item['media_width']);
-                final imgH = _parseDouble(item['media_height']);
-                final aspect = (imgW > 0 && imgH > 0) ? imgW / imgH : 1.0;
-                final naturalH = screenW / aspect;
-                final itemHeight = naturalH > maxHeight ? maxHeight : naturalH;
-
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Container(color: Colors.grey.shade200),
-
-                    // ── Blurred background ───────────────────────────────────────
-                    if (blurredUrl != null &&
-                        blurredUrl.isNotEmpty &&
-                        _isCfBlurredUrl(blurredUrl))
-                      // Real CF blur variant — use as-is
-                      Positioned.fill(
-                        child: CachedNetworkImage(
-                          imageUrl: blurredUrl,
-                          fit: BoxFit.cover,
-                          // Decoded tiny on purpose. This is a backdrop that
-                          // is blurred before anybody sees it, so resolution
-                          // buys nothing — and a feed holding several
-                          // full-size decodes for images nobody can make out
-                          // is the fastest way to run a phone out of memory.
-                          memCacheWidth: _blurDecodeWidth,
-                          fadeInDuration: Duration.zero,
-                          fadeOutDuration: Duration.zero,
-                          errorWidget: (_, __, ___) => const SizedBox.shrink(),
-                        ),
-                      )
-                    else
-                      // Not a CF blur (event image, AWS, etc.) — blur the main image manually
-                      Positioned.fill(
-                        child: ImageFiltered(
-                          imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                          child: CachedNetworkImage(
-                            imageUrl: mediaUrl,
-                            fit: BoxFit.cover,
-                            // Same image as the one on top, decoded again for
-                            // the backdrop — so without a cap every post in
-                            // the feed costs its full decode twice. Blurring
-                            // it afterwards makes the detail unrecoverable
-                            // anyway, and a small source makes the blur
-                            // itself cheaper to draw.
-                            memCacheWidth: _blurDecodeWidth,
-                            fadeInDuration: Duration.zero,
-                            errorWidget: (_, __, ___) =>
-                                const SizedBox.shrink(),
-                          ),
-                        ),
-                      ),
-
-                    // // ── Dim overlay on top of either blur type ───────────────────
-                    // Positioned.fill(
-                    //   child: Container(color: Colors.black.withOpacity(0.15)),
-                    // ),
-                    Center(
-                      child: SizedBox(
-                        width: screenW,
-                        height: itemHeight,
-                        child: PinchZoomReleaseUnzoomWidget(
-                          fingersRequiredToPinch: 2,
-                          twoFingersOn: () => onSwipeChanged(false),
-                          twoFingersOff: () => Future.delayed(
-                            PinchZoomReleaseUnzoomWidget.defaultResetDuration,
-                            () => onSwipeChanged(true),
-                          ),
-                          child: isVideo
-                              ? FeedVideoPlayer(
-                                  postId: item['id'].toString(),
-                                  url: mediaUrl,
-                                  // isActive: currentPage == i,
-                                  fit: BoxFit.cover,
-                                )
-                              : CachedNetworkImage(
-                                  imageUrl: mediaUrl,
-                                  fit: BoxFit.contain,
-                                  fadeInDuration: const Duration(
-                                    milliseconds: 300,
-                                  ),
-                                  progressIndicatorBuilder:
-                                      (context, url, progress) {
-                                        return Center(
-                                          child: CircularProgressIndicator(
-                                            value: progress.progress,
-                                            color: Colors.white.withOpacity(
-                                              0.9,
-                                            ),
-                                            backgroundColor: Colors.white
-                                                .withOpacity(0.2),
-                                            strokeWidth: 3,
-                                          ),
-                                        );
-                                      },
-                                  errorWidget: (context, url, error) =>
-                                      _buildErrorPlaceholder(),
-                                  // ONLY width — never both. ResizeImage
-                                  // defaults to ResizeImagePolicy.exact, which
-                                  // clamps each axis independently: a 1365x2048
-                                  // photo with both set to 1400 decodes as
-                                  // 1365x1400, i.e. squashed. One dimension
-                                  // makes Flutter scale proportionally.
-                                  memCacheWidth: 1400,
-                                  // The disk resize is aspect-safe (single
-                                  // uniform factor), so it can bound both.
-                                  maxHeightDiskCache: 2048,
-                                  maxWidthDiskCache: 2048,
-                                ),
-                        ),
-                      ),
+            // Most posts carry one photo, and for those a PageView is a
+            // viewport, a scroll position, physics and a gesture
+            // recogniser built per card to page between one thing. The
+            // single-item case draws the item on its own.
+            //
+            // Nothing is lost by it: onPageChanged cannot fire with one
+            // page, and the dots and the swipe lock already only mean
+            // something from two up.
+            child: media.length == 1
+                ? _item(context, 0)
+                : ValueListenableBuilder<bool>(
+                    valueListenable: allowSwipe,
+                    builder: (_, swipeable, __) => PageView.builder(
+                      physics: swipeable
+                          ? const PageScrollPhysics()
+                          : const NeverScrollableScrollPhysics(),
+                      itemCount: media.length,
+                      onPageChanged: onPageChanged,
+                      itemBuilder: _item,
                     ),
-
-                    if (item['tags'] != null &&
-                        (item['tags'] as List).isNotEmpty)
-                      _MediaTags(
-                        tags: item['tags'] as List,
-                        onTap: () =>
-                            _showTagsBottomSheet(context, item['tags'] as List),
-                      ),
-                  ],
-                );
-              },
-            ),
+                  ),
           ),
 
-          if (showHeart)
-            AnimatedBuilder(
+          ValueListenableBuilder<bool>(
+            valueListenable: showHeart,
+            builder: (_, bursting, child) =>
+                bursting ? child! : const SizedBox.shrink(),
+            child: AnimatedBuilder(
               animation: heartController,
               builder: (_, child) {
                 final opacity = (1 - (heartController.value - 0.7).clamp(0, 1))
@@ -2162,20 +2257,24 @@ class _MediaCarousel extends StatelessWidget {
               },
               child: const Icon(Icons.favorite, color: Colors.white, size: 110),
             ),
+          ),
 
           if (media.length > 1)
             Positioned(
               bottom: 12,
-              child: Row(
-                children: List.generate(
-                  media.length,
-                  (i) => Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: currentPage == i ? Colors.white : Colors.white54,
-                      shape: BoxShape.circle,
+              child: ValueListenableBuilder<int>(
+                valueListenable: currentPage,
+                builder: (_, page, __) => Row(
+                  children: List.generate(
+                    media.length,
+                    (i) => Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: page == i ? Colors.white : Colors.white54,
+                        shape: BoxShape.circle,
+                      ),
                     ),
                   ),
                 ),
@@ -2183,6 +2282,155 @@ class _MediaCarousel extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+
+  /// One photo or video in the post, as the pager's page.
+  ///
+  /// Pulled out of the PageView's itemBuilder so the single-media case
+  /// can call it without a PageView around it. Same closure, same
+  /// `media[i]` - this moved, it did not change.
+  Widget _item(BuildContext context, int i) {
+    final item = media[i];
+    final isVideo = item['media_type'] == 'video';
+    final mediaUrl = item['media_url'];
+    final blurredUrl = item['blurred_url'];
+
+    // if blurred url is not cloudflare image, then its not blurred, so blur it
+
+    if (mediaUrl == null || mediaUrl.isEmpty) {
+      return _buildErrorPlaceholder();
+    }
+
+    final screenW = MediaQuery.of(context).size.width;
+    final imgW = _parseDouble(item['media_width']);
+    final imgH = _parseDouble(item['media_height']);
+    final aspect = (imgW > 0 && imgH > 0) ? imgW / imgH : 1.0;
+    final naturalH = screenW / aspect;
+    final itemHeight = naturalH > maxHeight ? maxHeight : naturalH;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Container(color: Colors.grey.shade200),
+
+        // ── Blurred background ───────────────────────────────────────
+        if (blurredUrl != null &&
+            blurredUrl.isNotEmpty &&
+            _isCfBlurredUrl(blurredUrl))
+          // Real CF blur variant — use as-is
+          Positioned.fill(
+            child: CachedNetworkImage(
+              imageUrl: blurredUrl,
+              fit: BoxFit.cover,
+              // Decoded tiny on purpose. This is a backdrop that
+              // is blurred before anybody sees it, so resolution
+              // buys nothing — and a feed holding several
+              // full-size decodes for images nobody can make out
+              // is the fastest way to run a phone out of memory.
+              memCacheWidth: _blurDecodeWidth,
+              fadeInDuration: Duration.zero,
+              fadeOutDuration: Duration.zero,
+              errorWidget: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          )
+        else
+          // Not a CF blur (event image, AWS, etc.) — blur the main image manually
+          Positioned.fill(
+            child: ImageFiltered(
+              imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              child: CachedNetworkImage(
+                imageUrl: mediaUrl,
+                fit: BoxFit.cover,
+                // Same image as the one on top, decoded again for
+                // the backdrop — so without a cap every post in
+                // the feed costs its full decode twice. Blurring
+                // it afterwards makes the detail unrecoverable
+                // anyway, and a small source makes the blur
+                // itself cheaper to draw.
+                memCacheWidth: _blurDecodeWidth,
+                fadeInDuration: Duration.zero,
+                errorWidget: (_, __, ___) => const SizedBox.shrink(),
+              ),
+            ),
+          ),
+
+        // // ── Dim overlay on top of either blur type ───────────────────
+        // Positioned.fill(
+        //   child: Container(color: Colors.black.withOpacity(0.15)),
+        // ),
+        Center(
+          child: SizedBox(
+            width: screenW,
+            height: itemHeight,
+            child: PinchZoomReleaseUnzoomWidget(
+              fingersRequiredToPinch: 2,
+              twoFingersOn: () => onSwipeChanged(false),
+              twoFingersOff: () => Future.delayed(
+                PinchZoomReleaseUnzoomWidget.defaultResetDuration,
+                () => onSwipeChanged(true),
+              ),
+              child: isVideo
+                  ? FeedVideoPlayer(
+                      postId: item['id'].toString(),
+                      url: mediaUrl,
+                      // isActive: currentPage == i,
+                      fit: BoxFit.cover,
+                    )
+                  : CachedNetworkImage(
+                      imageUrl: mediaUrl,
+                      fit: BoxFit.contain,
+                      // 300ms before. CachedNetworkImage runs
+                      // this on EVERY load, including a hit
+                      // straight off the memory cache - so
+                      // scrolling back up the feed re-faded
+                      // photos that were already decoded and
+                      // sitting in RAM, which reads as the feed
+                      // reloading itself. Short enough now to
+                      // cover the swap without being read as
+                      // waiting.
+                      fadeInDuration: const Duration(milliseconds: 120),
+                      // The blurred backdrop IS the progress
+                      // indicator, and it arrives first because
+                      // it is a fraction of the bytes.
+                      //
+                      // A spinner here was drawn over it, and an
+                      // indeterminate CircularProgressIndicator
+                      // runs a ticker: every image still in
+                      // flight drove a repaint every frame, so
+                      // the feed was busiest at exactly the
+                      // moment it had the least to spare.
+                      placeholder: (context, url) => const SizedBox.shrink(),
+                      errorWidget: (context, url, error) =>
+                          _buildErrorPlaceholder(),
+                      // ONLY width — never both. ResizeImage
+                      // defaults to ResizeImagePolicy.exact, which
+                      // clamps each axis independently: a 1365x2048
+                      // photo with both set to 1400 decodes as
+                      // 1365x1400, i.e. squashed. One dimension
+                      // makes Flutter scale proportionally.
+                      //
+                      // Was a flat 1400 on every handset. See
+                      // decodeWidthFor: on a 2x phone that was
+                      // nearly three times the pixels the screen
+                      // can draw, held at four bytes each for
+                      // every photo the feed has in hand.
+                      memCacheWidth: decodeWidthFor(context),
+                      // The disk resize is aspect-safe (single
+                      // uniform factor), so it can bound both.
+                      maxHeightDiskCache: 2048,
+                      maxWidthDiskCache: 2048,
+                    ),
+            ),
+          ),
+        ),
+
+        if (item['tags'] != null && (item['tags'] as List).isNotEmpty)
+          _MediaTags(
+            tags: item['tags'] as List,
+            onTap: () => _showTagsBottomSheet(context, item['tags'] as List),
+          ),
+      ],
     );
   }
 
@@ -2216,6 +2464,17 @@ class _PostActions extends StatelessWidget {
   final VoidCallback onLikeTap;
   final VoidCallback onCommentTap;
   final VoidCallback onShareTap;
+
+  /// Whether the reader has reposted this one. Fills the icon, the
+  /// same way a liked post fills the heart.
+  final bool reposted;
+
+  /// Whole turns the icon has made. Bumped by the card on every tap,
+  /// which is what drives the spin.
+  final int repostTurns;
+
+  final VoidCallback onRepostTap;
+
   final bool isNews;
 
   /// True for a post that lives on another site and only passes through this
@@ -2236,6 +2495,9 @@ class _PostActions extends StatelessWidget {
     required this.onLikeTap,
     required this.onCommentTap,
     required this.onShareTap,
+    required this.reposted,
+    required this.repostTurns,
+    required this.onRepostTap,
     this.isNews = false,
     this.isExternal = false,
     this.isEvent = false,
@@ -2258,6 +2520,10 @@ class _PostActions extends StatelessWidget {
           // tap would write against an id that does not exist there.
           if (!isExternal)
             GestureDetector(
+              // Named so a test can reach it: the heart is an SVG, so
+              // unlike the repost icon beside it there is no
+              // find.byIcon for it.
+              key: const ValueKey('post-like'),
               onTap: onLikeTap,
               child: SvgPicture.asset(
                 liked ? 'assets/svgs/heart_full.svg' : 'assets/svgs/heart.svg',
@@ -2284,6 +2550,36 @@ class _PostActions extends StatelessWidget {
               ),
             ),
           ],
+          // Between the comment and the share, which is the order of
+          // how far each one goes: a comment is yours, a repost puts
+          // it in front of the people who follow you, a share sends it
+          // off DriveLife altogether.
+          //
+          // Not on news, an event or an external post, for the same
+          // reason none of them can be liked: there is no row to mark.
+          if (!isExternal && !isNews && !isEvent) ...[
+            const SizedBox(width: 16),
+            GestureDetector(
+              onTap: onRepostTap,
+              child: AnimatedRotation(
+                // One whole turn per tap. 420ms is long enough to read
+                // as a deliberate spin and short enough that a second
+                // tap is not queued behind it.
+                turns: repostTurns.toDouble(),
+                duration: const Duration(milliseconds: 420),
+                curve: Curves.easeOutBack,
+                // The colour snaps rather than fades, and on purpose:
+                // the spin is the feedback, and a 420ms crossfade
+                // underneath it only makes the gold arrive late.
+                child: Icon(
+                  Icons.repeat_rounded,
+                  size: 25,
+                  color: reposted ? const Color(0xFFC9A352) : Colors.black,
+                ),
+              ),
+            ),
+          ],
+
           // Not on an external post. Sharing builds an
           // app.mydrivelife.com/post/<id> deep link, and a DriveLife news
           // article has no post of that kind to open — the link resolves to
@@ -2854,6 +3150,222 @@ class _MediaTags extends StatelessWidget {
 /// existed before polls did. The summary comes from the feed (see
 /// dl_poll_attach); tapping opens the comments, which is where the poll is
 /// actually answered.
+/// The two numbers under a post, and the way into who is behind them.
+///
+/// One row rather than two lines: they are the same kind of fact and a
+/// reader takes them in together. Each half opens its own sheet.
+///
+/// A count of nought is drawn for likes and hidden for reposts, which
+/// looks inconsistent and is deliberate. "0 likes" is how every post
+/// here has always read and changing it would change every card; a
+/// post nobody has reposted saying "0 reposts" is a new line of text
+/// on every card in the app for no information at all.
+class _CountsRow extends StatelessWidget {
+  final String postId;
+  final int likes;
+  final int reposts;
+
+  /// An event's likes live in another table and its list cannot be
+  /// read back, so the number is shown and the tap is not offered.
+  final bool isEvent;
+
+  const _CountsRow({
+    required this.postId,
+    required this.likes,
+    required this.reposts,
+    required this.isEvent,
+  });
+
+  static const TextStyle _style = TextStyle(
+    fontWeight: FontWeight.w600,
+    color: Colors.black,
+  );
+
+  void _open(BuildContext context, Widget sheet) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => sheet,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          GestureDetector(
+            onTap: (likes > 0 && !isEvent)
+                ? () => _open(context, PostPeopleModal.likes(postId))
+                : null,
+            child: Text('$likes likes', style: _style),
+          ),
+          if (reposts > 0) ...[
+            Text('  \u00b7  ', style: _style),
+            GestureDetector(
+              onTap: () => _open(context, PostPeopleModal.reposts(postId)),
+              child: Text(
+                reposts == 1 ? '1 repost' : '$reposts reposts',
+                style: _style,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Who, of the people you follow, reposted this.
+///
+/// Instagram's row: three overlapping faces and a sentence. The faces
+/// are the point - a count says how many strangers, a face says which
+/// of your people - so the row draws nothing at all when none of them
+/// did, rather than a bare number nobody asked for.
+///
+/// It does NOT include the reader's own face. The button above already
+/// says whether they reposted it, and saying it twice reads as a bug.
+class _RepostFaces extends StatelessWidget {
+  final int count;
+  final List<Map<String, dynamic>> faces;
+
+  const _RepostFaces({required this.count, required this.faces});
+
+  /// The gold the app accents with, and the colour of a filled repost
+  /// icon. Repeated rather than read from ThemeProvider because this
+  /// widget is built for every card in a scrolling feed.
+  static const Color _gold = Color(0xFFC9A352);
+
+  /// How far each face is inset from the one before it.
+  ///
+  /// 18 against a 26-wide circle, so a third of each face is hidden by
+  /// its neighbour - enough overlap to read as a stack and not enough
+  /// to hide whose it is.
+  static const double _step = 18;
+  static const double _size = 26;
+
+  @override
+  Widget build(BuildContext context) {
+    if (faces.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final shown = faces.length > 3 ? faces.sublist(0, 3) : faces;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+      child: Row(
+        children: [
+          SizedBox(
+            width: _size + _step * (shown.length - 1),
+            height: _size,
+            child: Stack(
+              children: [
+                // Last first, so the earlier faces sit on top of the
+                // later ones and the stack reads left to right.
+                for (final entry in shown.asMap().entries.toList().reversed)
+                  Positioned(
+                    left: entry.key * _step,
+                    child: _Face(face: entry.value),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _sentence(shown),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.5, color: Colors.black87),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// "Reposted by @ellie", "@ellie and @sam", "@ellie and 4 others".
+  ///
+  /// Counted off the post's own total rather than off the faces, so a
+  /// post reposted by one person you follow and forty you do not says
+  /// forty - the faces say which one of them you know.
+  String _sentence(List<Map<String, dynamic>> shown) {
+    final names = shown
+        .map((f) => '${f['username'] ?? ''}'.trim())
+        .where((n) => n.isNotEmpty)
+        .map((n) => '@$n')
+        .toList();
+
+    if (names.isEmpty) {
+      return count == 1 ? 'Reposted once' : 'Reposted $count times';
+    }
+
+    final others = count - names.length;
+
+    if (others > 0) {
+      return 'Reposted by ${names.first} and '
+          '$others ${others == 1 ? 'other' : 'others'}';
+    }
+
+    if (names.length == 1) {
+      return 'Reposted by ${names.first}';
+    }
+
+    return 'Reposted by ${names.sublist(0, names.length - 1).join(', ')} '
+        'and ${names.last}';
+  }
+}
+
+/// One circle in the stack.
+class _Face extends StatelessWidget {
+  final Map<String, dynamic> face;
+
+  const _Face({required this.face});
+
+  @override
+  Widget build(BuildContext context) {
+    final url = '${face['profile_image'] ?? ''}'.trim();
+    final name = '${face['username'] ?? ''}'.trim();
+
+    return Container(
+      width: _RepostFaces._size,
+      height: _RepostFaces._size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        // The ring is what separates one face from the one under it.
+        // Without it the overlap reads as a single smudged shape.
+        border: Border.all(color: Colors.white, width: 2),
+        color: Colors.grey.shade200,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: url.isEmpty
+          ? Center(
+              child: Text(
+                name.isEmpty ? '?' : name[0].toUpperCase(),
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: _RepostFaces._gold,
+                ),
+              ),
+            )
+          : CachedNetworkImage(
+              imageUrl: url,
+              // Decoded for no wider than the screen; the source can be far wider.
+              memCacheWidth: decodeWidthFor(context),
+              fit: BoxFit.cover,
+              // No placeholder and no spinner: the circle's own grey is
+              // the placeholder, and a spinner this size in a scrolling
+              // feed is noise.
+              errorWidget: (_, _, _) => const SizedBox.shrink(),
+            ),
+    );
+  }
+}
+
 class _PollPrompt extends StatelessWidget {
   static const Color _gold = Color(0xFFAE9159);
 

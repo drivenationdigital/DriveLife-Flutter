@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/routes.dart';
 import 'dart:async';
 
@@ -288,6 +289,9 @@ class SearchResultsContent extends StatelessWidget {
               ),
               child: Image.network(
                 event['thumbnail'] ?? '',
+                // Decoded for a 100pt box. Without this the SOURCE
+                // size is decoded and held, at four bytes a pixel.
+                cacheWidth: decodeWidthAt(context, 100),
                 width: 100,
                 height: 100,
                 fit: BoxFit.cover,
@@ -464,6 +468,9 @@ class SearchResultsContent extends StatelessWidget {
               ),
               child: Image.network(
                 venue['thumbnail'] ?? venue['logo'] ?? '',
+                // Decoded for a 100pt box. Without this the SOURCE
+                // size is decoded and held, at four bytes a pixel.
+                cacheWidth: decodeWidthAt(context, 100),
                 width: 100,
                 height: 100,
                 fit: BoxFit.cover,
@@ -587,6 +594,8 @@ class SearchResultsContent extends StatelessWidget {
                 child: thumbnailUrl.isNotEmpty
                     ? Image.network(
                         thumbnailUrl,
+                        // Decoded for its box.
+                        cacheWidth: decodeWidthAt(context, 60),
                         fit: BoxFit.cover,
                         errorBuilder: (context, error, stackTrace) {
                           return Icon(
@@ -1152,6 +1161,9 @@ class _SearchScreenState extends State<SearchScreen>
               ),
               child: Image.network(
                 event['thumbnail'] ?? '',
+                // Decoded for a 100pt box. Without this the SOURCE
+                // size is decoded and held, at four bytes a pixel.
+                cacheWidth: decodeWidthAt(context, 100),
                 width: 100,
                 height: 100,
                 fit: BoxFit.cover,
@@ -1306,6 +1318,9 @@ class _SearchScreenState extends State<SearchScreen>
               ),
               child: Image.network(
                 venue['thumbnail'] ?? '',
+                // Decoded for a 100pt box. Without this the SOURCE
+                // size is decoded and held, at four bytes a pixel.
+                cacheWidth: decodeWidthAt(context, 100),
                 width: 100,
                 height: 100,
                 fit: BoxFit.cover,

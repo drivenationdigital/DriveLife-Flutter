@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:drivelife/api/club_api_service.dart';
 import 'package:drivelife/components/post_card.dart';
 import 'package:drivelife/providers/account_provider.dart';
@@ -1287,6 +1288,8 @@ class _ClubViewScreenState extends State<ClubViewScreen>
                 child: logo != null
                     ? Image.network(
                         logo,
+                        // Decoded for no wider than the screen; the source can be far wider.
+                        cacheWidth: decodeWidthFor(context),
                         fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                       )
@@ -1618,6 +1621,8 @@ class _ClubViewScreenState extends State<ClubViewScreen>
                     coverImage != null
                         ? Image.network(
                             coverImage,
+                            // Decoded for no wider than the screen; the source can be far wider.
+                            cacheWidth: decodeWidthFor(context),
                             fit: BoxFit.cover,
                             errorBuilder: (_, __, ___) =>
                                 _buildCoverPlaceholder(theme),
@@ -1741,6 +1746,8 @@ class _ClubViewScreenState extends State<ClubViewScreen>
                     child: logo != null
                         ? Image.network(
                             logo,
+                            // Decoded for no wider than the screen; the source can be far wider.
+                            cacheWidth: decodeWidthFor(context),
                             fit: BoxFit.cover,
                             errorBuilder: (_, __, ___) => _buildLogoFallback(),
                           )
@@ -2851,13 +2858,9 @@ class _ClubCommunityFeedState extends State<_ClubCommunityFeed>
                       'username': (post['username'] ?? '').toString(),
                     },
                   ),
-                  onLikeChanged: (isLiked) {
-                    setState(() {
-                      post['is_liked'] = isLiked;
-                      post['likes_count'] =
-                          (post['likes_count'] as int) + (isLiked ? 1 : -1);
-                    });
-                  },
+                  // PostCard keeps this map up to date itself - see
+                  // _writeBack there. This only redraws.
+                  onLikeChanged: (_) => setState(() {}),
                   onDelete: _refresh,
                 );
               }, childCount: _posts.length),
@@ -2935,6 +2938,8 @@ class _ComposePrompt extends StatelessWidget {
                 child: avatarUrl != null && avatarUrl.isNotEmpty
                     ? Image.network(
                         avatarUrl,
+                        // Decoded for no wider than the screen; the source can be far wider.
+                        cacheWidth: decodeWidthFor(context),
                         fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) => const Icon(
                           Icons.person,

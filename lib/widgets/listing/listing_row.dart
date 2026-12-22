@@ -1,3 +1,4 @@
+import 'package:drivelife/utils/image_decode.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
@@ -61,7 +62,7 @@ class ListingRow extends StatelessWidget {
                 child: SizedBox(
                   width: _thumb,
                   height: _thumb,
-                  child: _picture(),
+                  child: _picture(context),
                 ),
               ),
 
@@ -125,11 +126,13 @@ class ListingRow extends StatelessWidget {
     );
   }
 
-  Widget _picture() {
+  Widget _picture(BuildContext context) {
     if (imageUrl.isEmpty) return _placeholder();
 
     return CachedNetworkImage(
       imageUrl: imageUrl,
+      // Decoded for no wider than the screen; the source can be far wider.
+      memCacheWidth: decodeWidthFor(context),
       fit: BoxFit.cover,
       placeholder: (_, _) => ColoredBox(color: Colors.grey.shade200),
       errorWidget: (_, _, _) => _placeholder(),
