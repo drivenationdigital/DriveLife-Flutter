@@ -1,4 +1,5 @@
 import 'package:drivelife/models/membership_benefits.dart';
+import 'package:drivelife/models/membership_details.dart';
 import 'package:drivelife/models/membership_tier.dart';
 import 'package:drivelife/models/subscription_plan.dart';
 import 'package:drivelife/providers/membership_provider.dart';
@@ -11,22 +12,22 @@ import 'package:flutter_test/flutter_test.dart';
 /// higher tier's features to the lower one, and an unrecognised
 /// product that resolves to anything at all hands them to a purchase
 /// this build has never heard of.
+/// The server's answer, when only the tier in it matters.
+///
+/// set() takes the whole membership row now, because the card draws the
+/// member number and the dates off it. These tests are about the tier.
+MembershipDetails grant(MembershipTier tier) => MembershipDetails(tier: tier);
+
 void main() {
   group('what outranks what', () {
     test('SuperCharged satisfies a Plus gate', () {
-      expect(
-        MembershipTier.supercharged.atLeast(MembershipTier.plus),
-        isTrue,
-      );
+      expect(MembershipTier.supercharged.atLeast(MembershipTier.plus), isTrue);
     });
 
     test('Plus does NOT satisfy a SuperCharged gate', () {
       // The direction that matters. Backwards, the top tier is worth
       // nothing and everybody who paid for it paid for Plus.
-      expect(
-        MembershipTier.plus.atLeast(MembershipTier.supercharged),
-        isFalse,
-      );
+      expect(MembershipTier.plus.atLeast(MembershipTier.supercharged), isFalse);
     });
 
     test('a tier satisfies itself', () {
@@ -142,7 +143,11 @@ void main() {
     test('each paid tier has its own list and a tagline', () {
       for (final tier in [MembershipTier.plus, MembershipTier.supercharged]) {
         expect(MembershipBenefits.forTier(tier), isNotEmpty, reason: tier.name);
-        expect(MembershipBenefits.taglineFor(tier), isNotEmpty, reason: tier.name);
+        expect(
+          MembershipBenefits.taglineFor(tier),
+          isNotEmpty,
+          reason: tier.name,
+        );
       }
     });
 
@@ -161,12 +166,12 @@ void main() {
     test('each badge benefit names the right metal', () {
       // The colours are a promise made in the listing, so the words
       // and the colours have to agree.
-      final plus = MembershipBenefits.forTier(MembershipTier.plus)
-          .map((b) => b.title)
-          .join(' ');
-      final sc = MembershipBenefits.forTier(MembershipTier.supercharged)
-          .map((b) => b.title)
-          .join(' ');
+      final plus = MembershipBenefits.forTier(
+        MembershipTier.plus,
+      ).map((b) => b.title).join(' ');
+      final sc = MembershipBenefits.forTier(
+        MembershipTier.supercharged,
+      ).map((b) => b.title).join(' ');
 
       expect(plus.toLowerCase(), contains('silver'));
       expect(sc.toLowerCase(), contains('gold'));
@@ -182,7 +187,7 @@ void main() {
     });
 
     test('has() answers the gate question once, for everybody', () {
-      final m = MembershipProvider()..set(MembershipTier.plus);
+      final m = MembershipProvider()..set(grant(MembershipTier.plus));
 
       expect(m.has(MembershipTier.plus), isTrue);
       expect(m.has(MembershipTier.supercharged), isFalse);
@@ -191,7 +196,7 @@ void main() {
     test('clearing takes the badge with it', () {
       // Sign-out. Leaving the last account's tier behind shows the
       // next person a badge they have not got.
-      final m = MembershipProvider()..set(MembershipTier.supercharged);
+      final m = MembershipProvider()..set(grant(MembershipTier.supercharged));
 
       m.clear();
 
@@ -202,8 +207,8 @@ void main() {
       var calls = 0;
       final m = MembershipProvider()..addListener(() => calls++);
 
-      m.set(MembershipTier.plus);
-      m.set(MembershipTier.plus);
+      m.set(grant(MembershipTier.plus));
+      m.set(grant(MembershipTier.plus));
 
       expect(calls, 1);
     });

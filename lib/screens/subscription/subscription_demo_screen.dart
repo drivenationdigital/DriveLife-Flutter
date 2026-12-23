@@ -113,9 +113,8 @@ class _SubscriptionDemoState extends State<SubscriptionDemoScreen> {
               detail: tier == MembershipTier.none
                   ? 'No badge, and the card offers the membership'
                   : 'Badge beside your name, and the card manages it',
-              onTap: () => context
-                  .read<MembershipProvider>()
-                  .debugSetTier(tier),
+              onTap: () =>
+                  context.read<MembershipProvider>().debugSetTier(tier),
             ),
 
           // The way back. Without it, demoing a tier makes the real
@@ -160,13 +159,14 @@ class _SubscriptionDemoState extends State<SubscriptionDemoScreen> {
           _row(
             theme,
             icon: Icons.cloud_sync_rounded,
-            title: 'Copy and switch: '
+            title:
+                'Copy and switch: '
                 '${context.watch<MembershipConfigProvider>().source}',
-            detail: 'Where the benefit list on the paywall came from. '
+            detail:
+                'Where the benefit list on the paywall came from. '
                 'Tap to re-fetch from the server',
-            onTap: () => context
-                .read<MembershipConfigProvider>()
-                .refresh(force: true),
+            onTap: () =>
+                context.read<MembershipConfigProvider>().refresh(force: true),
           ),
 
           _heading(theme, 'The screens'),
@@ -232,7 +232,8 @@ class _SubscriptionDemoState extends State<SubscriptionDemoScreen> {
             theme,
             icon: Icons.cloud_download_outlined,
             title: 'A purchase arrives on its own',
-            detail: 'A deferred Play payment clearing, or a buy in '
+            detail:
+                'A deferred Play payment clearing, or a buy in '
                 'iOS Settings',
             onTap: () {
               _store.arriveFromOutside(SubscriptionPlan.yearly);
@@ -244,7 +245,8 @@ class _SubscriptionDemoState extends State<SubscriptionDemoScreen> {
             theme,
             icon: Icons.event_busy_rounded,
             title: 'Cancel, but keep it until it ends',
-            detail: 'What a real cancellation does. Still a member, '
+            detail:
+                'What a real cancellation does. Still a member, '
                 'still has everything - and the paywall should stop '
                 'offering to cancel and offer a way back instead',
             onTap: () {
@@ -257,7 +259,8 @@ class _SubscriptionDemoState extends State<SubscriptionDemoScreen> {
             theme,
             icon: Icons.restart_alt_rounded,
             title: 'Lapse it',
-            detail: 'Back to not subscribed. The state AFTER the one '
+            detail:
+                'Back to not subscribed. The state AFTER the one '
                 'above runs out',
             onTap: () {
               _store.lapse();
@@ -271,10 +274,10 @@ class _SubscriptionDemoState extends State<SubscriptionDemoScreen> {
             title: _store.breakPlans
                 ? 'Store listing: broken'
                 : 'Store listing: working',
-            detail: 'A paywall whose prices never arrive falls back '
+            detail:
+                'A paywall whose prices never arrive falls back '
                 'rather than showing nothing',
-            onTap: () =>
-                setState(() => _store.breakPlans = !_store.breakPlans),
+            onTap: () => setState(() => _store.breakPlans = !_store.breakPlans),
           ),
 
           _row(
@@ -283,7 +286,8 @@ class _SubscriptionDemoState extends State<SubscriptionDemoScreen> {
             title: _store.delay == Duration.zero
                 ? 'Store speed: instant'
                 : 'Store speed: slow',
-            detail: 'Slow is the honest one — it is what catches a '
+            detail:
+                'Slow is the honest one — it is what catches a '
                 'button that stays tappable mid-purchase',
             onTap: () => setState(() {
               _store.delay = _store.delay == Duration.zero

@@ -41,7 +41,7 @@ import 'package:drivelife/screens/clubs/open_club_creator.dart';
 import 'package:drivelife/screens/create-post/create_post_screen.dart';
 import 'package:drivelife/screens/events/events_screen.dart';
 import 'package:drivelife/screens/garage/add_vehicle_screen.dart';
-import 'package:drivelife/screens/garage/garage_list_screen.dart';
+import 'package:drivelife/screens/subscription/plus_screen.dart';
 import 'package:drivelife/screens/places/places_screen.dart';
 import 'package:drivelife/screens/profile/my_club_profile_view.dart';
 import 'package:drivelife/config/feature_flags.dart';
@@ -151,10 +151,11 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
   /// The rest are screens with no scroll view to put it in, so the shell
   /// draws it above them and it stays put.
   bool get _chromeIsInFeed {
-    // Groups and Garage are destinations rather than sections of Home, and
-    // each draws the header inside its own scroll view just as Places does.
-    // Without them here the shell would draw a second one above.
-    if (_currentIndex == _dGroups || _currentIndex == _dGarage) return true;
+    // Groups and Plus are destinations rather than sections of Home.
+    // Groups draws the header inside its own scroll view as Places
+    // does; Plus draws a header of its own instead. Either way the
+    // shell must not draw one above, or there would be two.
+    if (_currentIndex == _dGroups || _currentIndex == _dPlus) return true;
 
     return _currentIndex == _dHome &&
         const {
@@ -182,7 +183,18 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
   /// Such a destination handles its own insets. Discover's search bar sits in
   /// a SafeArea of its own; while the spacer below was also being drawn, the
   /// two stacked and left a gap the height of the status bar.
-  bool get _isFullBleed => _currentIndex == _dDiscover;
+  ///
+  /// Plus is here for a different reason: COLOUR. The spacer is a bare
+  /// SizedBox, so it shows the shell's white scaffold whatever is below
+  /// it - which left a white strip behind the clock and the battery over
+  /// a page that is black to the top. Only the destination knows what
+  /// colour belongs under the status bar, so Plus draws that area itself
+  /// and puts its own SafeArea inside a black Scaffold.
+  ///
+  /// It also annotates the status bar icons light, which it has to: dark
+  /// icons on black are invisible. See PlusScreen.
+  bool get _isFullBleed =>
+      _currentIndex == _dDiscover || _currentIndex == _dPlus;
 
   /// Shared by every piece of chrome, so the header, the section tabs and
   /// the bottom bar leave and return as one movement rather than three.
@@ -202,7 +214,7 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
   static const int _dDiscover = BottomNavProvider.discover;
   static const int _dGroups = BottomNavProvider.groups;
   static const int _dWatch = BottomNavProvider.watch;
-  static const int _dGarage = BottomNavProvider.garage;
+  static const int _dPlus = BottomNavProvider.plus;
 
   /// The destinations whose scrolling is allowed to move the bottom bar.
   ///
@@ -220,12 +232,15 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
   /// So it is kept by hand, and adding a destination to it is the
   /// SECOND half of wiring one up. Media was handed the chrome and
   /// left out of here, which is why its bar still would not move.
-  static const Set<int> _barFollowsScroll = {
-    _dHome,
-    _dGroups,
-    _dGarage,
-    _dWatch,
-  };
+  // Plus IS in here, and only because it does the second half: it
+  // wraps its TabBarView in a NotificationListener feeding _chrome.
+  // Drawing its own header instead of taking the shell's is a
+  // separate question from whether it reports its scrolling.
+  /// Destinations where the bottom bar slides away as you scroll.
+  ///
+  /// Plus is NOT one: it has no bar to slide. See the
+  /// bottomNavigationBar below.
+  static const Set<int> _barFollowsScroll = {_dHome, _dGroups, _dWatch};
 
   // Garage is a destination again, in the slot Account used to hold. The
   // profile is no longer a tab at all — it is the avatar in the header.
@@ -502,25 +517,26 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
     );
   }
 
-  /// The garage, with the shell's chrome inside its own scroll view.
+  /// DriveLife Plus: the member section, or the paywall for everybody
+  /// else — PlusScreen decides which.
   ///
-  /// Built per frame for the same reason Home and Groups are: the header it
-  /// is handed carries the notification badge and the theme, and a widget
-  /// captured once into a cached list never sees either change.
-  Widget _buildGarage(ThemeProvider theme) {
+  /// Keyed by account for the same reason the garage was: the card at
+  /// the top carries the member's own name, and a State that survives
+  /// an account switch would show the previous person's.
+  ///
+  /// Unlike the garage it is NOT handed the shell's chrome. It draws
+  /// its own black header with the PLUS wordmark, which is the whole
+  /// point of the section looking the way it does.
+  Widget _buildPlus() {
     final user = context.watch<AccountManager>().activeAccount?.user;
 
-    return GarageListScreen(
-      // Keyed by account, which is the whole fix for "switched account,
-      // still my old garage". This screen reads the signed-in user once
-      // in initState and guards its load with a _garageLoaded flag, so
-      // without a new key its State survives the switch and the flag
-      // says there is nothing to fetch — refreshing does not help,
-      // because the user it refreshes for is the one it captured.
-      key: ValueKey('garage-${user?.id ?? 'none'}'),
-      chrome: _chrome,
-      header: _buildChrome(theme),
-      headerHeight: _chromeHeight,
+    return PlusScreen(
+      key: ValueKey('plus-${user?.id ?? 'none'}'),
+      // NOT handed the shell's chrome. There is no bottom bar on this
+      // destination to slide, and feeding scrolls into _chrome from
+      // here would hide the bar for every OTHER destination - leaving
+      // Plus with a scroll down would land on a Home with no bar until
+      // something scrolled it back up.
     );
   }
 
@@ -537,7 +553,7 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
       // skip stays where it is and only its POSITION in this list
       // moved.
       ..._screens.skip(3).take(1),
-      _buildGarage(theme),
+      _buildPlus(),
       _buildDiscover(),
       _buildGroups(theme),
     ];
@@ -1335,27 +1351,24 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
           pointerKey: _watchTabKey,
         ),
         DlNavItem(
-          label: 'Garage',
-          // ── THE TAG BADGE LIVES HERE NOW ──────────────────────
+          label: 'Plus',
+          // ── A MATERIAL GLYPH, NOT AN SVG ──────────────────────
           //
-          // It was on the media tab, because that is where approving
-          // a photo of your car used to happen. That queue moved to
-          // Garage > My Garage, so the badge followed it - a count
-          // pointing at a tab that no longer has the thing being
-          // counted is worse than no count.
+          // There is no Plus icon in assets/nav-icons yet, and
+          // pointing at a missing asset throws before the first frame
+          // rather than drawing nothing. A premium glyph from the
+          // bundled font is the honest stand-in until artwork lands.
           //
-          // Unseen rather than the whole pending queue: a badge
-          // mirroring every outstanding tag would never clear, and a
-          // dot that is always on is one people stop reading.
-          icon: (sel) => Consumer<PendingTagsProvider>(
-            builder: (context, tags, child) => _BadgedIcon(
-              count: tags.unseen,
-              color: theme.primaryColor,
-              child: child!,
-            ),
-            // A real icon at last. This was a borrowed Material glyph
-            // because assets/app-icons had no car.
-            child: svg('assets/nav-icons/02-garage.svg', sel),
+          // shortcut: swap for the real nav icon when it is drawn.
+          //
+          // Tinted by hand because it is not an SvgPicture and so
+          // cannot go through `svg` above. Same two colours that
+          // helper uses, so this item does not stand out from the
+          // four around it.
+          icon: (sel) => Icon(
+            Icons.workspace_premium_rounded,
+            size: 24,
+            color: sel ? theme.primaryColor : Colors.grey,
           ),
         ),
         DlNavItem(
@@ -1533,26 +1546,40 @@ class _HomeTabsState extends State<HomeTabs> with WidgetsBindingObserver {
             Expanded(child: _buildDestinations(theme)),
           ],
         ),
-        bottomNavigationBar: ValueListenableBuilder<bool>(
-          valueListenable: _chrome,
-          builder: (context, chromeVisible, child) {
-            // The bottom bar follows the scroll on the destinations
-            // that report one, and stays put on the rest. See
-            // [_barFollowsScroll], which is the list of the former.
-            final showChrome =
-                chromeVisible || !_barFollowsScroll.contains(_currentIndex);
+        // ── PLUS HAS NO BOTTOM BAR AT ALL ────────────────────────
+        //
+        // null, not a hidden bar: bottomNavigationBar reserves its
+        // height whether or not the thing in it is on screen, so
+        // sliding it away would have left a strip of dead space under
+        // the section. Removing it gives Plus the full height.
+        //
+        // Safe because the section has its own way out - the back
+        // arrow in its header falls through to setIndex(home) when
+        // there is nothing to pop. Taking the bar away from a
+        // destination with no back affordance would strand somebody.
+        bottomNavigationBar: _currentIndex == _dPlus
+            ? null
+            : ValueListenableBuilder<bool>(
+                valueListenable: _chrome,
+                builder: (context, chromeVisible, child) {
+                  // The bottom bar follows the scroll on the destinations
+                  // that report one, and stays put on the rest. See
+                  // [_barFollowsScroll], which is the list of the former.
+                  final showChrome =
+                      chromeVisible ||
+                      !_barFollowsScroll.contains(_currentIndex);
 
-            // Slides off the bottom rather than collapsing. Collapsing would
-            // change the body's height and reflow the feed mid-scroll.
-            return AnimatedSlide(
-              duration: _chromeDuration,
-              curve: _chromeCurve,
-              offset: showChrome ? Offset.zero : const Offset(0, 1.4),
-              child: child,
-            );
-          },
-          child: _buildBottomNav(theme),
-        ),
+                  // Slides off the bottom rather than collapsing. Collapsing would
+                  // change the body's height and reflow the feed mid-scroll.
+                  return AnimatedSlide(
+                    duration: _chromeDuration,
+                    curve: _chromeCurve,
+                    offset: showChrome ? Offset.zero : const Offset(0, 1.4),
+                    child: child,
+                  );
+                },
+                child: _buildBottomNav(theme),
+              ),
       ),
     );
   }

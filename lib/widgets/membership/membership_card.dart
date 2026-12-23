@@ -71,9 +71,7 @@ class MembershipCard extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        member
-                            ? 'DriveLife ${tier.label}'
-                            : 'Become a member',
+                        member ? 'DriveLife ${tier.label}' : 'Become a member',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w800,
@@ -98,10 +96,7 @@ class MembershipCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: theme.subtextColor,
-                ),
+                Icon(Icons.chevron_right_rounded, color: theme.subtextColor),
               ],
             ),
           ),
@@ -156,11 +151,7 @@ class MembershipSettingsRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              Icon(
-                Icons.chevron_right,
-                size: 20,
-                color: theme.subtextColor,
-              ),
+              Icon(Icons.chevron_right, size: 20, color: theme.subtextColor),
             ],
           ),
         ),

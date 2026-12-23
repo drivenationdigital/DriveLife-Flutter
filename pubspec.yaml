@@ -16,9 +16,8 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-# version: 4.8.6+6
-# version: 4.8.0+110
-version: 4.9.3+114
+version: 4.9.3+1
+# version: 4.9.3+114
 
 environment:
   sdk: ^3.9.2
@@ -152,6 +151,10 @@ dependencies:
   # link-out alternative needs the numeric App Store id, which lives
   # in App Store Connect rather than in this repo.
   in_app_review: ^2.0.12
+  # Drawing the member redemption QR. mobile_scanner (above) only
+  # READS codes - writing one is Reed-Solomon, mask selection and
+  # version fitting, which is not a thing to hand-roll for a screen.
+  qr_flutter: ^4.1.0
 
 dev_dependencies:
   flutter_test:

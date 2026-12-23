@@ -1,3 +1,4 @@
+import 'package:drivelife/models/membership_details.dart';
 import 'package:drivelife/models/membership_tier.dart';
 import 'package:drivelife/models/subscription_plan.dart';
 import 'package:drivelife/providers/membership_provider.dart';
@@ -11,16 +12,25 @@ import 'package:flutter_test/flutter_test.dart';
 /// This is the file that was missing, and its absence was the bug: a
 /// purchase could succeed and every screen still said Free, because
 /// nothing joined the store to the provider.
+/// The server's answer, when only the tier in it matters.
+///
+/// MembershipProvider.set() takes the whole membership row now, because
+/// the card draws the member number and the dates off it. These tests
+/// are about which SOURCE wins, so they say nothing about the rest.
+///
+/// Note this can carry MembershipTier.none, which fetchMembership never
+/// produces - a server 'none' comes back as null today. The provider
+/// still has to handle it, and one test below pins that it beats the
+/// store, so the capability is tested even though nothing reaches it.
+MembershipDetails grant(MembershipTier tier) => MembershipDetails(tier: tier);
+
 void main() {
   group('what the store says', () {
     test('an active subscription makes them a member', () {
       final m = MembershipProvider();
 
       m.applyStoreStatus(
-        const SubscriptionStatus(
-          active: true,
-          plan: SubscriptionPlan.monthly,
-        ),
+        const SubscriptionStatus(active: true, plan: SubscriptionPlan.monthly),
       );
 
       expect(m.tier, MembershipTier.plus);
@@ -55,10 +65,7 @@ void main() {
       final m = MembershipProvider();
 
       m.applyStoreStatus(
-        const SubscriptionStatus(
-          active: true,
-          plan: SubscriptionPlan.yearly,
-        ),
+        const SubscriptionStatus(active: true, plan: SubscriptionPlan.yearly),
       );
       m.applyStoreStatus(SubscriptionStatus.none);
 
@@ -79,7 +86,7 @@ void main() {
           plan: SubscriptionPlan.superchargedYearly,
         ),
       );
-      m.set(MembershipTier.plus);
+      m.set(grant(MembershipTier.plus));
 
       expect(m.tier, MembershipTier.plus);
     });
@@ -88,12 +95,9 @@ void main() {
       final m = MembershipProvider();
 
       m.applyStoreStatus(
-        const SubscriptionStatus(
-          active: true,
-          plan: SubscriptionPlan.monthly,
-        ),
+        const SubscriptionStatus(active: true, plan: SubscriptionPlan.monthly),
       );
-      m.set(MembershipTier.none);
+      m.set(grant(MembershipTier.none));
 
       expect(m.tier, MembershipTier.none);
     });
@@ -101,7 +105,7 @@ void main() {
     test('the demo override outranks both', () {
       final m = MembershipProvider();
 
-      m.set(MembershipTier.none);
+      m.set(grant(MembershipTier.none));
       m.debugSetTier(MembershipTier.supercharged);
 
       expect(m.tier, MembershipTier.supercharged);
@@ -111,10 +115,7 @@ void main() {
       final m = MembershipProvider();
 
       m.applyStoreStatus(
-        const SubscriptionStatus(
-          active: true,
-          plan: SubscriptionPlan.monthly,
-        ),
+        const SubscriptionStatus(active: true, plan: SubscriptionPlan.monthly),
       );
       m.debugSetTier(MembershipTier.none);
       expect(m.tier, MembershipTier.none);
@@ -130,12 +131,9 @@ void main() {
       final m = MembershipProvider();
 
       m.applyStoreStatus(
-        const SubscriptionStatus(
-          active: true,
-          plan: SubscriptionPlan.monthly,
-        ),
+        const SubscriptionStatus(active: true, plan: SubscriptionPlan.monthly),
       );
-      m.set(MembershipTier.plus);
+      m.set(grant(MembershipTier.plus));
       m.debugSetTier(MembershipTier.supercharged);
 
       m.clear();
@@ -152,17 +150,14 @@ void main() {
       final m = MembershipProvider()..addListener(() => calls++);
 
       m.applyStoreStatus(
-        const SubscriptionStatus(
-          active: true,
-          plan: SubscriptionPlan.monthly,
-        ),
+        const SubscriptionStatus(active: true, plan: SubscriptionPlan.monthly),
       );
       expect(calls, 1);
 
-      m.set(MembershipTier.plus);
+      m.set(grant(MembershipTier.plus));
       expect(calls, 1, reason: 'same answer, different source');
 
-      m.set(MembershipTier.supercharged);
+      m.set(grant(MembershipTier.supercharged));
       expect(calls, 2);
     });
   });

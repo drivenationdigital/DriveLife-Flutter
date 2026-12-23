@@ -28,6 +28,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// cache is also what stops a launch-time fetch from being a
 /// launch-time blocker.
 class MembershipConfigProvider extends ChangeNotifier {
+  /// The app's own, except in a test. Same seam as NotificationReply.
+  MembershipConfigProvider({@visibleForTesting http.Client? client})
+    : _client = client;
+
+  final http.Client? _client;
+
   static const String _cacheKey = 'membership_config_v1';
 
   /// Short, because this is a kill switch as much as a copy deck. An
@@ -40,6 +46,14 @@ class MembershipConfigProvider extends ChangeNotifier {
   bool _loading = false;
 
   MembershipConfig get config => _config;
+
+  /// Whether a fetch is in flight.
+  ///
+  /// Only worth drawing when [source] is still 'bundled': once the
+  /// cache or the server has answered there is real copy on screen,
+  /// and replacing it with a spinner because a refresh is running is a
+  /// step backwards.
+  bool get loading => _loading;
 
   /// Where the current values came from, for the demo screen to show.
   String source = 'bundled';
@@ -80,7 +94,8 @@ class MembershipConfigProvider extends ChangeNotifier {
   Future<void> refresh({bool force = false}) async {
     if (_loading) return;
 
-    if (!force && _fetchedAt != null &&
+    if (!force &&
+        _fetchedAt != null &&
         DateTime.now().difference(_fetchedAt!) < freshFor) {
       return;
     }
@@ -88,7 +103,7 @@ class MembershipConfigProvider extends ChangeNotifier {
     _loading = true;
 
     try {
-      final response = await http
+      final response = await (_client ?? http.Client())
           .get(
             Uri.parse(
               '${AppEnvironment.wordpressBase}'
@@ -122,6 +137,12 @@ class MembershipConfigProvider extends ChangeNotifier {
       debugPrint('[MembershipConfig] refresh failed: $e');
     } finally {
       _loading = false;
+
+      // Notified even when nothing was brought back. Anything drawing
+      // a skeleton while this ran is waiting to be told it stopped,
+      // and a failed fetch that stays silent leaves that skeleton up
+      // for good - see PlusPerksTab.
+      notifyListeners();
     }
   }
 

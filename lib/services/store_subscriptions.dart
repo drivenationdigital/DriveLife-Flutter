@@ -57,6 +57,15 @@ class StoreSubscriptions implements SubscriptionService {
 
   bool _started = false;
 
+  /// How long [buy] waits for the purchase feed before giving up on
+  /// hearing about it.
+  ///
+  /// Generous, because the wait is a HUMAN one: Face ID, a password,
+  /// an SCA challenge in a banking app, a card being added. Three
+  /// minutes is longer than any of those and shorter than forever,
+  /// which is what it was.
+  static const Duration _answerWithin = Duration(minutes: 3);
+
   /// Subscribes to the purchase feed. Safe to call more than once.
   ///
   /// Separate from the constructor because it has to happen before any
@@ -131,6 +140,17 @@ class StoreSubscriptions implements SubscriptionService {
   Future<PurchaseOutcome> buy(SubscriptionPlan plan) async {
     await start();
 
+    // ── ONE PURCHASE AT A TIME ────────────────────────────────────
+    //
+    // [_awaiting] holds a single completer, so a second buy used to
+    // overwrite the first and the first future never resolved at all -
+    // leaving whoever was waiting on it spinning forever. Both stores
+    // refuse concurrent purchases anyway, so the honest answer is to
+    // hand the second caller the first one's outcome.
+    final inFlight = _awaiting;
+
+    if (inFlight != null && !inFlight.isCompleted) return inFlight.future;
+
     if (!await _iap.isAvailable()) return PurchaseOutcome.failed;
 
     final response = await _iap.queryProductDetails({plan.productId});
@@ -160,7 +180,29 @@ class StoreSubscriptions implements SubscriptionService {
       return PurchaseOutcome.failed;
     }
 
-    return waiting.future;
+    // ── AND IT HAS TO END ─────────────────────────────────────────
+    //
+    // The store is not obliged to say anything. A purchase sheet
+    // dismissed by the OS, a Play Services crash, an app backgrounded
+    // mid-flow - each can leave the feed silent, and this future had
+    // no timeout, so the paywall's spinner ran until the app was
+    // killed.
+    //
+    // `pending` rather than `failed`, deliberately: the purchase may
+    // still be in flight, and its copy already says "we will unlock it
+    // as soon as it clears" - which is true. If it does land later it
+    // arrives on the feed, _grant records it, and the membership
+    // appears without anybody pressing anything.
+    return waiting.future.timeout(
+      _answerWithin,
+      onTimeout: () {
+        // Dropped so the NEXT purchase is not handed this abandoned
+        // one by the in-flight check above.
+        if (identical(_awaiting, waiting)) _awaiting = null;
+
+        return PurchaseOutcome.pending;
+      },
+    );
   }
 
   @override
@@ -173,6 +215,11 @@ class StoreSubscriptions implements SubscriptionService {
     // the purchase feed like any other purchase. So this asks, waits a
     // moment for the feed to speak, and reports whatever it then says.
     await _iap.restorePurchases();
+
+    // shortcut: a fixed wait rather than a handshake, so a slow store
+    // reports stale state for one refresh. Replace with "wait until
+    // the feed has been quiet for N ms, or 3s" if anybody reports a
+    // restore that needed a second tap.
     await Future<void>.delayed(const Duration(milliseconds: 600));
 
     // ── AND ASK AGAIN WHETHER IT RENEWS ──────────────────────────

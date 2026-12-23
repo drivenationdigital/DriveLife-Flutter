@@ -279,8 +279,7 @@ class SubscriptionStatus {
   ///
   /// Distinct from [endingSoon]: this person is not leaving, they are
   /// moving. Telling them their membership is ending would be wrong.
-  bool get changingPlan =>
-      active && renewingTo != null && renewingTo != plan;
+  bool get changingPlan => active && renewingTo != null && renewingTo != plan;
 
   /// Cancelled, but still being paid for.
   ///
@@ -288,6 +287,36 @@ class SubscriptionStatus {
   /// member screen, and renewing as far as it knew, so it offered to
   /// cancel something already cancelled.
   bool get endingSoon => active && willRenew == false;
+
+  /// Whether this status entitles them to anything RIGHT NOW.
+  ///
+  /// ── WHY [active] ALONE IS NOT THE ANSWER ──────────────────────────
+  ///
+  /// Because a store can report a transaction that is owned and over.
+  /// StoreKit 1's restoreCompletedTransactions replays the whole
+  /// history of an auto-renewable subscription group, lapsed terms
+  /// included, and every one of those arrives as PurchaseStatus
+  /// .restored - which this app records as active: true with an
+  /// expiry already behind us.
+  ///
+  /// So somebody who subscribed for a month last year and let it go
+  /// got their membership back on the next launch, for free, forever.
+  ///
+  /// The date means "next charge" while [willRenew] is true and "ends
+  /// on" while it is false, but it is in the FUTURE in both of those
+  /// cases. A date in the past can only mean lapsed, so one comparison
+  /// covers both.
+  ///
+  /// Null is not lapsed. Android and StoreKit 1 never report an expiry
+  /// at all, and treating "unknown" as "over" would take the
+  /// membership off every Android member in the app.
+  bool entitledAt(DateTime now) =>
+      active && (renewsAt == null || renewsAt!.isAfter(now));
+
+  /// [entitledAt] against the wall clock. The clock is a parameter
+  /// there because a rule about dates that cannot be tested at a
+  /// chosen date is a rule nobody can check.
+  bool get entitled => entitledAt(DateTime.now());
 
   SubscriptionStatus copyWith({
     bool? willRenew,
@@ -324,8 +353,8 @@ enum PurchaseOutcome {
   failed;
 
   /// Whether this outcome means they now have it.
-  bool get granted => this == PurchaseOutcome.success ||
-      this == PurchaseOutcome.alreadyOwned;
+  bool get granted =>
+      this == PurchaseOutcome.success || this == PurchaseOutcome.alreadyOwned;
 
   /// What to say. Null for the two that speak for themselves — the
   /// screen changes instead, and a message on top of that is noise.

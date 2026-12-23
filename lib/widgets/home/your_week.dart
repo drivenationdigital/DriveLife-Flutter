@@ -1,4 +1,6 @@
 import 'package:drivelife/utils/image_decode.dart';
+import 'package:drivelife/utils/navigation_helper.dart';
+import 'package:drivelife/screens/garage/garage_list_screen.dart';
 import 'package:drivelife/screens/create-post/create_post_screen.dart';
 import 'package:drivelife/api/places_api.dart';
 import 'package:drivelife/main.dart' show BottomNavProvider;
@@ -1735,8 +1737,14 @@ class YourWeekPanelState extends State<YourWeekPanel> {
                   // bar highlighting Home with a back arrow over it,
                   // and backing out of it landed somewhere the tab
                   // would not have.
-                  onPressed: () => context.read<BottomNavProvider>().setIndex(
-                    BottomNavProvider.garage,
+                  // Pushed, not a tab switch. The garage lost its slot
+                  // on the bar to DriveLife Plus, so there is no longer
+                  // an index to send anybody to — and the comment above
+                  // about keeping one garage no longer applies, because
+                  // this is now the only way in from here.
+                  onPressed: () => NavigationHelper.navigateTo(
+                    context,
+                    const GarageListScreen(),
                   ),
                   style: TextButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 8),

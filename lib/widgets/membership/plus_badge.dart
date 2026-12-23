@@ -96,11 +96,7 @@ class PlusTick extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(color: shown.colour, shape: BoxShape.circle),
-      child: Icon(
-        Icons.check_rounded,
-        size: size * 0.7,
-        color: Colors.white,
-      ),
+      child: Icon(Icons.check_rounded, size: size * 0.7, color: Colors.white),
     );
   }
 }

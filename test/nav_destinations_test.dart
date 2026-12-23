@@ -32,10 +32,10 @@ void main() {
       // was galleries - the name changed with the tab and the number
       // changed with the running order.
       expect(BottomNavProvider.watch, 1);
-      // Garage, where Account used to be. The account avatar moved to the
-      // header: it is a thing you ARE, not a place you go, and it was
-      // spending a fifth of the bar to say so.
-      expect(BottomNavProvider.garage, 2);
+      // DriveLife Plus, in the slot the garage took from Account. The
+      // garage is still reachable from the profile and Your Week - it
+      // just no longer owns a fifth of the bar.
+      expect(BottomNavProvider.plus, 2);
       expect(BottomNavProvider.discover, 3);
       expect(BottomNavProvider.groups, 4);
     });

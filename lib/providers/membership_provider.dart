@@ -1,3 +1,4 @@
+import 'package:drivelife/models/membership_details.dart';
 import 'package:drivelife/models/membership_tier.dart';
 import 'package:drivelife/models/subscription_plan.dart';
 import 'package:flutter/foundation.dart';
@@ -13,8 +14,8 @@ import 'package:flutter/foundation.dart';
 ///                 let somebody look at a state they are not in.
 ///   * [_server] - the answer the SERVER gave, from a receipt it
 ///                 validated with Apple or Google. Authoritative when
-///                 it exists. Today it never does: there is no table
-///                 and no endpoint yet.
+///                 it exists, which since membership/me was wired up
+///                 is any time the server holds a row for this person.
 ///   * [_store]  - what StoreKit or Play told THIS DEVICE. Provisional.
 ///
 /// [tier] is the first of those that has anything to say.
@@ -47,9 +48,13 @@ class MembershipProvider extends ChangeNotifier {
   /// The debug override. Null means "not overridden".
   MembershipTier? _demo;
 
-  /// What the server said. Null means the server has not said anything,
-  /// which today is always.
+  /// What the server said. Null means the server has not granted
+  /// anything - see [set].
   MembershipTier? _server;
+
+  /// The rest of the server's answer, kept because the membership card
+  /// draws it. Set and cleared with [_server], always together.
+  MembershipDetails? _details;
 
   /// What this device's store reports. Not trusted for anything that
   /// costs real money.
@@ -82,9 +87,27 @@ class MembershipProvider extends ChangeNotifier {
 
   /// The server's answer, from a validated receipt.
   ///
-  /// Called from the user payload on sign-in and refresh, once that
-  /// payload carries a tier. Outranks the store.
-  void set(MembershipTier tier) => _change(() => _server = tier);
+  /// Fed by [MembershipSync] at launch and whenever the signed-in
+  /// person changes. Outranks the store.
+  ///
+  /// Null puts the slot back to "the server has not granted
+  /// anything", which is not the same as "not a member" - see
+  /// [MembershipApi.fetchTier]. It is what a signed-out person, an
+  /// unreachable API and a server that says 'none' all resolve to, so
+  /// the store's word stands rather than a flat API revoking
+  /// somebody.
+  void set(MembershipDetails? membership) => _change(() {
+    _server = membership?.tier;
+    _details = membership;
+  });
+
+  /// Member number, join date and renewal date, or null.
+  ///
+  /// Only ever the SERVER's, never the store's: these come off the
+  /// membership row, and a store-granted tier has no row behind it. So
+  /// this is null for a member the server has not been told about yet,
+  /// and the card draws a dash per fact rather than inventing one.
+  MembershipDetails? get details => _details;
 
   /// What the store told this device, as it changes.
   ///
@@ -93,7 +116,10 @@ class MembershipProvider extends ChangeNotifier {
     // Active but on a product this build cannot name grants nothing.
     // Same rule as MembershipTier.forProduct: when in doubt the answer
     // is no, because the accident is always upward.
-    _store = status.active
+    // entitled, NOT active: a restored transaction can be owned and
+    // expired at once, and `active` alone handed those people a
+    // permanent free membership. See SubscriptionStatus.entitledAt.
+    _store = status.entitled
         ? (status.plan?.tier ?? MembershipTier.none)
         : MembershipTier.none;
   });
@@ -108,6 +134,7 @@ class MembershipProvider extends ChangeNotifier {
   void clear() => _change(() {
     _demo = null;
     _server = null;
+    _details = null;
     _store = MembershipTier.none;
   });
 

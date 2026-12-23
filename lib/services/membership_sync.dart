@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:drivelife/api/membership_api.dart';
 import 'package:drivelife/models/subscription_plan.dart';
+import 'package:drivelife/providers/account_provider.dart';
 import 'package:drivelife/providers/membership_provider.dart';
 import 'package:drivelife/services/store_subscriptions.dart';
 import 'package:drivelife/services/subscription_service.dart';
@@ -44,10 +46,24 @@ import 'package:flutter/foundation.dart';
 /// transaction. The paywall therefore borrows this one rather than
 /// building its own - see [SubscribeScreen].
 class MembershipSync {
-  MembershipSync(this._membership, {SubscriptionService? store})
-    : store = store ?? StoreSubscriptions();
+  MembershipSync(
+    this._membership, {
+    SubscriptionService? store,
+    AccountManager? accounts,
+  }) : store = store ?? StoreSubscriptions(),
+       _accounts = accounts;
 
   final MembershipProvider _membership;
+
+  /// Who is signed in, watched so the server can be re-asked when that
+  /// changes. Null in tests, which then get the launch ask only.
+  final AccountManager? _accounts;
+
+  /// Which user id the last server ask was made for, and whether one
+  /// has been made at all - a bare null could not be told apart from
+  /// "nobody signed in yet" and would skip the launch ask.
+  bool _askedServer = false;
+  int? _askedFor;
 
   /// The app's one subscription service. Borrowed by the paywall.
   final SubscriptionService store;
@@ -77,11 +93,51 @@ class MembershipSync {
       onError: (Object e) => debugPrint('[subscriptions] feed: $e'),
     );
 
+    // Asked before the store, not after: this is the authoritative
+    // half and it is one HTTP call, while restore() can sit waiting on
+    // a store that is slow or absent. Neither blocks the other.
+    _accounts?.addListener(_accountChanged);
+    _accountChanged();
+
     try {
       await store.restore();
     } catch (e) {
       debugPrint('[subscriptions] launch restore failed: $e');
     }
+  }
+
+  /// Asks the server again when the signed-in person changes.
+  ///
+  /// Without this the first person's tier sticks, and the server slot
+  /// outranks the store - so signing out and in as somebody else would
+  /// show them a membership they have not got. This is also the launch
+  /// ask: the first call has nothing to compare against, so it always
+  /// fires.
+  void _accountChanged() {
+    final id = _accounts?.activeUser?.id;
+
+    if (_askedServer && id == _askedFor) return;
+
+    _askedServer = true;
+    _askedFor = id;
+
+    unawaited(_askServer());
+  }
+
+  /// One GET, straight into the provider.
+  ///
+  /// Never throws: fetchMembership answers null for everything that can
+  /// go wrong, and null leaves the store's word standing rather than
+  /// taking a membership off somebody because the API blinked.
+  Future<void> _askServer() async {
+    final asking = _accounts?.activeUser?.id;
+    final membership = await MembershipApi.fetchMembership();
+
+    // The account can change while that is in flight. A late answer
+    // about the previous person must not land on this one.
+    if (_accounts != null && asking != _accounts.activeUser?.id) return;
+
+    _membership.set(membership);
   }
 
   /// Asks the store again, on demand.
@@ -90,6 +146,8 @@ class MembershipSync {
   /// somebody may have just cancelled or resubscribed and the purchase
   /// feed does not always say so.
   Future<void> refresh() async {
+    unawaited(_askServer());
+
     try {
       await store.restore();
     } catch (e) {
@@ -98,6 +156,7 @@ class MembershipSync {
   }
 
   void dispose() {
+    _accounts?.removeListener(_accountChanged);
     _watch?.cancel();
     store.dispose();
   }

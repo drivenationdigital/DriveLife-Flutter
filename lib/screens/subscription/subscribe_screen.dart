@@ -243,9 +243,7 @@ class _SubscribeScreenState extends State<SubscribeScreen>
       context: context,
       builder: (dialog) => AlertDialog(
         backgroundColor: theme.backgroundColor,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -314,9 +312,8 @@ class _SubscribeScreenState extends State<SubscribeScreen>
   /// listing both: an iPhone owner has no Google Play account, and
   /// telling them to look in one is a support message waiting to be
   /// sent.
-  String get _storeName => defaultTargetPlatform == TargetPlatform.iOS
-      ? 'App Store'
-      : 'Google Play';
+  String get _storeName =>
+      defaultTargetPlatform == TargetPlatform.iOS ? 'App Store' : 'Google Play';
 
   Future<void> _restore() async {
     if (_busy) return;
@@ -358,10 +355,7 @@ class _SubscribeScreenState extends State<SubscribeScreen>
           // with the SuperCharged tab open and SuperCharged benefits
           // on screen, which is the wrong product name above a price.
           _status.active ? 'Your subscription' : 'DriveLife ${_tier.label}',
-          style: TextStyle(
-            fontWeight: FontWeight.w800,
-            color: theme.textColor,
-          ),
+          style: TextStyle(fontWeight: FontWeight.w800, color: theme.textColor),
         ),
         actions: [
           // The demo switch. Never built in release — see
@@ -375,9 +369,7 @@ class _SubscribeScreenState extends State<SubscribeScreen>
         ],
       ),
       body: _loading
-          ? Center(
-              child: CircularProgressIndicator(color: theme.primaryColor),
-            )
+          ? Center(child: CircularProgressIndicator(color: theme.primaryColor))
           : _status.active
           ? _subscribed(theme)
           : _offer(theme),
@@ -455,10 +447,10 @@ class _SubscribeScreenState extends State<SubscribeScreen>
           ),
         ],
         const SizedBox(height: 28),
-        for (final benefit in context
-            .watch<MembershipConfigProvider>()
-            .config
-            .benefitsFor(_status.plan?.tier ?? MembershipTier.plus))
+        for (final benefit
+            in context.watch<MembershipConfigProvider>().config.benefitsFor(
+              _status.plan?.tier ?? MembershipTier.plus,
+            ))
           _benefitRow(theme, benefit),
         // ── A PLAN CHANGE WAITING TO HAPPEN ──────────────────────
         //
@@ -599,10 +591,9 @@ class _SubscribeScreenState extends State<SubscribeScreen>
               Text(
                 // From the server where there is one, from the build
                 // otherwise. Never empty - see MembershipConfig.
-                context
-                    .watch<MembershipConfigProvider>()
-                    .config
-                    .taglineFor(_tier),
+                context.watch<MembershipConfigProvider>().config.taglineFor(
+                  _tier,
+                ),
                 style: TextStyle(
                   fontSize: 14.5,
                   height: 1.3,
@@ -610,10 +601,11 @@ class _SubscribeScreenState extends State<SubscribeScreen>
                 ),
               ),
               const SizedBox(height: 20),
-              for (final benefit in context
-                  .watch<MembershipConfigProvider>()
-                  .config
-                  .benefitsFor(_tier))
+              for (final benefit
+                  in context
+                      .watch<MembershipConfigProvider>()
+                      .config
+                      .benefitsFor(_tier))
                 _benefitRow(theme, benefit),
               const SizedBox(height: 10),
               for (final plan in _tierPlans) ...[
@@ -662,9 +654,7 @@ class _SubscribeScreenState extends State<SubscribeScreen>
                     style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w800,
-                      color: _tier == tier
-                          ? Colors.white
-                          : theme.subtextColor,
+                      color: _tier == tier ? Colors.white : theme.subtextColor,
                     ),
                   ),
                 ),
@@ -778,10 +768,7 @@ class _SubscribeScreenState extends State<SubscribeScreen>
                     const SizedBox(height: 2),
                     Text(
                       store.priceLine,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: theme.subtextColor,
-                      ),
+                      style: TextStyle(fontSize: 14, color: theme.subtextColor),
                     ),
                   ],
                 ),
@@ -953,8 +940,7 @@ class _SubscribeScreenState extends State<SubscribeScreen>
   Future<void> _openStoreSettings() async {
     if (defaultTargetPlatform == TargetPlatform.iOS) {
       try {
-        await InAppPurchaseStoreKitPlatformAddition()
-            .showManageSubscriptions();
+        await InAppPurchaseStoreKitPlatformAddition().showManageSubscriptions();
 
         // They may have just cancelled. Ask the store again rather
         // than keep drawing a membership that has ended.
@@ -988,8 +974,18 @@ class _SubscribeScreenState extends State<SubscribeScreen>
       '${when.day} ${_months[when.month - 1]} ${when.year}';
 
   static const List<String> _months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
   ];
 
   /// Forces each outcome a real store can produce.

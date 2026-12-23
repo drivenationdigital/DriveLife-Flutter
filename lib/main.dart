@@ -70,10 +70,10 @@ final rootScaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
 class BottomNavProvider extends ChangeNotifier {
   // ── bottom bar destinations, in the order they appear ──────────────
   //
-  // Home, Watch, Garage, Map, Groups.
+  // Home, Watch, Plus, Map, Groups.
   //
   // Renumbered twice now, and safe both times BECAUSE everything
-  // navigates by NAME — `BottomNavProvider.garage` follows the
+  // navigates by NAME — `BottomNavProvider.plus` follows the
   // constant wherever it moves, where a literal 1 would silently
   // start opening something else.
   //
@@ -91,12 +91,13 @@ class BottomNavProvider extends ChangeNotifier {
   /// and the number changed with the running order.
   static const int watch = 1;
 
-  /// Garage, where Account used to be.
+  /// DriveLife Plus, in the slot the garage used to hold.
   ///
-  /// The account avatar moved to the header — it is a thing you ARE, not a
-  /// place you go, and it was spending a fifth of the bar to say so. The
-  /// garage is a place you go.
-  static const int garage = 2;
+  /// The garage did not lose a tab because it stopped mattering — it is
+  /// still reachable from the profile and from Your Week. The membership
+  /// section has to be somewhere a member taps without looking for it,
+  /// and a paid section buried two screens deep sells nothing.
+  static const int plus = 2;
 
   /// The map. Still called `discover` because that is what the screen
   /// and its route are called; only the label on the bar says Map.
@@ -382,7 +383,7 @@ void main() async {
   // and launch must not wait on the App Store being reachable. The
   // answer arrives a moment later and the UI updates when it does.
   final membership = MembershipProvider();
-  final membershipSync = MembershipSync(membership);
+  final membershipSync = MembershipSync(membership, accounts: accountManager);
 
   unawaited(membershipSync.start());
 
